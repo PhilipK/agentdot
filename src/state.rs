@@ -1,4 +1,6 @@
-//! Session model: turns Claude Code hook events into a per session status.
+//! Session model: turns Claude Code and Copilot CLI hook events into a per session status.
+//! Copilot CLI gets hooks registered under Claude style names, which makes it send Claude
+//! style snake_case payloads, so both share one code path.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +29,27 @@ impl Status {
     }
 }
 
+/// Which coding agent CLI a session runs in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Agent {
+    #[default]
+    Claude,
+    Copilot,
+}
+
+impl Agent {
+    /// The agent a process of this name is, if any.
+    pub fn from_process(name: &str) -> Option<Agent> {
+        if crate::proc::is_named(name, "claude") {
+            Some(Agent::Claude)
+        } else if crate::proc::is_named(name, "copilot") {
+            Some(Agent::Copilot)
+        } else {
+            None
+        }
+    }
+}
+
 /// Terminal location info captured by the hook, used to jump back to the session.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Origin {
@@ -34,7 +57,11 @@ pub struct Origin {
     pub kitty_listen_on: Option<String>,
     /// Ancestor pids of the hook process, nearest first. One of them owns the terminal window.
     pub ancestors: Vec<u32>,
-    pub claude_pid: Option<u32>,
+    /// The `claude` or `copilot` process; the session ends when it exits.
+    #[serde(alias = "claude_pid")]
+    pub agent_pid: Option<u32>,
+    #[serde(default)]
+    pub agent: Agent,
     /// Windows: console window of the hook process, a fallback focus target.
     #[serde(default)]
     pub console_window: Option<u64>,
@@ -227,6 +254,7 @@ pub fn describe_tool(payload: &Value) -> String {
             .map(|d| one_line(d, 80)),
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => s(&input, "file_path")
             .or_else(|| s(&input, "notebook_path"))
+            .or_else(|| s(&input, "path"))
             .map(|p| basename(p).to_string()),
         "Grep" | "Glob" => s(&input, "pattern").map(|p| one_line(p, 60)),
         "WebFetch" => s(&input, "url").map(|u| {
@@ -297,7 +325,7 @@ impl State {
         if let Some(t) = s(p, "session_title") {
             sess.title = Some(one_line(t, 60));
         }
-        if msg.origin.claude_pid.is_some() {
+        if msg.origin.agent_pid.is_some() {
             sess.origin = msg.origin.clone();
         }
 
@@ -337,7 +365,10 @@ impl State {
                     let input = &p["tool_input"];
                     sess.spawns.push(Spawn {
                         tool_use_id: s(p, "tool_use_id").map(str::to_string),
-                        agent_type: s(input, "subagent_type").unwrap_or("general-purpose").to_string(),
+                        agent_type: s(input, "subagent_type")
+                            .or_else(|| s(input, "agent_type"))
+                            .unwrap_or("general-purpose")
+                            .to_string(),
                         description: s(input, "description").map(|d| one_line(d, 60)),
                     });
                 }
@@ -384,7 +415,8 @@ impl State {
                         .unwrap_or_else(|| "Has a question".into());
                     set(sess, Status::NeedsInput, m);
                 }
-                "idle_prompt" => {
+                // Copilot CLI says agent_idle.
+                "idle_prompt" | "agent_idle" => {
                     // Claude is waiting on the prompt. Fixes up missed Stop (interrupts).
                     if sess.status == Status::Working && sess.running_subagents() == 0 {
                         set(sess, Status::Done, "Waiting for you".into());
@@ -449,6 +481,13 @@ impl State {
                 let err = s(p, "error").unwrap_or("error").replace('_', " ");
                 set(sess, Status::Error, format!("Failed · {err}"));
             }
+            "ErrorOccurred" => {
+                // Copilot CLI: only errors it cannot retry past end the turn.
+                if p.get("recoverable").and_then(Value::as_bool) == Some(false) && !in_subagent {
+                    let err = p.pointer("/error/message").and_then(Value::as_str).unwrap_or("error");
+                    set(sess, Status::Error, format!("Failed · {}", one_line(err, 70)));
+                }
+            }
             _ => {}
         }
 
@@ -470,10 +509,10 @@ impl State {
         v
     }
 
-    /// Drop sessions whose claude process is gone, and finished subagents past their linger.
+    /// Drop sessions whose agent process is gone, and finished subagents past their linger.
     pub fn reap(&mut self) -> bool {
         let before = self.sessions.len();
-        self.sessions.retain(|_, s| match s.origin.claude_pid {
+        self.sessions.retain(|_, s| match s.origin.agent_pid {
             Some(pid) => crate::proc::alive(pid),
             None => true,
         });
@@ -708,6 +747,43 @@ mod tests {
         assert!(st.sessions["s1"].subagents.is_empty());
         let round: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
         assert_eq!(round.sessions.len(), 1);
+    }
+
+    #[test]
+    fn copilot_turn() {
+        // Copilot CLI payloads under Claude style hook names: tools mapped to Claude names but
+        // with Copilot's own arguments, no final message on Stop, structured errors.
+        let mut st = State::default();
+        ev(&mut st, "SessionStart", json!({"source": "new", "timestamp": "2026-11-28T10:00:00Z"}), 1);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "add tests"}), 2);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Read", "tool_input": {"path": "/x/src/lib.rs"}}), 3);
+        assert_eq!(st.sessions["s1"].activity, "Read · lib.rs");
+        let a = ev(&mut st, "Notification", json!({"notification_type": "permission_prompt", "message": "Allow bash?"}), 4);
+        assert_eq!((a, st.sessions["s1"].status), (Some(Alert::NeedsInput), Status::NeedsInput));
+        ev(&mut st, "PostToolUse", json!({"tool_name": "Bash", "tool_result": {"result_type": "success"}}), 5);
+        assert_eq!(st.sessions["s1"].status, Status::Working);
+        let err = json!({"error": {"message": "fetch failed", "name": "Error"}, "error_context": "tool_execution", "recoverable": true});
+        ev(&mut st, "ErrorOccurred", err, 6);
+        assert_eq!(st.sessions["s1"].status, Status::Working);
+        let a = ev(&mut st, "Stop", json!({"stop_reason": "end_turn", "stop_hook_active": false}), 7);
+        assert_eq!((a, st.sessions["s1"].activity.as_str()), (Some(Alert::Done), "Done"));
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 8);
+        let err = json!({"error": {"message": "429 rate limited\nretry later", "name": "Error"}, "error_context": "model_call", "recoverable": false});
+        ev(&mut st, "ErrorOccurred", err, 9);
+        assert_eq!((st.sessions["s1"].status, st.sessions["s1"].activity.as_str()), (Status::Error, "Failed · 429 rate limited"));
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 10);
+        ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11);
+        assert_eq!(st.sessions["s1"].status, Status::Done);
+    }
+
+    #[test]
+    fn agent_from_process_name() {
+        assert_eq!(Agent::from_process("claude"), Some(Agent::Claude));
+        assert_eq!(Agent::from_process("Copilot.exe"), Some(Agent::Copilot));
+        assert_eq!(Agent::from_process("bash"), None);
+        let old = json!({"ancestors": [3, 2], "claude_pid": 2});
+        let o: Origin = serde_json::from_value(old).unwrap();
+        assert_eq!((o.agent_pid, o.agent), (Some(2), Agent::Claude));
     }
 
     #[test]

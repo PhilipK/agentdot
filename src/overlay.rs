@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::render::{Fonts, Painter, Rgba};
-use crate::state::{Alert, Session, State, Status, Subagent};
+use crate::state::{Agent, Alert, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -517,7 +517,7 @@ fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
 fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option<&str>, now: u64, t: f32) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
     if sessions.is_empty() {
-        p.text("No Claude sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
+        p.text("No agent sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
     }
     let mut next = PANEL_PAD;
     for s in sessions {
@@ -539,7 +539,8 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
         let project = s.project();
         let name = p.fonts.fit(&project, 13.5, true, avail);
         let used = p.text(&name, x, top + 20.0, 13.5, true, TEXT);
-        if let Some(title) = &s.title {
+        let title = s.title.clone().or_else(|| (s.origin.agent == Agent::Copilot).then(|| "Copilot".to_string()));
+        if let Some(title) = &title {
             let rest = avail - used - 4.0;
             if rest > 40.0 {
                 let tt = p.fonts.fit(&format!("· {title}"), 12.5, false, rest);
