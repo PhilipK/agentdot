@@ -173,6 +173,14 @@ pub struct Core {
     bar: bool,
     /// The pointer is over the strip rather than the backend window.
     hover_strip: bool,
+    /// Follow edits to config.json; off for demo cores.
+    watch_config: bool,
+    /// config.json's modified time as last loaded.
+    config_mtime: Option<std::time::SystemTime>,
+}
+
+fn config_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::config::path()).ok()?.modified().ok()
 }
 
 /// What the menu bar strip shows after its dots, measured once for size and drawing.
@@ -214,6 +222,8 @@ impl Core {
             settings: None,
             bar: false,
             hover_strip: false,
+            watch_config: true,
+            config_mtime: config_mtime(),
         }
     }
 
@@ -241,6 +251,8 @@ impl Core {
             settings: None,
             bar: false,
             hover_strip: false,
+            watch_config: false,
+            config_mtime: None,
         }
     }
 
@@ -409,7 +421,7 @@ impl Core {
     pub fn handle(&mut self, req: Request, conn: Conn) {
         match req {
             Request::Hook(hook) => {
-                if let Some(alert) = self.state.apply(hook) {
+                if let Some(alert) = self.state.apply(*hook) {
                     self.on_alert(alert);
                 }
                 self.changed();
@@ -443,15 +455,23 @@ impl Core {
                     self.changed();
                 }
             }
-            Request::Reload => {
-                self.cfg = crate::config::load();
-                self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
-                self.muted = crate::sound::load_muted(&mute_path());
-                self.changed();
-            }
+            Request::Reload => self.reload(),
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
+    }
+
+    /// Take config.json and the runtime switches again. A config that does not parse (say, saved
+    /// halfway through an edit) keeps the last good one rather than falling back to defaults.
+    fn reload(&mut self) {
+        self.config_mtime = config_mtime();
+        match crate::config::try_load() {
+            Ok(cfg) => self.cfg = cfg,
+            Err(e) => eprintln!("agentdot: bad config, keeping the last good one: {e}"),
+        }
+        self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
+        self.muted = crate::sound::load_muted(&mute_path());
+        self.changed();
     }
 
     fn changed(&mut self) {
@@ -604,7 +624,12 @@ impl Core {
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.state.reap();
-            let interrupted = self.state.check_interrupts(ipc::now_ms()) | self.state.check_limits(ipc::now_ms());
+            if self.watch_config && config_mtime() != self.config_mtime {
+                self.reload();
+            }
+            let ms = ipc::now_ms();
+            let quiet_after = self.cfg.stuck_after_mins.saturating_mul(60_000);
+            let interrupted = self.state.check_interrupts(ms) | self.state.check_limits(ms) | self.state.check_quiet(ms, quiet_after);
             // Reap a closed settings window.
             if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
                 self.settings = None;
@@ -810,6 +835,18 @@ pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
     }
 }
 
+/// Color and speed of a working session's spinner: slower waiting on background agents, dim and
+/// slow once the session has gone quiet.
+fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
+    if s.quiet_since.is_some() {
+        (c.a(0.45), 0.3)
+    } else if s.awaiting_background() {
+        (c, 0.6)
+    } else {
+        (c, 1.0)
+    }
+}
+
 fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
     match s.shape {
         Some(shape) => draw_shape_dot(p, cx, cy, s, shape, t),
@@ -839,7 +876,7 @@ fn draw_shape_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, shape: Shape, 
             p.stroke_shape(&outline, 1.6, c.a(0.22));
             // A bright piece runs around the outline, the shape's spinner.
             let len = shapes::outline_len(&outline);
-            let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
+            let (c, speed) = spinner(s, c);
             let offset = -(t * 0.8 * speed).fract() * len;
             p.stroke_dash(&outline, 1.6, len * 0.35, len * 0.65, offset, c);
         }
@@ -876,7 +913,7 @@ fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
         }
         Status::Working => {
             p.ring(cx, cy, r - 1.0, 1.8, c.a(0.22));
-            let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
+            let (c, speed) = spinner(s, c);
             let a0 = t * std::f32::consts::TAU * 0.8 * speed;
             p.arc(cx, cy, r - 1.0, a0, 2.0, 1.8, c);
         }
@@ -1162,7 +1199,14 @@ fn draw_panel(
             (true, None) => "Usage limit lifted · ready to resume".into(),
             _ => s.activity.clone(),
         };
-        let act = p.fonts.fit(&activity, 11.5, false, right - x);
+        let mut act_right = right;
+        if let Some(q) = s.quiet_since.filter(|_| s.status == Status::Working) {
+            let quiet = format!("quiet {}", ago(now.saturating_sub(q)));
+            let qw = p.fonts.measure(&quiet, 10.5, false);
+            p.text(&quiet, right - qw, l2, 10.5, false, p.pal.warning);
+            act_right = right - qw - 8.0;
+        }
+        let act = p.fonts.fit(&activity, 11.5, false, act_right - x);
         p.text(&act, x, l2, 11.5, false, act_color);
 
         let (subs, more) = sub_rows(s);
@@ -1282,6 +1326,7 @@ mod tests {
             denials: Vec::new(),
             compacting: None,
             shape: None,
+            quiet_since: None,
         }
     }
 

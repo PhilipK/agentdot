@@ -54,6 +54,9 @@ pub struct Config {
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
     pub menu_bar: bool,
+    /// Dim a working session and show "quiet 12m" once it has shown no sign of life for this
+    /// many minutes; 0 turns it off.
+    pub stuck_after_mins: u64,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
     pub colors: Palette,
 }
@@ -74,6 +77,7 @@ impl Default for Config {
             session_limit_levels: true,
             session_shapes: false,
             menu_bar: true,
+            stuck_after_mins: 10,
             colors: Palette::default(),
         }
     }

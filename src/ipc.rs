@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Request {
-    Hook(HookMsg),
+    Hook(Box<HookMsg>),
     Status,
     /// Expand or collapse the panel (for a global shortcut).
     Toggle,
@@ -95,6 +95,9 @@ fn origin() -> Origin {
         agent_pid: agent.map(|(p, _)| p),
         agent: agent.map(|(_, a)| a).unwrap_or_default(),
         console_window: console_window(),
+        iterm_session_id: env("ITERM_SESSION_ID"),
+        tmux: env("TMUX"),
+        tmux_pane: env("TMUX_PANE"),
     }
 }
 
@@ -126,7 +129,7 @@ pub fn run_hook() {
     let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_string(&mut input);
     let Ok(mut payload) = serde_json::from_str::<Value>(&input) else { return };
     trim(&mut payload, 0);
-    let req = Request::Hook(HookMsg { origin: origin(), payload, ts: now_ms() });
+    let req = Request::Hook(Box::new(HookMsg { origin: origin(), payload, ts: now_ms() }));
     let Ok(mut stream) = imp::connect() else { return };
     if let Ok(mut line) = serde_json::to_vec(&req) {
         line.push(b'\n');

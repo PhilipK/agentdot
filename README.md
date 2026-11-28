@@ -42,6 +42,7 @@ Each session is one round dot. Its color and motion tell its status:
 | purple ring squeezing onto a core | compacting context (`/compact` or automatic) |
 | thin green bar under the dot | task list progress, filling as tasks get done |
 | small red corner badge | auto mode refused a tool call this turn |
+| dim, slow purple ring, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
 ### Optional: a shape per session
 
@@ -113,8 +114,19 @@ changing with the level.
   surface on the overlay layer, so it draws above fullscreen windows.
 * Sessions vanish when their `claude` or `copilot` process exits. Interrupts (Esc) fire no hook, so the daemon
   peeks at the transcript tail to notice them.
-* Jumping to a session raises the terminal window through a one shot KWin script. If kitty remote
-  control is on (`KITTY_LISTEN_ON` set), it also switches to the right kitty tab first.
+* Jumping to a session raises the terminal window through a one shot KWin script. First it
+  selects the session's tab where it can: the right kitty tab if kitty remote control is on
+  (`KITTY_LISTEN_ON` set), the right iTerm2 tab and split on macOS, and the right tmux window and
+  pane inside tmux (switching the most recently used tmux client to it if none shows it).
+
+## Quiet sessions
+
+A session that is working but shows no sign of life for `stuck_after_mins` minutes (default 10:
+no hook event, and no write to its transcript) gets a dim, slowed down spinner, and its panel row
+says how long it has been quiet (`quiet 12m`). That catches a turn that hangs, a command waiting
+for input, or a Copilot interrupt agentdot could not see. It is only a hint: no sound, and auto
+hide stays hidden. A long build legitimately shows up too; the row's tool line says which. Any
+new event clears it. Set `stuck_after_mins` to `0` to turn it off.
 
 ## Copilot CLI
 
@@ -158,8 +170,10 @@ The same binary builds on all three; `agentdot install` sets up hooks and login 
 | --- | --- | --- | --- |
 | Window | wlr layer shell, overlay layer | topmost layered window, no taskbar button, never takes focus | menu bar item, panel in a borderless window at status level on all Spaces, no Dock icon |
 | Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces (as the corner pill) |
-| Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab |
+| Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab, except in kitty and iTerm2 |
 | kitty tab switching | yes | n/a | yes |
+| iTerm2 tab switching | n/a | n/a | yes, through AppleScript; macOS asks once to let agentdot control iTerm2 |
+| tmux pane switching | yes | n/a | yes |
 | Autostart | systemd user service | `HKCU\…\Run` value starting `agentdotd.exe` | LaunchAgent `net.local.agentdot` |
 | Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentdot-<user>`, state in `%LOCALAPPDATA%\agentdot` | `~/Library/Caches/agentdot` |
 | Config | `~/.config/agentdot/config.json` | `%APPDATA%\agentdot\config.json` | `~/.config/agentdot/config.json` |
@@ -292,6 +306,7 @@ shows it and saves nothing until it is fixed.
   "session_limit_levels": true,
   "session_shapes": false,
   "menu_bar": true,
+  "stuck_after_mins": 10,
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",
@@ -314,13 +329,14 @@ colors the question border and label, `error` the limit countdown. The usage rin
 `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
 with `session_limit_levels` off. `text`, `subtle` and
 `faint` are the panel's text shades, `faint` also the idle dot. A malformed color makes the whole
-config fall back to defaults, with the reason in the daemon log.
+config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
+until the file is fixed, with the reason in the daemon log.
 
 `corner` is one of `top-right`, `top-left`, `bottom-right`, `bottom-left`. On Windows and macOS
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
-Changes made in the settings window apply at once. After editing the file by hand, restart the
-daemon: `systemctl --user restart agentdot` on Linux, `agentdot quit` and log in again or rerun
-`agentdot install` elsewhere.
+The daemon watches the file, so changes apply within about two seconds, whether made in the
+settings window or by hand. A save that leaves the file invalid (say, halfway through an edit)
+keeps the last good config and logs why.
 
 ## Screenshots
 

@@ -68,6 +68,15 @@ pub struct Origin {
     /// Windows: console window of the hook process, a fallback focus target.
     #[serde(default)]
     pub console_window: Option<u64>,
+    /// iTerm2's `ITERM_SESSION_ID` (`w0t1p0:<uuid>`), to select the right tab and split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterm_session_id: Option<String>,
+    /// tmux's `TMUX` (`<socket>,<server pid>,<session>`) when the session runs inside tmux.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux: Option<String>,
+    /// tmux's `TMUX_PANE` (`%3`), the pane the session runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux_pane: Option<String>,
 }
 
 /// One message from `agentdot hook` to the daemon.
@@ -245,6 +254,10 @@ pub struct Session {
     /// The dot's shape, telling this session apart from the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<Shape>,
+    /// Working, but nothing happened for a while (no hook event, no transcript write): unix
+    /// millis of the last sign of life. Possibly stuck; see `State::check_quiet`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<u64>,
 }
 
 impl Session {
@@ -557,6 +570,7 @@ impl State {
             denials: Vec::new(),
             compacting: None,
             shape: None,
+            quiet_since: None,
         });
         // A new job (startup, /clear) gets a new shape, avoiding the one it had.
         let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
@@ -574,6 +588,7 @@ impl State {
         }
         let sess = self.sessions.get_mut(&id).expect("just inserted");
         sess.last_event = now;
+        sess.quiet_since = None;
         sess.prune_subagents(now);
         if let Some(cwd) = s(p, "cwd") {
             // Subagents may report a different cwd (worktrees), keep the main one.
@@ -893,6 +908,32 @@ impl State {
         }
         changed
     }
+
+    /// Mark working sessions that showed no sign of life (hook event or transcript write) for
+    /// `after` ms as quiet, and clear the mark once they move again. `after` 0 turns it off.
+    pub fn check_quiet(&mut self, now: u64, after: u64) -> bool {
+        let mut changed = false;
+        for sess in self.sessions.values_mut() {
+            let quiet = if after == 0 || sess.status != Status::Working {
+                None
+            } else {
+                let wrote = sess.transcript.as_deref().and_then(modified_ms).unwrap_or(0);
+                let last = sess.last_event.max(wrote);
+                (now.saturating_sub(last) >= after).then_some(last)
+            };
+            if quiet != sess.quiet_since {
+                sess.quiet_since = quiet;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// When a file was last written, in unix millis.
+fn modified_ms(path: &str) -> Option<u64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 /// True when the last user/assistant entry in the transcript is an interrupt marker.
@@ -938,6 +979,48 @@ mod tests {
             }
         }
         state.apply(msg(p, ts))
+    }
+
+    #[test]
+    fn quiet_working_session_is_marked_and_cleared() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"description": "Build"}}), 2_000);
+        let after = 10 * 60_000;
+        assert!(!st.check_quiet(2_000 + after - 1, after));
+        assert_eq!(st.sessions["s1"].quiet_since, None);
+        assert!(st.check_quiet(2_000 + after, after));
+        assert_eq!(st.sessions["s1"].quiet_since, Some(2_000));
+        // Unchanged on the next check, then cleared by any event.
+        assert!(!st.check_quiet(2_000 + after + 5_000, after));
+        ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 2_000 + after + 6_000);
+        assert_eq!(st.sessions["s1"].quiet_since, None);
+    }
+
+    #[test]
+    fn quiet_check_skips_other_states_and_can_be_off() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+        assert!(!st.check_quiet(1_000 + 3_600_000, 0));
+        ev(&mut st, "Stop", json!({}), 2_000);
+        assert!(!st.check_quiet(2_000 + 3_600_000, 60_000));
+        assert_eq!(st.sessions["s1"].quiet_since, None);
+    }
+
+    #[test]
+    fn transcript_writes_count_as_signs_of_life() {
+        let dir = std::env::temp_dir().join(format!("agentdot-quiet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.jsonl");
+        std::fs::write(&path, "{}\n").unwrap();
+        let wrote = modified_ms(path.to_str().unwrap()).unwrap();
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path.to_str().unwrap()}), 1_000);
+        // Hook events are old, but the transcript was written just now.
+        assert!(!st.check_quiet(wrote + 1_000, 60_000));
+        assert!(st.check_quiet(wrote + 60_000, 60_000));
+        assert_eq!(st.sessions["s1"].quiet_since, Some(wrote));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

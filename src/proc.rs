@@ -5,6 +5,12 @@ pub fn ancestors(max: usize) -> Vec<(u32, String)> {
     imp::ancestors(max)
 }
 
+/// `pid` and its ancestors, nearest first, as (pid, name). Stops at init or after `max`.
+#[cfg(unix)]
+pub fn chain_from(pid: u32, max: usize) -> Vec<(u32, String)> {
+    imp::chain_from(pid, max)
+}
+
 /// True while a process with this pid exists.
 pub fn alive(pid: u32) -> bool {
     imp::alive(pid)
@@ -32,8 +38,11 @@ mod imp {
     }
 
     pub fn ancestors(max: usize) -> Vec<(u32, String)> {
+        chain_from(std::os::unix::process::parent_id(), max)
+    }
+
+    pub fn chain_from(mut pid: u32, max: usize) -> Vec<(u32, String)> {
         let mut out = Vec::new();
-        let mut pid = std::os::unix::process::parent_id();
         while pid > 1 && out.len() < max {
             out.push((pid, comm(pid)));
             match parent_of(pid) {
@@ -67,8 +76,11 @@ mod imp {
     }
 
     pub fn ancestors(max: usize) -> Vec<(u32, String)> {
+        chain_from(std::os::unix::process::parent_id(), max)
+    }
+
+    pub fn chain_from(mut pid: u32, max: usize) -> Vec<(u32, String)> {
         let mut out = Vec::new();
-        let mut pid = std::os::unix::process::parent_id();
         while pid > 1 && out.len() < max {
             let Some((ppid, name)) = info(pid) else { break };
             out.push((pid, name));

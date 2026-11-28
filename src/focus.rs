@@ -1,5 +1,6 @@
-//! Jump to the terminal that runs a session. kitty remote control picks the tab where
-//! available; then the platform raises the window that belongs to the nearest ancestor process
+//! Jump to the terminal that runs a session. First the session's tab gets selected inside its
+//! terminal where that is possible (tmux pane, kitty tab via remote control, iTerm2 tab via
+//! AppleScript); then the platform raises the window that belongs to the nearest ancestor process
 //! (KWin script on Linux, NSRunningApplication on macOS, SetForegroundWindow on Windows).
 
 use crate::state::Origin;
@@ -7,12 +8,58 @@ use crate::state::Origin;
 /// Runs in a background thread so the overlay never stalls.
 pub fn focus(origin: Origin) {
     std::thread::spawn(move || {
-        #[cfg(unix)]
-        kitty_focus(&origin);
-        if let Err(e) = imp::activate(&origin) {
+        let target = select_tab(&origin);
+        if let Err(e) = imp::activate(&target) {
             eprintln!("agentdot: focus failed: {e}");
         }
     });
+}
+
+#[cfg(windows)]
+fn select_tab(origin: &Origin) -> Origin {
+    origin.clone()
+}
+
+/// Select the session's pane or tab inside its terminal. Returns the origin to raise the window
+/// for: inside tmux that is the terminal of the attached tmux client, not the session's own
+/// process chain, which ends at the tmux server.
+#[cfg(unix)]
+fn select_tab(origin: &Origin) -> Origin {
+    if let Some(client) = tmux::focus(origin) {
+        let chain = crate::proc::chain_from(client.pid, 24);
+        // The kitty window's own process is the chain member right below kitty. The pane's
+        // KITTY_LISTEN_ON comes from whoever started the tmux server, so first try the socket
+        // the README's `listen_on` gives this kitty.
+        if let Some(i) = chain.iter().position(|(_, n)| n == "kitty")
+            && i > 0
+        {
+            let derived = std::env::var("XDG_RUNTIME_DIR")
+                .ok()
+                .map(|d| format!("unix:{d}/kitty-{}", chain[i].0));
+            let matcher = format!("pid:{}", chain[i - 1].0);
+            for to in derived.iter().chain(&origin.kitty_listen_on) {
+                if kitty_focus(to, &matcher) {
+                    break;
+                }
+            }
+        }
+        if chain.iter().any(|(_, n)| is_iterm(n)) {
+            iterm_focus("tty", &client.tty);
+        }
+        return Origin {
+            ancestors: chain.into_iter().map(|(p, _)| p).collect(),
+            kitty_window_id: None,
+            iterm_session_id: None,
+            ..origin.clone()
+        };
+    }
+    if let (Some(to), Some(id)) = (&origin.kitty_listen_on, &origin.kitty_window_id) {
+        kitty_focus(to, &format!("id:{id}"));
+    }
+    if let Some(uuid) = origin.iterm_session_id.as_deref().and_then(iterm_uuid) {
+        iterm_focus("id", uuid);
+    }
+    origin.clone()
 }
 
 #[cfg(unix)]
@@ -26,21 +73,190 @@ fn quiet(cmd: &mut std::process::Command) -> bool {
         .unwrap_or(false)
 }
 
+/// Candidates for a CLI tool. launchd starts the daemon with a bare PATH, so on macOS also try
+/// the usual install locations.
 #[cfg(unix)]
-fn kitty_focus(origin: &Origin) {
-    let (Some(to), Some(id)) = (&origin.kitty_listen_on, &origin.kitty_window_id) else { return };
-    // launchd starts the daemon with a bare PATH, so also try the app bundle.
-    let bins: &[&str] = if cfg!(target_os = "macos") {
-        &["kitty", "/Applications/kitty.app/Contents/MacOS/kitty"]
-    } else {
-        &["kitty"]
-    };
-    for bin in bins {
-        let mut cmd = std::process::Command::new(bin);
-        cmd.args(["@", "--to", to, "focus-window", "--match"]).arg(format!("id:{id}"));
-        if quiet(&mut cmd) {
-            return;
+fn bins(name: &str) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    if cfg!(target_os = "macos") {
+        out.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(|d| format!("{d}/{name}")));
+        if name == "kitty" {
+            out.push("/Applications/kitty.app/Contents/MacOS/kitty".into());
         }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn kitty_focus(to: &str, matcher: &str) -> bool {
+    bins("kitty").into_iter().any(|bin| {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.args(["@", "--to", to, "focus-window", "--match", matcher]);
+        quiet(&mut cmd)
+    })
+}
+
+#[cfg(unix)]
+fn is_iterm(process: &str) -> bool {
+    process == "iTerm2" || process == "iTerm"
+}
+
+/// The session uuid in `ITERM_SESSION_ID` (`w0t1p0:<uuid>`).
+#[cfg(unix)]
+fn iterm_uuid(id: &str) -> Option<&str> {
+    id.split_once(':').map(|(_, u)| u).filter(|u| !u.is_empty())
+}
+
+/// Selects the iTerm2 session whose `unique id` (mode "id") or `tty` (mode "tty") is `want`, along
+/// with its tab and window. The values go in as arguments, never into the script text.
+#[cfg(unix)]
+const ITERM_SELECT: &str = r#"on run argv
+	set mode to item 1 of argv
+	set want to item 2 of argv
+	if application id "com.googlecode.iterm2" is not running then return
+	tell application id "com.googlecode.iterm2"
+		repeat with w in windows
+			repeat with t in tabs of w
+				repeat with s in sessions of t
+					if mode is "tty" then
+						set got to tty of s
+					else
+						set got to unique id of s
+					end if
+					if got is want then
+						select w
+						select t
+						select s
+						return
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+end run"#;
+
+#[cfg(unix)]
+fn iterm_focus(mode: &str, want: &str) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let mut cmd = std::process::Command::new("osascript");
+    cmd.args(["-e", ITERM_SELECT, mode, want]);
+    if !quiet(&mut cmd) {
+        eprintln!("agentdot: could not select the iTerm2 session");
+    }
+}
+
+/// tmux: select the session's window and pane, switching a client to it when none shows it.
+#[cfg(unix)]
+mod tmux {
+    use crate::state::Origin;
+    use std::process::{Command, Stdio};
+
+    /// A terminal attached to the tmux server.
+    #[derive(Debug, PartialEq)]
+    pub struct Client {
+        pub pid: u32,
+        pub tty: String,
+    }
+
+    fn run(socket: &str, args: &[&str]) -> Option<String> {
+        for bin in super::bins("tmux") {
+            let out = Command::new(bin)
+                .arg("-S")
+                .arg(socket)
+                .args(args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output();
+            match out {
+                Ok(o) if o.status.success() => return Some(String::from_utf8_lossy(&o.stdout).into_owned()),
+                Ok(_) => return None,
+                Err(_) => continue,
+            }
+        }
+        None
+    }
+
+    /// The socket path in `TMUX` (`<socket>,<server pid>,<session>`); the path may hold commas.
+    pub fn socket(tmux: &str) -> Option<&str> {
+        let mut it = tmux.rsplitn(3, ',');
+        let (_, _, socket) = (it.next()?, it.next()?, it.next()?);
+        (!socket.is_empty()).then_some(socket)
+    }
+
+    /// From `list-clients` lines (`pid tty session activity`), the most recently used client on
+    /// `session`, else the most recently used one anywhere. True when it shows another session.
+    pub fn pick(clients: &str, session: &str) -> Option<(Client, bool)> {
+        let parsed: Vec<(u32, &str, &str, u64)> = clients
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split_whitespace();
+                let pid = f.next()?.parse().ok()?;
+                let tty = f.next()?;
+                let sess = f.next()?;
+                let activity = f.next().and_then(|a| a.parse().ok()).unwrap_or(0);
+                Some((pid, tty, sess, activity))
+            })
+            .collect();
+        let newest = |on: bool| {
+            parsed.iter().filter(|c| !on || c.2 == session).max_by_key(|c| c.3)
+        };
+        let (c, switch) = match newest(true) {
+            Some(c) => (c, false),
+            None => (newest(false)?, true),
+        };
+        Some((Client { pid: c.0, tty: c.1.to_string() }, switch))
+    }
+
+    pub fn focus(origin: &Origin) -> Option<Client> {
+        let (Some(tmux), Some(pane)) = (&origin.tmux, &origin.tmux_pane) else { return None };
+        let socket = socket(tmux)?;
+        let session = run(socket, &["display-message", "-p", "-t", pane, "#{session_id}"])?;
+        let session = session.trim();
+        let clients = run(socket, &["list-clients", "-F", "#{client_pid} #{client_tty} #{session_id} #{client_activity}"])?;
+        let picked = pick(&clients, session);
+        if let Some((c, true)) = &picked {
+            run(socket, &["switch-client", "-c", &c.tty, "-t", session]);
+        }
+        run(socket, &["select-window", "-t", pane]);
+        run(socket, &["select-pane", "-t", pane]);
+        picked.map(|(c, _)| c)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn socket_from_env() {
+            assert_eq!(socket("/tmp/tmux-1000/default,1234,0"), Some("/tmp/tmux-1000/default"));
+            assert_eq!(socket("/tmp/a,b/default,1234,0"), Some("/tmp/a,b/default"));
+            assert_eq!(socket("garbage"), None);
+        }
+
+        #[test]
+        fn picks_newest_client_on_session() {
+            let list = "100 /dev/pts/1 $0 50\n200 /dev/pts/2 $1 90\n300 /dev/pts/3 $0 70\n";
+            assert_eq!(pick(list, "$0"), Some((Client { pid: 300, tty: "/dev/pts/3".into() }, false)));
+        }
+
+        #[test]
+        fn switches_newest_client_when_none_shows_session() {
+            let list = "100 /dev/pts/1 $0 50\n200 /dev/pts/2 $1 90\n";
+            assert_eq!(pick(list, "$5"), Some((Client { pid: 200, tty: "/dev/pts/2".into() }, true)));
+            assert_eq!(pick("", "$5"), None);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn iterm_uuid_from_env() {
+        assert_eq!(super::iterm_uuid("w0t1p0:9C0D-AB"), Some("9C0D-AB"));
+        assert_eq!(super::iterm_uuid("w0t1p0:"), None);
+        assert_eq!(super::iterm_uuid("nocolon"), None);
     }
 }
 

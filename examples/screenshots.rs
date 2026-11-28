@@ -49,6 +49,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         denials: Vec::new(),
         compacting: None,
         shape: None,
+        quiet_since: None,
     }
 }
 
@@ -406,6 +407,8 @@ fn states() {
     tasked.tasks = tasks(&["a", "b", "c", "d", "e"], 2);
     let mut denied = base(Status::Working, "Edit · main.rs", false);
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
+    let mut quiet = base(Status::Working, "Bash · npm run build", false);
+    quiet.quiet_since = Some(now_ms() - 12 * MIN);
     let cases: Vec<(&str, Session, f32)> = vec![
         ("working", working, 0.30),
         ("subagents", agents, 0.30),
@@ -416,6 +419,7 @@ fn states() {
         ("compacting", compacting, 0.35),
         ("task list 2/5", tasked, 0.30),
         ("auto mode denied", denied, 0.30),
+        ("quiet 12m", quiet, 0.30),
     ];
     let cell_w = 118.0;
     let rows = cases.len().div_ceil(3) as f32;
