@@ -141,7 +141,7 @@ KDE global shortcuts: put a `net.local.glance-jump.desktop` (Exec `glance jump`,
 `X-KDE-GlobalAccel-CommandShortcut=true`) in `~/.local/share/applications`, then bind it in
 System Settings → Shortcuts. Make one such file per command, e.g.
 `net.local.glance-autohide.desktop` with Exec `glance autohide`. Here: Meta+J toggles the list,
-Meta+Shift+J jumps, Meta+Ctrl+Shift+J toggles auto hide.
+Meta+Shift+J jumps, Meta+Ctrl+Shift+J toggles auto hide, Meta+Alt+J mutes.
 
 ## Auto hide
 
