@@ -55,6 +55,10 @@ glance toggle   # expand/collapse the panel; bind to a global shortcut
 glance jump     # focus the session that most needs you; bind to a global shortcut
 ```
 
+KDE global shortcuts: put a `net.local.glance-jump.desktop` (Exec `glance jump`,
+`X-KDE-GlobalAccel-CommandShortcut=true`) in `~/.local/share/applications`, then bind it in
+System Settings → Shortcuts. Here: Meta+J jumps, Meta+Shift+J toggles.
+
 ## Config
 
 `~/.config/glance/config.json`, all fields optional:
