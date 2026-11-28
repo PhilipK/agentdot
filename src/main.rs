@@ -1,3 +1,4 @@
+mod autohide;
 mod config;
 mod focus;
 mod install;
@@ -14,6 +15,7 @@ usage:
   glance status     print the sessions the overlay knows about
   glance toggle     expand or collapse the panel (bind to a global shortcut)
   glance jump       focus the terminal of the session that most needs you
+  glance autohide   toggle auto hide: show only when a session needs you
   glance install    add hooks to ~/.claude/settings.json and a systemd user service
   glance uninstall  remove both again";
 
@@ -28,6 +30,7 @@ fn main() {
         "status" => ipc::run_status(),
         "toggle" => ipc::send(&ipc::Request::Toggle).map(drop),
         "jump" => ipc::send(&ipc::Request::Jump).map(drop),
+        "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),
         _ => {

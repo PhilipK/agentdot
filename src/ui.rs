@@ -1,5 +1,6 @@
 //! The overlay: a wlr layer shell surface in a screen corner, above fullscreen windows.
 
+use crate::autohide;
 use crate::config::{Config, Corner};
 use crate::focus;
 use crate::ipc::{self, Request};
@@ -118,6 +119,10 @@ pub struct App {
     pinned: bool,
     /// Sessions the user dismissed, hidden until their status changes.
     dismissed: std::collections::HashMap<String, u64>,
+    /// Auto hide mode: stay hidden until a session needs the user.
+    auto_hide: bool,
+    /// Brief text pill confirming a `glance autohide` toggle.
+    flash: Option<(Instant, &'static str)>,
     last_reap: Instant,
     dirty: bool,
 }
@@ -147,6 +152,18 @@ impl App {
             .map(|s| s.project())
     }
 
+    /// Fully hidden: a 1x1 surface that lets the pointer through.
+    fn hidden(&self, view: &View) -> bool {
+        if self.expanded || self.flash.is_some() {
+            return false;
+        }
+        if view.sessions.is_empty() {
+            return self.cfg.hide_when_empty || self.auto_hide;
+        }
+        let linger = self.cfg.auto_hide_linger_secs * 1000;
+        self.auto_hide && !autohide::should_show(&view.sessions, ipc::now_ms(), linger)
+    }
+
     fn desired_size(&self) -> (u32, u32) {
         let view = self.view();
         let n = view.sessions.len();
@@ -155,8 +172,15 @@ impl App {
             let h = PANEL_PAD * 2.0 + rows * ROW_H + FOOTER_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
+        if let Some((_, text)) = self.flash {
+            let w = PAD * 2.0 + self.fonts.measure(text, 12.5, true);
+            return (w.ceil() as u32, PILL_H as u32);
+        }
+        if self.hidden(&view) {
+            return (1, 1);
+        }
         if n == 0 {
-            return if self.cfg.hide_when_empty { (1, 1) } else { (PILL_H as u32, PILL_H as u32) };
+            return (PILL_H as u32, PILL_H as u32);
         }
         let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
         if let Some(label) = self.urgent_label(&view) {
@@ -166,6 +190,9 @@ impl App {
     }
 
     fn animating(&self) -> bool {
+        if self.hidden(&self.view()) {
+            return false;
+        }
         self.state.sessions.values().any(|s| match s.status {
             Status::Working => true,
             Status::NeedsInput | Status::Error => !s.seen,
@@ -216,6 +243,13 @@ impl App {
                 self.changed();
             }
             Msg::Req(Request::Jump, _) => self.jump(),
+            Msg::Req(Request::AutoHide, _) => {
+                self.auto_hide = !self.auto_hide;
+                autohide::save(&autohide_path(), self.auto_hide);
+                let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
+                self.flash = Some((Instant::now(), text));
+                self.changed();
+            }
             Msg::Req(Request::Status, mut stream) => {
                 let mut out = serde_json::to_vec(&self.state.ordered()).unwrap_or_default();
                 out.push(b'\n');
@@ -302,6 +336,17 @@ impl App {
                 self.changed();
             }
         }
+        if let Some((at, _)) = self.flash {
+            if now.duration_since(at) > Duration::from_millis(1500) {
+                self.flash = None;
+                self.changed();
+            }
+        }
+        // Auto hide: a finished turn's linger runs out without any event.
+        if self.auto_hide && self.desired_size() != self.requested {
+            self.dirty = true;
+            self.sync_size();
+        }
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.state.reap();
@@ -344,12 +389,15 @@ impl App {
         let hit = hover.and_then(|(x, y)| self.hit(x, y));
         let sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
-        let hidden = !expanded && sessions.is_empty() && self.cfg.hide_when_empty;
+        let hidden = self.hidden(&self.view());
+        let flash = self.flash.map(|(_, text)| text);
         {
             let mut p = Painter { pix: &mut pix, scale: scale as f32, fonts: &mut self.fonts };
             p.clear();
             if expanded {
                 draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t);
+            } else if let Some(text) = flash {
+                draw_flash(&mut p, w as f32, text, opacity);
             } else if !hidden {
                 draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity);
             }
@@ -436,6 +484,12 @@ fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>,
     }
 }
 
+fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
+    let h = PILL_H;
+    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(BASE.a(0.86 * opacity)), Some((TEXT.a(0.10), 1.0)));
+    p.text(text, PAD, h / 2.0 + 4.5, 12.5, true, TEXT);
+}
+
 fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option<&str>, now: u64, t: f32) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
     if sessions.is_empty() {
@@ -479,6 +533,11 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
 
 fn state_path() -> std::path::PathBuf {
     ipc::socket_path().with_file_name("glance-state.json")
+}
+
+/// Runtime `glance autohide` choice, kept next to the state file so it survives restarts.
+fn autohide_path() -> std::path::PathBuf {
+    state_path().with_file_name("glance-autohide.json")
 }
 
 fn save_state(state: &State) {
@@ -531,6 +590,7 @@ fn spawn_listener(listener: UnixListener, tx: channel::Sender<Msg>) {
 pub fn run() -> Result<(), String> {
     let listener = listen()?;
     let cfg = crate::config::load();
+    let auto_hide = autohide::load(&autohide_path()).unwrap_or(cfg.auto_hide);
 
     let conn = Connection::connect_to_env().map_err(|e| format!("wayland: {e}"))?;
     let (globals, event_queue) = registry_queue_init(&conn).map_err(|e| e.to_string())?;
@@ -578,6 +638,8 @@ pub fn run() -> Result<(), String> {
         expanded: false,
         pinned: false,
         dismissed: Default::default(),
+        auto_hide,
+        flash: None,
         last_reap: Instant::now(),
         dirty: true,
     };
