@@ -46,6 +46,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         tasks: Vec::new(),
         denials: Vec::new(),
         compacting: None,
+        shape: None,
     }
 }
 

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::limits::{Hit, Limits};
+use crate::shapes::{self, Shape};
 
 /// What a session is doing, ordered from least to most urgent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -241,6 +242,9 @@ pub struct Session {
     pub denials: Vec<Denial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting: Option<Compaction>,
+    /// The dot's shape, telling this session apart from the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
 }
 
 impl Session {
@@ -249,6 +253,10 @@ impl Session {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    pub fn shape(&self) -> Shape {
+        self.shape.unwrap_or(Shape::Circle)
     }
 
     pub fn running_subagents(&self) -> usize {
@@ -512,7 +520,7 @@ impl State {
             return None;
         }
 
-        let sess = self.sessions.entry(id.clone()).or_insert_with(|| Session {
+        self.sessions.entry(id.clone()).or_insert_with(|| Session {
             id: id.clone(),
             cwd: s(p, "cwd").unwrap_or("?").to_string(),
             title: None,
@@ -531,7 +539,21 @@ impl State {
             tasks: Vec::new(),
             denials: Vec::new(),
             compacting: None,
+            shape: None,
         });
+        // A new job (startup, /clear) gets a new shape, avoiding the one it had.
+        let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
+        if new_job || self.sessions[&id].shape.is_none() {
+            let in_use: Vec<Shape> = self
+                .sessions
+                .values()
+                .filter(|o| o.id != id || new_job)
+                .filter_map(|o| o.shape)
+                .collect();
+            let shape = shapes::pick(&in_use, shapes::seed(&id, now));
+            self.sessions.get_mut(&id).expect("just inserted").shape = Some(shape);
+        }
+        let sess = self.sessions.get_mut(&id).expect("just inserted");
         sess.last_event = now;
         sess.prune_subagents(now);
         if let Some(cwd) = s(p, "cwd") {
@@ -1259,6 +1281,54 @@ mod tests {
         let s1 = &st.sessions["s1"];
         assert_eq!(s1.task_progress(), Some((1, 3)));
         assert_eq!(s1.current_task().map(Task::label), Some("Fixing bug"));
+    }
+
+    fn ev_in(state: &mut State, sid: &str, event: &str, extra: Value, ts: u64) {
+        let mut p = json!({"hook_event_name": event, "session_id": sid, "cwd": "/home/x/proj"});
+        if let Value::Object(m) = extra {
+            for (k, v) in m {
+                p[k] = v;
+            }
+        }
+        state.apply(msg(p, ts));
+    }
+
+    #[test]
+    fn sessions_get_distinct_shapes() {
+        let mut st = State::default();
+        for i in 0..15 {
+            ev_in(&mut st, &format!("s{i}"), "SessionStart", json!({"source": "startup"}), 1);
+        }
+        let shapes: std::collections::HashSet<_> = st.sessions.values().map(|s| s.shape).collect();
+        assert_eq!(shapes.len(), 15);
+        assert!(shapes.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn clear_gets_new_shape_resume_keeps() {
+        let mut st = State::default();
+        ev(&mut st, "SessionStart", json!({"source": "startup"}), 1);
+        let first = st.sessions["s1"].shape;
+        assert!(first.is_some());
+        ev(&mut st, "SessionStart", json!({"source": "resume"}), 2);
+        ev(&mut st, "SessionStart", json!({"source": "compact"}), 3);
+        assert_eq!(st.sessions["s1"].shape, first);
+        ev(&mut st, "SessionStart", json!({"source": "clear"}), 4);
+        let after = st.sessions["s1"].shape;
+        assert!(after.is_some() && after != first);
+    }
+
+    #[test]
+    fn old_state_without_shape_loads() {
+        let old = json!({"sessions": {"s1": {"id": "s1", "cwd": "/x", "title": null, "status": "Working",
+            "activity": "Edit", "origin": {"ancestors": []}, "transcript": null,
+            "started": 1, "since": 1, "last_event": 1, "subagents": [], "seen": false}}});
+        let mut st: State = serde_json::from_value(old).unwrap();
+        assert_eq!(st.sessions["s1"].shape, None);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Read"}), 2);
+        assert!(st.sessions["s1"].shape.is_some());
+        let round: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(round.sessions["s1"].shape, st.sessions["s1"].shape);
     }
 
     #[test]
