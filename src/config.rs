@@ -22,7 +22,7 @@ pub struct Config {
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
     pub sound_done: bool,
-    /// Sound volume for pw-play, 0.0 to 1.0.
+    /// Sound volume, 0.0 to 1.0 (ignored on Windows).
     pub volume: f32,
     /// Overall opacity of the collapsed pill, 0.0 to 1.0.
     pub opacity: f32,
@@ -44,11 +44,22 @@ impl Default for Config {
     }
 }
 
-pub fn path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+/// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    base.join("glance").join("config.json")
+        .unwrap_or_default()
+}
+
+/// `$XDG_CONFIG_HOME/glance/config.json` (default `~/.config`), `%APPDATA%\glance\config.json` on Windows.
+pub fn path() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+    };
+    base.unwrap_or_else(|| home().join(".config")).join("glance").join("config.json")
 }
 
 pub fn load() -> Config {

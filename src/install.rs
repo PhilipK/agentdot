@@ -1,8 +1,8 @@
-//! Wire glance into Claude Code (settings.json hooks) and systemd (user service).
+//! Wire glance into Claude Code (settings.json hooks) and start the overlay at login:
+//! a systemd user service on Linux, a LaunchAgent on macOS, a Run registry value on Windows.
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 const EVENTS: &[&str] = &[
     "SessionStart",
@@ -19,22 +19,27 @@ const EVENTS: &[&str] = &[
     "SubagentStop",
 ];
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
-}
-
 fn settings_path() -> PathBuf {
-    home().join(".claude").join("settings.json")
+    crate::config::home().join(".claude").join("settings.json")
 }
 
-fn unit_path() -> PathBuf {
-    home().join(".config/systemd/user/glance.service")
+/// The hook command line. Claude Code on Windows runs hooks through Git Bash, which eats
+/// backslashes, so use forward slashes there; quote paths with spaces.
+fn hook_command(exe: &Path) -> String {
+    let mut path = exe.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        path = path.trim_start_matches(r"\\?\").replace('\\', "/");
+    }
+    if path.contains(' ') {
+        path = format!("\"{path}\"");
+    }
+    format!("{path} hook")
 }
 
 fn is_ours(entry: &Value) -> bool {
     entry["hooks"]
         .as_array()
-        .map(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with("glance hook"))))
+        .map(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(" hook") && c.contains("glance"))))
         .unwrap_or(false)
 }
 
@@ -69,8 +74,7 @@ fn write_settings(v: &Value) -> Result<(), String> {
 
 pub fn install() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = exe.to_string_lossy();
-    let command = format!("{exe} hook");
+    let command = hook_command(&exe);
 
     let mut settings = strip(read_settings()?);
     let hooks = settings
@@ -90,43 +94,181 @@ pub fn install() -> Result<(), String> {
     }
     write_settings(&settings)?;
     println!("hooks added to {}", settings_path().display());
+    autostart::install(&exe)
+}
 
-    let unit = format!(
-        "[Unit]
+pub fn uninstall() -> Result<(), String> {
+    write_settings(&strip(read_settings()?))?;
+    autostart::uninstall();
+    println!("glance hooks and autostart removed");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod autostart {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn unit_path() -> PathBuf {
+        crate::config::home().join(".config/systemd/user/glance.service")
+    }
+
+    pub fn install(exe: &Path) -> Result<(), String> {
+        let unit = format!(
+            "[Unit]
 Description=glance: Claude Code session overlay
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart={exe} daemon
+ExecStart={} daemon
 Restart=on-failure
 RestartSec=2
 
 [Install]
 WantedBy=graphical-session.target
-"
-    );
-    let path = unit_path();
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(&path, unit).map_err(|e| e.to_string())?;
-    let ok = Command::new("systemctl").args(["--user", "daemon-reload"]).status().is_ok_and(|s| s.success())
-        && Command::new("systemctl")
-            .args(["--user", "enable", "--now", "glance.service"])
-            .status()
-            .is_ok_and(|s| s.success());
-    if !ok {
-        return Err("systemctl enable failed".into());
+",
+            exe.display()
+        );
+        let path = unit_path();
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, unit).map_err(|e| e.to_string())?;
+        let ok = Command::new("systemctl").args(["--user", "daemon-reload"]).status().is_ok_and(|s| s.success())
+            && Command::new("systemctl")
+                .args(["--user", "enable", "--now", "glance.service"])
+                .status()
+                .is_ok_and(|s| s.success());
+        if !ok {
+            return Err("systemctl enable failed".into());
+        }
+        let _ = Command::new("systemctl").args(["--user", "restart", "glance.service"]).status();
+        println!("service enabled: {}", path.display());
+        Ok(())
     }
-    let _ = Command::new("systemctl").args(["--user", "restart", "glance.service"]).status();
-    println!("service enabled: {}", path.display());
-    Ok(())
+
+    pub fn uninstall() {
+        let _ = Command::new("systemctl").args(["--user", "disable", "--now", "glance.service"]).status();
+        let _ = std::fs::remove_file(unit_path());
+        let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+    }
 }
 
-pub fn uninstall() -> Result<(), String> {
-    write_settings(&strip(read_settings()?))?;
-    let _ = Command::new("systemctl").args(["--user", "disable", "--now", "glance.service"]).status();
-    let _ = std::fs::remove_file(unit_path());
-    let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
-    println!("glance hooks and service removed");
-    Ok(())
+#[cfg(target_os = "macos")]
+mod autostart {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const LABEL: &str = "net.local.glance";
+
+    fn plist_path() -> PathBuf {
+        crate::config::home().join(format!("Library/LaunchAgents/{LABEL}.plist"))
+    }
+
+    fn domain() -> String {
+        format!("gui/{}", unsafe { libc::getuid() })
+    }
+
+    fn escape(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    pub fn install(exe: &Path) -> Result<(), String> {
+        let log = crate::ipc::runtime_dir().join("glance.log");
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{exe}</string><string>daemon</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+"#,
+            exe = escape(&exe.to_string_lossy()),
+            log = escape(&log.to_string_lossy()),
+        );
+        let path = plist_path();
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, plist).map_err(|e| e.to_string())?;
+        // Replace a loaded older copy.
+        let _ = Command::new("launchctl").args(["bootout", &format!("{}/{LABEL}", domain())]).output();
+        let ok = Command::new("launchctl")
+            .args(["bootstrap", &domain()])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Err("launchctl bootstrap failed".into());
+        }
+        println!("launch agent loaded: {}", path.display());
+        Ok(())
+    }
+
+    pub fn uninstall() {
+        let _ = Command::new("launchctl").args(["bootout", &format!("{}/{LABEL}", domain())]).output();
+        let _ = std::fs::remove_file(plist_path());
+    }
+}
+
+#[cfg(windows)]
+mod autostart {
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    /// `glanced.exe` next to `glance.exe`: same daemon, but no console window.
+    fn daemon_exe(exe: &Path) -> Result<PathBuf, String> {
+        let d = exe.with_file_name("glanced.exe");
+        if d.exists() { Ok(d) } else { Err(format!("{} not found; copy it next to glance.exe", d.display())) }
+    }
+
+    fn stop_running() {
+        if crate::ipc::send(&crate::ipc::Request::Quit).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+    }
+
+    pub fn install(exe: &Path) -> Result<(), String> {
+        let daemon = daemon_exe(exe)?;
+        let value = wide(&format!("\"{}\"", daemon.display()));
+        let err = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                wide(RUN).as_ptr(),
+                wide("glance").as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                (value.len() * 2) as u32,
+            )
+        };
+        if err != 0 {
+            return Err(format!("registry write failed: error {err}"));
+        }
+        stop_running();
+        std::process::Command::new(&daemon)
+            .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("start {}: {e}", daemon.display()))?;
+        println!("starts at login (HKCU\\{RUN}\\glance) and is running now");
+        Ok(())
+    }
+
+    pub fn uninstall() {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("glance").as_ptr()) };
+        stop_running();
+    }
 }

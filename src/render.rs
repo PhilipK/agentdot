@@ -24,10 +24,16 @@ pub struct Fonts {
     cache: HashMap<(bool, char, u32), (fontdue::Metrics, Vec<u8>)>,
 }
 
-fn load_font(candidates: &[&str]) -> fontdue::Font {
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
+/// (path, index in a font collection)
+type FontFile = (&'static str, u32);
+
+fn load_font(candidates: &[FontFile]) -> fontdue::Font {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    for &(path, index) in candidates {
+        let path = path.replace("%WINDIR%", &windir);
+        if let Ok(bytes) = std::fs::read(&path) {
+            let settings = fontdue::FontSettings { collection_index: index, ..Default::default() };
+            if let Ok(f) = fontdue::Font::from_bytes(bytes, settings) {
                 return f;
             }
         }
@@ -35,22 +41,49 @@ fn load_font(candidates: &[&str]) -> fontdue::Font {
     panic!("glance: no usable font found in {candidates:?}");
 }
 
+#[cfg(target_os = "linux")]
+const REGULAR: &[FontFile] = &[
+    ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
+    ("/usr/share/fonts/TTF/DejaVuSans.ttf", 0),
+    ("/usr/share/fonts/liberation/LiberationSans-Regular.ttf", 0),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+#[cfg(target_os = "linux")]
+const BOLD: &[FontFile] = &[
+    ("/usr/share/fonts/noto/NotoSans-SemiBold.ttf", 0),
+    ("/usr/share/fonts/noto/NotoSans-Bold.ttf", 0),
+    ("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", 0),
+    ("/usr/share/fonts/liberation/LiberationSans-Bold.ttf", 0),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 0),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+];
+
+#[cfg(target_os = "macos")]
+const REGULAR: &[FontFile] = &[
+    ("/System/Library/Fonts/Helvetica.ttc", 0),
+    ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+    ("/Library/Fonts/Arial Unicode.ttf", 0),
+];
+#[cfg(target_os = "macos")]
+const BOLD: &[FontFile] = &[
+    ("/System/Library/Fonts/Helvetica.ttc", 1),
+    ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0),
+    ("/Library/Fonts/Arial Unicode.ttf", 0),
+];
+
+#[cfg(windows)]
+const REGULAR: &[FontFile] = &[(r"%WINDIR%\Fonts\segoeui.ttf", 0), (r"%WINDIR%\Fonts\arial.ttf", 0)];
+#[cfg(windows)]
+const BOLD: &[FontFile] = &[
+    (r"%WINDIR%\Fonts\seguisb.ttf", 0),
+    (r"%WINDIR%\Fonts\segoeuib.ttf", 0),
+    (r"%WINDIR%\Fonts\arialbd.ttf", 0),
+];
+
 impl Fonts {
     pub fn load() -> Fonts {
-        Fonts {
-            regular: load_font(&[
-                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-                "/usr/share/fonts/TTF/DejaVuSans.ttf",
-                "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-            ]),
-            bold: load_font(&[
-                "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
-                "/usr/share/fonts/noto/NotoSans-Bold.ttf",
-                "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
-            ]),
-            cache: HashMap::new(),
-        }
+        Fonts { regular: load_font(REGULAR), bold: load_font(BOLD), cache: HashMap::new() }
     }
 
     fn font(&self, bold: bool) -> &fontdue::Font {

@@ -1,0 +1,28 @@
+pub mod config;
+pub mod focus;
+pub mod install;
+pub mod ipc;
+pub mod overlay;
+pub mod proc;
+pub mod render;
+pub mod sound;
+pub mod state;
+
+#[cfg(target_os = "linux")]
+mod ui_wayland;
+#[cfg(target_os = "macos")]
+mod ui_macos;
+#[cfg(windows)]
+mod ui_windows;
+
+/// Run the overlay on this platform's backend.
+pub fn run_daemon() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return ui_wayland::run();
+    #[cfg(target_os = "macos")]
+    return ui_macos::run();
+    #[cfg(windows)]
+    return ui_windows::run();
+    #[allow(unreachable_code)]
+    Err("no overlay backend for this platform".into())
+}

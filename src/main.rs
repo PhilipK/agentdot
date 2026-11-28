@@ -1,10 +1,4 @@
-mod config;
-mod focus;
-mod install;
-mod ipc;
-mod render;
-mod state;
-mod ui;
+use glance::{install, ipc};
 
 const USAGE: &str = "glance: tiny always on top overlay for Claude Code sessions
 
@@ -14,7 +8,8 @@ usage:
   glance status     print the sessions the overlay knows about
   glance toggle     expand or collapse the panel (bind to a global shortcut)
   glance jump       focus the terminal of the session that most needs you
-  glance install    add hooks to ~/.claude/settings.json and a systemd user service
+  glance quit       stop the overlay
+  glance install    add hooks to ~/.claude/settings.json and start the overlay at login
   glance uninstall  remove both again";
 
 fn main() {
@@ -24,10 +19,14 @@ fn main() {
             ipc::run_hook();
             Ok(())
         }
-        "daemon" => ui::run(),
+        "daemon" => glance::run_daemon(),
         "status" => ipc::run_status(),
         "toggle" => ipc::send(&ipc::Request::Toggle).map(drop),
-        "jump" => ipc::send(&ipc::Request::Jump).map(drop),
+        "jump" => {
+            ipc::allow_foreground();
+            ipc::send(&ipc::Request::Jump).map(drop)
+        }
+        "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),
         _ => {

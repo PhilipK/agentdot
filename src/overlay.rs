@@ -1,0 +1,464 @@
+//! Platform neutral overlay: session view, hover/click behaviour and drawing. A backend
+//! (Wayland, Win32, AppKit) owns the window, feeds pointer and IPC events in, asks for the
+//! desired logical size, and presents what `render` paints.
+
+use crate::config::Config;
+use crate::focus;
+use crate::ipc::{self, Conn, Request};
+use crate::render::{Fonts, Painter, Rgba};
+use crate::state::{Alert, Session, State, Status};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tiny_skia::Pixmap;
+
+// Catppuccin Mocha, to match the kitty theme.
+const BASE: Rgba = Rgba::hex(0x11111b);
+const TEXT: Rgba = Rgba::hex(0xcdd6f4);
+const SUBTLE: Rgba = Rgba::hex(0x9399b2);
+const FAINT: Rgba = Rgba::hex(0x6c7086);
+const MAUVE: Rgba = Rgba::hex(0xcba6f7);
+const GREEN: Rgba = Rgba::hex(0xa6e3a1);
+const PEACH: Rgba = Rgba::hex(0xfab387);
+const RED: Rgba = Rgba::hex(0xf38ba8);
+
+pub const PILL_H: f32 = 30.0;
+const PAD: f32 = 11.0;
+const DOT: f32 = 12.0;
+const GAP: f32 = 8.0;
+pub const PANEL_W: f32 = 380.0;
+const ROW_H: f32 = 48.0;
+const PANEL_PAD: f32 = 6.0;
+const FOOTER_H: f32 = 22.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+fn status_color(st: Status) -> Rgba {
+    match st {
+        Status::Idle => FAINT,
+        Status::Working => MAUVE,
+        Status::Done => GREEN,
+        Status::NeedsInput => PEACH,
+        Status::Error => RED,
+    }
+}
+
+fn ago(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m", s / 60),
+        _ => format!("{}h{:02}", s / 3600, (s % 3600) / 60),
+    }
+}
+
+pub struct Core {
+    pub cfg: Config,
+    state: State,
+    fonts: Fonts,
+    start: Instant,
+
+    hover: Option<(f64, f64)>,
+    hover_since: Option<Instant>,
+    left_at: Option<Instant>,
+    expanded: bool,
+    /// Expanded by `glance toggle`; stays open until toggled or hovered and left.
+    pinned: bool,
+    /// Sessions the user dismissed, hidden until their status changes.
+    dismissed: HashMap<String, u64>,
+    last_reap: Instant,
+    dirty: bool,
+}
+
+/// What the current frame shows; computed from state, drives size and hit testing.
+struct View<'a> {
+    sessions: Vec<&'a Session>,
+}
+
+impl Core {
+    pub fn new(cfg: Config) -> Core {
+        Core {
+            cfg,
+            state: load_state(),
+            fonts: Fonts::load(),
+            start: Instant::now(),
+            hover: None,
+            hover_since: None,
+            left_at: None,
+            expanded: false,
+            pinned: false,
+            dismissed: HashMap::new(),
+            last_reap: Instant::now(),
+            dirty: true,
+        }
+    }
+
+    fn view(&self) -> View<'_> {
+        let sessions = self
+            .state
+            .ordered()
+            .into_iter()
+            .filter(|s| self.dismissed.get(&s.id) != Some(&s.since))
+            .collect();
+        View { sessions }
+    }
+
+    /// The most urgent unseen session, named in the collapsed pill.
+    fn urgent_label(&self, view: &View) -> Option<String> {
+        view.sessions
+            .iter()
+            .filter(|s| s.status.is_urgent() && !s.seen)
+            .max_by_key(|s| (s.status, s.since))
+            .map(|s| s.project())
+    }
+
+    /// Nothing to show: the backend should make the window invisible and click through.
+    pub fn hidden(&self) -> bool {
+        !self.expanded && self.cfg.hide_when_empty && self.view().sessions.is_empty()
+    }
+
+    /// Window size in logical px.
+    pub fn desired_size(&self) -> (u32, u32) {
+        let view = self.view();
+        let n = view.sessions.len();
+        if self.expanded {
+            let rows = n.max(1) as f32;
+            let h = PANEL_PAD * 2.0 + rows * ROW_H + FOOTER_H;
+            return (PANEL_W as u32, h.ceil() as u32);
+        }
+        if n == 0 {
+            return if self.cfg.hide_when_empty { (1, 1) } else { (PILL_H as u32, PILL_H as u32) };
+        }
+        let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
+        if let Some(label) = self.urgent_label(&view) {
+            w += GAP + self.fonts.measure(&label, 12.5, true).min(160.0);
+        }
+        (w.ceil() as u32, PILL_H as u32)
+    }
+
+    fn animating(&self) -> bool {
+        self.state.sessions.values().any(|s| match s.status {
+            Status::Working => true,
+            Status::NeedsInput | Status::Error => !s.seen,
+            _ => false,
+        })
+    }
+
+    /// True when the next `render` would differ from the last one.
+    pub fn needs_draw(&self) -> bool {
+        self.dirty || self.animating()
+    }
+
+    /// How long the backend may sleep before the next `tick`.
+    pub fn interval(&self) -> Duration {
+        if self.animating() || self.hover_since.is_some() || self.left_at.is_some() {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(500)
+        }
+    }
+
+    fn on_alert(&self, alert: Alert) {
+        let on = match alert {
+            Alert::NeedsInput => self.cfg.sound_needs_input,
+            Alert::Done => self.cfg.sound_done,
+        };
+        if on {
+            crate::sound::play(alert, self.cfg.volume);
+        }
+    }
+
+    pub fn handle(&mut self, req: Request, conn: Conn) {
+        match req {
+            Request::Hook(hook) => {
+                if let Some(alert) = self.state.apply(hook) {
+                    self.on_alert(alert);
+                }
+                self.changed();
+            }
+            Request::Toggle => {
+                self.pinned = !self.pinned;
+                self.expanded = self.pinned;
+                self.left_at = None;
+                self.changed();
+            }
+            Request::Jump => self.jump(),
+            Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
+            Request::Quit => std::process::exit(0),
+        }
+    }
+
+    fn changed(&mut self) {
+        self.dirty = true;
+        save_state(&self.state);
+    }
+
+    /// Session under the pointer, if any.
+    fn hit(&self, x: f64, y: f64) -> Option<String> {
+        let view = self.view();
+        if self.expanded {
+            let i = ((y as f32 - PANEL_PAD) / ROW_H).floor();
+            if i < 0.0 {
+                return None;
+            }
+            return view.sessions.get(i as usize).map(|s| s.id.clone());
+        }
+        let i = ((x as f32 - PAD + GAP / 2.0) / (DOT + GAP)).floor();
+        if i < 0.0 {
+            return None;
+        }
+        view.sessions.get(i as usize).map(|s| s.id.clone())
+    }
+
+    /// Focus the session that most needs the user: questions first, then finished turns.
+    fn jump(&mut self) {
+        let pick = self
+            .view()
+            .sessions
+            .into_iter()
+            .filter(|s| !s.seen || s.status.is_urgent())
+            .filter(|s| s.status >= Status::Done)
+            .min_by_key(|s| (!s.status.is_urgent(), s.since))
+            .map(|s| s.id.clone());
+        if let Some(s) = pick.and_then(|id| self.state.sessions.get_mut(&id)) {
+            s.seen = true;
+            focus::focus(s.origin.clone());
+            self.changed();
+        }
+    }
+
+    pub fn pointer_enter(&mut self, x: f64, y: f64) {
+        self.hover = Some((x, y));
+        self.hover_since = Some(Instant::now());
+        self.left_at = None;
+        self.dirty = true;
+    }
+
+    pub fn pointer_motion(&mut self, x: f64, y: f64) {
+        self.hover = Some((x, y));
+        self.dirty = true;
+    }
+
+    pub fn pointer_leave(&mut self) {
+        self.hover = None;
+        self.hover_since = None;
+        self.left_at = Some(Instant::now());
+        self.dirty = true;
+    }
+
+    pub fn hovering(&self) -> bool {
+        self.hover.is_some()
+    }
+
+    pub fn click(&mut self, button: Button) {
+        let Some((x, y)) = self.hover else { return };
+        let Some(id) = self.hit(x, y) else { return };
+        match button {
+            Button::Left => {
+                if let Some(s) = self.state.sessions.get_mut(&id) {
+                    s.seen = true;
+                    focus::focus(s.origin.clone());
+                }
+            }
+            Button::Right | Button::Middle => {
+                if let Some(s) = self.state.sessions.get(&id) {
+                    self.dismissed.insert(id, s.since);
+                }
+            }
+        }
+        self.changed();
+    }
+
+    /// Timers: hover intent, reaping dead sessions, interrupt detection.
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        // Hover intent: expand after a short dwell, collapse after a short grace.
+        if let Some(since) = self.hover_since {
+            if !self.expanded && now.duration_since(since) > Duration::from_millis(120) {
+                self.expanded = true;
+                self.changed();
+            }
+        }
+        if let Some(left) = self.left_at {
+            if self.expanded && now.duration_since(left) > Duration::from_millis(350) {
+                self.expanded = false;
+                self.pinned = false;
+                self.left_at = None;
+                self.changed();
+            }
+        }
+        if now.duration_since(self.last_reap) > Duration::from_secs(2) {
+            self.last_reap = now;
+            let reaped = self.state.reap();
+            let interrupted = self.state.check_interrupts(ipc::now_ms());
+            let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
+            self.dismissed.retain(|k, _| live.contains(k));
+            if reaped || interrupted {
+                self.changed();
+            }
+            // Elapsed times in the panel tick over.
+            if self.expanded {
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Paint a frame of logical size `w` x `h` at `scale` device px per logical px.
+    pub fn render(&mut self, w: u32, h: u32, scale: f32) -> Option<Pixmap> {
+        self.dirty = false;
+        let bw = (w as f32 * scale).round().max(1.0) as u32;
+        let bh = (h as f32 * scale).round().max(1.0) as u32;
+        let mut pix = Pixmap::new(bw, bh)?;
+        let t = self.start.elapsed().as_secs_f32();
+
+        // Take what we need out of self so the painter can borrow fonts mutably.
+        let expanded = self.expanded;
+        let opacity = self.cfg.opacity;
+        let now_ms = ipc::now_ms();
+        let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
+        let sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
+        let hidden = self.hidden();
+        let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts };
+        p.clear();
+        if expanded {
+            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t);
+        } else if !hidden {
+            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity);
+        }
+        Some(pix)
+    }
+}
+
+/// Premultiplied RGBA (tiny-skia) to premultiplied BGRA, the byte order of Wayland ARGB8888,
+/// Win32 DIBs and CoreGraphics 32 bit little endian.
+pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = s[3];
+    }
+}
+
+fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
+    let c = status_color(s.status);
+    let r = DOT / 2.0;
+    match s.status {
+        Status::Idle => p.ring(cx, cy, r - 1.5, 1.5, c),
+        Status::Working => {
+            p.ring(cx, cy, r - 1.5, 2.2, c.a(0.22));
+            let speed = if s.subagents > 0 && s.activity.contains("background") { 0.6 } else { 1.0 };
+            let a0 = t * std::f32::consts::TAU * 0.8 * speed;
+            p.arc(cx, cy, r - 1.5, a0, 2.0, 2.2, c);
+        }
+        Status::Done => {
+            if !s.seen {
+                p.circle(cx, cy, r + 2.5, c.a(0.18));
+            }
+            p.circle(cx, cy, r - 0.5, if s.seen { c.a(0.55) } else { c });
+        }
+        Status::NeedsInput | Status::Error => {
+            if !s.seen {
+                let phase = (t * 1.1).fract();
+                p.circle(cx, cy, r + 1.0 + phase * 6.0, c.a(0.45 * (1.0 - phase)));
+            }
+            p.circle(cx, cy, r - 0.5, c);
+        }
+    }
+}
+
+fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>, t: f32, opacity: f32) {
+    let h = PILL_H;
+    let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen);
+    let bg = BASE.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
+    let border = if urgent {
+        let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
+        (PEACH.a(pulse), 1.5)
+    } else {
+        (TEXT.a(0.10), 1.0)
+    };
+    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(bg), Some(border));
+    if sessions.is_empty() {
+        p.ring(w / 2.0, h / 2.0, 3.0, 1.2, FAINT.a(0.8));
+        return;
+    }
+    let mut x = PAD + DOT / 2.0;
+    for s in sessions {
+        draw_dot(p, x, h / 2.0, s, t);
+        x += DOT + GAP;
+    }
+    if let Some(label) = label {
+        let x0 = x - DOT / 2.0;
+        let max = w - x0 - PAD;
+        let text = p.fonts.fit(label, 12.5, true, max);
+        p.text(&text, x0, h / 2.0 + 4.5, 12.5, true, PEACH);
+    }
+}
+
+fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option<&str>, now: u64, t: f32) {
+    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
+    if sessions.is_empty() {
+        p.text("No Claude sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
+    }
+    for (i, s) in sessions.iter().enumerate() {
+        let top = PANEL_PAD + i as f32 * ROW_H;
+        if hit == Some(s.id.as_str()) {
+            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, ROW_H - 2.0, 10.0, Some(TEXT.a(0.07)), None);
+        }
+        draw_dot(p, 22.0, top + ROW_H / 2.0, s, t);
+
+        let x = 40.0;
+        let right = w - 16.0;
+        let time = ago(now.saturating_sub(s.since));
+        let tw = p.fonts.measure(&time, 11.0, false);
+        p.text(&time, right - tw, top + 20.0, 11.0, false, FAINT);
+
+        let avail = right - tw - 10.0 - x;
+        let project = s.project();
+        let name = p.fonts.fit(&project, 13.5, true, avail);
+        let used = p.text(&name, x, top + 20.0, 13.5, true, TEXT);
+        if let Some(title) = &s.title {
+            let rest = avail - used - 4.0;
+            if rest > 40.0 {
+                let tt = p.fonts.fit(&format!("· {title}"), 12.5, false, rest);
+                p.text(&tt, x + used + 5.0, top + 20.0, 12.5, false, SUBTLE);
+            }
+        }
+
+        let act_color = match s.status {
+            Status::Working | Status::Idle => SUBTLE,
+            other => status_color(other),
+        };
+        let act = p.fonts.fit(&s.activity, 12.0, false, right - x);
+        p.text(&act, x, top + 38.0, 12.0, false, act_color);
+    }
+    let fy = h - PANEL_PAD - 7.0;
+    p.text("click: jump to terminal   right click: dismiss", 18.0, fy, 10.5, false, FAINT.a(0.8));
+}
+
+fn state_path() -> std::path::PathBuf {
+    ipc::runtime_dir().join("glance-state.json")
+}
+
+fn save_state(state: &State) {
+    if let Ok(json) = serde_json::to_vec(state) {
+        let tmp = state_path().with_extension("tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(tmp, state_path());
+        }
+    }
+}
+
+fn load_state() -> State {
+    let mut st: State = std::fs::read(state_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    st.reap();
+    st
+}

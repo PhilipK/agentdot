@@ -35,6 +35,9 @@ pub struct Origin {
     /// Ancestor pids of the hook process, nearest first. One of them owns the terminal window.
     pub ancestors: Vec<u32>,
     pub claude_pid: Option<u32>,
+    /// Windows: console window of the hook process, a fallback focus target.
+    #[serde(default)]
+    pub console_window: Option<u64>,
 }
 
 /// One message from `glance hook` to the daemon.
@@ -305,7 +308,7 @@ impl State {
     pub fn reap(&mut self) -> bool {
         let before = self.sessions.len();
         self.sessions.retain(|_, s| match s.origin.claude_pid {
-            Some(pid) => Path::new(&format!("/proc/{pid}")).exists(),
+            Some(pid) => crate::proc::alive(pid),
             None => true,
         });
         before != self.sessions.len()
