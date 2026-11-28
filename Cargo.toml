@@ -31,7 +31,7 @@ wayland-client = "0.31.15"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
+objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString"] }
 core-graphics = "0.24"
 foreign-types = "0.5"
 

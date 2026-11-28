@@ -86,6 +86,43 @@ impl Default for Palette {
     }
 }
 
+impl Palette {
+    /// Catppuccin Latte, the light counterpart of the defaults.
+    pub fn latte() -> Palette {
+        Palette {
+            background: Rgba::hex(0xeff1f5),
+            text: Rgba::hex(0x4c4f69),
+            subtle: Rgba::hex(0x6c6f85),
+            faint: Rgba::hex(0x8c8fa1),
+            working: Rgba::hex(0x8839ef),
+            done: Rgba::hex(0x40a02b),
+            warning: Rgba::hex(0x9c8352),
+            usage: Rgba::hex(0x6c6f85),
+            attention: Rgba::hex(0xfe640b),
+            error: Rgba::hex(0xd20f39),
+        }
+    }
+
+    /// For drawing straight onto a light surface (a light menu bar): roles still at their
+    /// default take the Latte color, ones the user set stay as they are.
+    pub fn on_light(self) -> Palette {
+        let (d, l) = (Palette::default(), Palette::latte());
+        let pick = |mine: Rgba, def: Rgba, light: Rgba| if mine == def { light } else { mine };
+        Palette {
+            background: pick(self.background, d.background, l.background),
+            text: pick(self.text, d.text, l.text),
+            subtle: pick(self.subtle, d.subtle, l.subtle),
+            faint: pick(self.faint, d.faint, l.faint),
+            working: pick(self.working, d.working, l.working),
+            done: pick(self.done, d.done, l.done),
+            warning: pick(self.warning, d.warning, l.warning),
+            usage: pick(self.usage, d.usage, l.usage),
+            attention: pick(self.attention, d.attention, l.attention),
+            error: pick(self.error, d.error, l.error),
+        }
+    }
+}
+
 pub struct Fonts {
     regular: fontdue::Font,
     bold: fontdue::Font,

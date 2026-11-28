@@ -578,6 +578,40 @@ fn settings_window() {
     save_png(&scene, "settings.png");
 }
 
+/// The macOS menu bar strip on a dark and a light menu bar, next to made up status items.
+fn menubar() {
+    let (w, bar_h, gap) = (440.0, 24.0, 8.0);
+    let h = 2.0 * bar_h + gap;
+    let mut scene = Pixmap::new((w * SCALE) as u32, (h * SCALE) as u32).unwrap();
+    let mut fonts = Fonts::load();
+    for (i, light) in [false, true].into_iter().enumerate() {
+        let top = i as f32 * (bar_h + gap);
+        let (bar, ink) = if light { (Rgba::hex(0xe9e9ee), Rgba::hex(0x1d1d1f)) } else { (Rgba::hex(0x26262c), Rgba::hex(0xf2f2f7)) };
+        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+        p.rrect(0.0, top, w, bar_h, 0.0, Some(bar), None);
+        let clock = "Sat 28 Nov  14:32";
+        let cw = p.fonts.measure(clock, 12.0, false);
+        let mut x = w - 12.0 - cw;
+        p.text(clock, x, top + bar_h / 2.0 + 4.5, 12.0, false, ink);
+        // Stand ins for other status items: a battery and a wifi fan.
+        x -= 34.0;
+        p.rrect(x, top + 8.0, 20.0, 9.0, 2.5, None, Some((ink.a(0.9), 1.0)));
+        p.rrect(x + 2.0, top + 10.0, 12.0, 5.0, 1.2, Some(ink.a(0.9)), None);
+        x -= 26.0;
+        for k in 0..3 {
+            let r = 3.0 + k as f32 * 3.2;
+            p.arc(x + 8.0, top + 17.0, r, -2.4, 1.65, 1.6, ink.a(0.9));
+        }
+        let mut core = Core::demo(Config::default(), busy());
+        core.demo_pose(false, None, None, 0.3);
+        core.set_bar(true);
+        let (sw, sh) = core.strip_size(bar_h);
+        let pix = core.render_strip(sw, sh, SCALE, light).unwrap();
+        place(&mut scene, &pix, x - 14.0 - sw as f32, top + (bar_h - sh as f32) / 2.0);
+    }
+    save_png(&scene, "menubar.png");
+}
+
 fn main() {
     std::fs::create_dir_all("docs").unwrap();
     settings_window();
@@ -585,5 +619,6 @@ fn main() {
     shapes_sheet();
     limits();
     panel();
+    menubar();
     hero();
 }

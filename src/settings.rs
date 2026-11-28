@@ -39,6 +39,7 @@ pub enum Item {
     HideWhenEmpty,
     Opacity,
     Corner,
+    MenuBar,
     Shapes,
     Limit,
     LimitLevels,
@@ -62,6 +63,7 @@ impl Item {
             Item::HideWhenEmpty => "Hide when no sessions run",
             Item::Opacity => "Pill opacity",
             Item::Corner => "Corner",
+            Item::MenuBar => "Menu bar",
             Item::Shapes => "Session shapes",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
@@ -79,6 +81,7 @@ impl Item {
             Item::HideWhenEmpty => "No pill at all while idle",
             Item::Opacity => "The collapsed pill",
             Item::Corner => "Where the pill sits on screen",
+            Item::MenuBar => "Dots in the menu bar, the corner while it hides",
             Item::Shapes => "Its own shape per session, not dots",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
@@ -99,10 +102,12 @@ impl Item {
 /// Sections in window order. Windows plays its sounds at a fixed volume, so no volume there.
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
     let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::Volume, Item::Mute];
+    // Only macOS has the menu bar mode.
+    let look = [Item::MenuBar, Item::Corner, Item::Shapes, Item::Limit, Item::LimitLevels];
     vec![
         ("SOUNDS", sounds.into_iter().filter(|&i| !(cfg!(windows) && i == Item::Volume)).collect()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
-        ("LOOK", vec![Item::Corner, Item::Shapes, Item::Limit, Item::LimitLevels]),
+        ("LOOK", look.into_iter().filter(|&i| cfg!(target_os = "macos") || i != Item::MenuBar).collect()),
     ]
 }
 
@@ -179,6 +184,7 @@ impl Model {
             Item::Mute => self.muted,
             Item::AutoHide => self.auto_hide,
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
+            Item::MenuBar => self.cfg.menu_bar,
             Item::Shapes => self.cfg.session_shapes,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
@@ -222,6 +228,7 @@ impl Model {
             Hit::Toggle(Item::SoundNeedsInput) => flip("sound_needs_input", &mut c.sound_needs_input),
             Hit::Toggle(Item::SoundDone) => flip("sound_done", &mut c.sound_done),
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
+            Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),

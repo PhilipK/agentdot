@@ -154,8 +154,8 @@ The same binary builds on all three; `glance install` sets up hooks and login au
 
 | | Linux (KDE Wayland) | Windows 10/11 | macOS |
 | --- | --- | --- | --- |
-| Window | wlr layer shell, overlay layer | topmost layered window, no taskbar button, never takes focus | borderless window at status level on all Spaces, no Dock icon |
-| Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces |
+| Window | wlr layer shell, overlay layer | topmost layered window, no taskbar button, never takes focus | menu bar item, panel in a borderless window at status level on all Spaces, no Dock icon |
+| Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces (as the corner pill) |
 | Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab |
 | kitty tab switching | yes | n/a | yes |
 | Autostart | systemd user service | `HKCU\…\Run` value starting `glanced.exe` | LaunchAgent `net.local.glance` |
@@ -198,6 +198,23 @@ install -m755 target/release/glance ~/.local/bin/glance
 
 Global shortcuts: a Shortcuts.app shortcut with a "Run Shell Script" action (`~/.local/bin/glance
 jump`), bound under its details, or skhd / Hammerspoon.
+
+#### Menu bar
+
+<p align="center">
+  <img src="docs/menubar.png" alt="the dots in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
+</p>
+
+On macOS the dots live in the menu bar instead of a screen corner. They sit on the bare bar,
+with Catppuccin Latte colors on a light one (colors you set yourself stay as they are), and the
+5 hour usage becomes a small ring after them. Up to 8 dots show, then `+N`. Hovering the item
+opens the panel under it; clicking a dot jumps to that session, right clicking dismisses it.
+Cmd-drag the item to move it; the spot is remembered.
+
+When the menu bar is out of sight (a fullscreen app, or "Automatically hide and show the menu
+bar"), the corner pill takes over until it comes back, so fullscreen video and games still show
+it. On a notched MacBook, an item that does not fit next to the notch is hidden by macOS, and the
+corner pill should show instead. Set `menu_bar` to `false` to always use the corner.
 
 ## Commands
 
@@ -243,7 +260,7 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `glance settings`) for a settings window with every
-option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, session shapes
+option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), session shapes
 and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `glance mute` and `glance autohide`. Colors and the margin are only in the file; "Open
@@ -272,6 +289,7 @@ shows it and saves nothing until it is fixed.
   "show_session_limit": true,
   "session_limit_levels": true,
   "session_shapes": true,
+  "menu_bar": true,
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",

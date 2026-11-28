@@ -36,6 +36,11 @@ const SUB_PAD: f32 = 4.0;
 const SUB_MAX: usize = 4;
 /// Center of a session's dot in the panel.
 const DOT_X: f32 = 16.0;
+/// Menu bar strip: side padding, dots shown before "+N", label cap, usage glyph diameter.
+const STRIP_PAD: f32 = 4.0;
+const STRIP_MAX: usize = 8;
+const STRIP_LABEL_MAX: f32 = 100.0;
+const USAGE: f32 = 9.0;
 
 /// Subagents listed under a session, running first then most recently finished, capped,
 /// plus how many did not fit.
@@ -163,6 +168,21 @@ pub struct Core {
     dirty: bool,
     /// The settings window started from the cog, so a second click does not open another.
     settings: Option<std::process::Child>,
+    /// macOS menu bar mode: the collapsed dots live in a status item strip (`render_strip`),
+    /// the backend window only carries the panel.
+    bar: bool,
+    /// The pointer is over the strip rather than the backend window.
+    hover_strip: bool,
+}
+
+/// What the menu bar strip shows after its dots, measured once for size and drawing.
+struct StripParts {
+    shown: usize,
+    more: usize,
+    label: Option<String>,
+    countdown: Option<String>,
+    usage: Option<f32>,
+    lv: LimitView,
 }
 
 /// What the current frame shows; computed from state, drives size and hit testing.
@@ -192,6 +212,8 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            bar: false,
+            hover_strip: false,
         }
     }
 
@@ -217,6 +239,8 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            bar: false,
+            hover_strip: false,
         }
     }
 
@@ -285,6 +309,31 @@ impl Core {
         self.auto_hide && !autohide::should_show(&view.sessions, ipc::now_ms(), linger)
     }
 
+    /// Switch menu bar mode on or off (see `render_strip`).
+    pub fn set_bar(&mut self, on: bool) {
+        if self.bar != on {
+            self.bar = on;
+            self.dirty = true;
+        }
+    }
+
+    pub fn bar(&self) -> bool {
+        self.bar
+    }
+
+    /// The backend window has nothing to show: hidden, or in menu bar mode with the panel shut.
+    pub fn window_hidden(&self) -> bool {
+        self.hidden() || (self.bar && !self.expanded)
+    }
+
+    /// Tell the core which surface the pointer coordinates belong to: the strip or the window.
+    pub fn pointer_on_strip(&mut self, on: bool) {
+        if self.hover_strip != on {
+            self.hover_strip = on;
+            self.dirty = true;
+        }
+    }
+
     /// Window size in logical px.
     pub fn desired_size(&self) -> (u32, u32) {
         let view = self.view();
@@ -294,6 +343,9 @@ impl Core {
             let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
             let h = PANEL_PAD * 2.0 + rows + FOOT_H;
             return (PANEL_W as u32, h.ceil() as u32);
+        }
+        if self.bar {
+            return (1, 1);
         }
         if let Some((_, text)) = self.flash {
             let w = PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true);
@@ -410,7 +462,7 @@ impl Core {
     /// What is under the pointer, if anything.
     fn hit(&self, x: f64, y: f64) -> Option<Target> {
         let view = self.view();
-        if self.expanded {
+        if self.expanded && !self.hover_strip {
             let (x, y) = (x as f32, y as f32);
             let foot = self.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
             if y >= foot {
@@ -428,8 +480,9 @@ impl Core {
             }
             return None;
         }
-        let i = ((x as f32 - PAD + GAP / 2.0) / (DOT + GAP)).floor();
-        if i < 0.0 {
+        let pad = if self.bar { STRIP_PAD } else { PAD };
+        let i = ((x as f32 - pad + GAP / 2.0) / (DOT + GAP)).floor();
+        if i < 0.0 || (self.bar && i as usize >= STRIP_MAX) {
             return None;
         }
         view.sessions.get(i as usize).map(|s| Target::Session(s.id.clone()))
@@ -627,12 +680,126 @@ impl Core {
         p.clear();
         if expanded {
             draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_ref(), now_ms, t, &lv);
+        } else if self.bar {
+            // The strip carries the collapsed view.
         } else if let Some(text) = flash {
             draw_flash(&mut p, w as f32, text, opacity);
         } else if !hidden {
             draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity, &lv);
         }
         Some(pix)
+    }
+
+    fn strip_parts(&self, view: &View) -> StripParts {
+        let lv = self.limit_view(ipc::now_ms());
+        let n = view.sessions.len();
+        StripParts {
+            shown: n.min(STRIP_MAX),
+            more: n.saturating_sub(STRIP_MAX),
+            label: self.urgent_label(view),
+            countdown: lv.countdown(),
+            // The countdown already says the limit is hit.
+            usage: lv.session.filter(|_| lv.blocked.is_none()),
+            lv,
+        }
+    }
+
+    /// Size in logical px of the menu bar strip, `h` tall.
+    pub fn strip_size(&self, h: f32) -> (u32, u32) {
+        let hh = h.ceil() as u32;
+        if let Some((_, text)) = self.flash {
+            let w = STRIP_PAD * 2.0 + 2.0 + self.fonts.measure(text, LABEL_SIZE, true);
+            return (w.ceil() as u32, hh);
+        }
+        let view = self.view();
+        if self.hidden_in(&view) {
+            return (1, hh);
+        }
+        let parts = self.strip_parts(&view);
+        let mut items = Vec::new();
+        if parts.shown == 0 {
+            if parts.countdown.is_none() {
+                return (hh, hh);
+            }
+        } else {
+            items.push(parts.shown as f32 * DOT + (parts.shown as f32 - 1.0) * GAP);
+        }
+        if parts.more > 0 {
+            items.push(self.fonts.measure(&format!("+{}", parts.more), LABEL_SIZE, true));
+        }
+        if let Some(label) = &parts.label {
+            items.push(self.fonts.measure(label, LABEL_SIZE, true).min(STRIP_LABEL_MAX));
+        }
+        if let Some(c) = &parts.countdown {
+            items.push(CLOCK + 4.0 + stable_width(&self.fonts, c, LABEL_SIZE));
+        }
+        if parts.usage.is_some() {
+            items.push(USAGE);
+        }
+        let gaps = items.len().saturating_sub(1) as f32 * GAP;
+        let w = STRIP_PAD * 2.0 + items.iter().sum::<f32>() + gaps;
+        (w.ceil() as u32, hh)
+    }
+
+    /// Paint the menu bar strip: the pill's dots, label and countdown on the bare menu bar, and
+    /// 5 hour usage as a small ring at the end. `light` picks colors that read on a light bar.
+    pub fn render_strip(&mut self, w: u32, h: u32, scale: f32, light: bool) -> Option<Pixmap> {
+        self.dirty = false;
+        let bw = (w as f32 * scale).round().max(1.0) as u32;
+        let bh = (h as f32 * scale).round().max(1.0) as u32;
+        let mut pix = Pixmap::new(bw, bh)?;
+        let t = self.start.elapsed().as_secs_f32();
+        let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        if !self.cfg.session_shapes {
+            sessions.iter_mut().for_each(|s| s.shape = None);
+        }
+        let view = View { sessions: sessions.iter().collect() };
+        let hidden = self.hidden_in(&view);
+        let parts = self.strip_parts(&view);
+        let flash = self.flash.map(|(_, text)| text);
+        let pal = if light { self.cfg.colors.on_light() } else { self.cfg.colors };
+        let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal };
+        p.clear();
+        let (w, cy) = (w as f32, h as f32 / 2.0);
+        if let Some(text) = flash {
+            p.text(text, STRIP_PAD + 1.0, cy + 4.0, LABEL_SIZE, true, p.pal.text);
+        } else if !hidden {
+            draw_strip(&mut p, w, cy, &sessions, &parts, t);
+        }
+        Some(pix)
+    }
+}
+
+fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &StripParts, t: f32) {
+    if sessions.is_empty() && parts.countdown.is_none() {
+        p.ring(w / 2.0, cy, 2.5, 1.1, p.pal.faint.a(0.8));
+        return;
+    }
+    let mut x = STRIP_PAD;
+    for s in &sessions[..parts.shown] {
+        let cx = x + DOT / 2.0;
+        draw_dot(p, cx, cy, s, t);
+        draw_satellites(p, cx, cy, s.running_subagents(), t);
+        draw_dot_marks(p, cx, cy, s);
+        x += DOT + GAP;
+    }
+    if parts.more > 0 {
+        x += p.text(&format!("+{}", parts.more), x, cy + 4.0, LABEL_SIZE, true, p.pal.subtle) + GAP;
+    }
+    if let Some(label) = &parts.label {
+        let text = p.fonts.fit(label, LABEL_SIZE, true, STRIP_LABEL_MAX);
+        x += p.text(&text, x, cy + 4.0, LABEL_SIZE, true, p.pal.attention) + GAP;
+    }
+    if let Some(c) = &parts.countdown {
+        x += draw_countdown(p, x, cy, c, p.pal.error) + GAP;
+    }
+    if let Some(pct) = parts.usage {
+        let (ux, r) = (x + USAGE / 2.0, USAGE / 2.0 - 0.75);
+        p.ring(ux, cy, r, 1.5, p.pal.text.a(0.18));
+        if pct > 0.0 {
+            let sweep = (pct / 100.0).min(1.0) * std::f32::consts::TAU;
+            p.arc(ux, cy, r, -std::f32::consts::FRAC_PI_2, sweep, 1.5, parts.lv.color(&p.pal, pct));
+        }
     }
 }
 
@@ -1090,4 +1257,107 @@ fn load_state() -> State {
         .unwrap_or_default();
     st.reap();
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Origin;
+
+    fn session(i: usize) -> Session {
+        let now = ipc::now_ms();
+        Session {
+            id: format!("s{i}"),
+            cwd: format!("/src/p{i}"),
+            title: None,
+            status: Status::Working,
+            activity: String::new(),
+            origin: Origin::default(),
+            transcript: None,
+            started: now - 100_000 + i as u64,
+            since: now,
+            last_event: now,
+            subagents: Vec::new(),
+            spawns: Vec::new(),
+            seen: false,
+            limited: false,
+            limit_pending: false,
+            tasks: Vec::new(),
+            denials: Vec::new(),
+            compacting: None,
+            shape: None,
+        }
+    }
+
+    fn bar_core(n: usize) -> Core {
+        let mut st = State::default();
+        for i in 0..n {
+            let s = session(i);
+            st.sessions.insert(s.id.clone(), s);
+        }
+        let mut core = Core::demo(Config::default(), st);
+        core.set_bar(true);
+        core
+    }
+
+    /// Id of the session under (`x`, `y`), if any.
+    fn hit_id(core: &Core, x: f64, y: f64) -> Option<String> {
+        match core.hit(x, y) {
+            Some(Target::Session(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Center x of the `i`th dot in the strip.
+    fn dot_x(i: usize) -> f64 {
+        (STRIP_PAD + DOT / 2.0 + i as f32 * (DOT + GAP)) as f64
+    }
+
+    #[test]
+    fn bar_mode_keeps_window_for_the_panel_only() {
+        let mut core = bar_core(2);
+        assert_eq!(core.desired_size(), (1, 1));
+        assert!(core.window_hidden());
+        core.expanded = true;
+        assert!(!core.window_hidden());
+        assert_eq!(core.desired_size().0, PANEL_W as u32);
+    }
+
+    #[test]
+    fn strip_caps_dots_and_hits_only_shown_ones() {
+        let mut core = bar_core(STRIP_MAX + 2);
+        let ids: Vec<String> = core.view().sessions.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(hit_id(&core, dot_x(0), 5.0).as_deref(), Some(ids[0].as_str()));
+        assert_eq!(hit_id(&core, dot_x(STRIP_MAX - 1), 5.0).as_deref(), Some(ids[STRIP_MAX - 1].as_str()));
+        assert_eq!(hit_id(&core, dot_x(STRIP_MAX), 5.0), None);
+        // Ten sessions draw no wider than eight dots plus the "+2".
+        let (w, h) = core.strip_size(22.0);
+        assert_eq!(h, 22);
+        let eight = STRIP_PAD * 2.0 + 8.0 * DOT + 7.0 * GAP;
+        assert!((w as f32) > eight && (w as f32) < eight + 40.0, "{w}");
+        assert!(core.render_strip(w, h, 2.0, true).is_some());
+    }
+
+    #[test]
+    fn strip_hits_dots_while_the_panel_is_open() {
+        let mut core = bar_core(3);
+        core.expanded = true;
+        let first = core.view().sessions[0].id.clone();
+        // Over the strip the x position picks a dot, not a panel row.
+        core.pointer_on_strip(true);
+        assert_eq!(hit_id(&core, dot_x(0), 5.0), Some(first.clone()));
+        assert_eq!(hit_id(&core, dot_x(1), 5.0).as_deref(), Some(core.view().sessions[1].id.as_str()));
+        // Over the panel the y position picks the row.
+        core.pointer_on_strip(false);
+        assert_eq!(hit_id(&core, 5.0, (PANEL_PAD + 2.0) as f64), Some(first));
+    }
+
+    #[test]
+    fn light_bar_swaps_only_default_colors() {
+        let mut pal = Palette::default();
+        pal.done = Rgba::hex(0x123456);
+        let light = pal.on_light();
+        assert_eq!(light.done, Rgba::hex(0x123456));
+        assert_eq!(light.working, Palette::latte().working);
+    }
 }

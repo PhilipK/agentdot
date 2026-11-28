@@ -51,6 +51,9 @@ pub struct Config {
     pub session_limit_levels: bool,
     /// Draw each session's dot as its own shape; off draws plain circles.
     pub session_shapes: bool,
+    /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
+    /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
+    pub menu_bar: bool,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
     pub colors: Palette,
 }
@@ -70,6 +73,7 @@ impl Default for Config {
             show_session_limit: true,
             session_limit_levels: true,
             session_shapes: true,
+            menu_bar: true,
             colors: Palette::default(),
         }
     }
