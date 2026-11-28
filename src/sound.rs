@@ -1,6 +1,20 @@
 //! Alert sounds through each platform's stock player and sound files.
 
 use crate::state::Alert;
+use std::path::Path;
+
+/// Runtime choice from `glance mute`. Muted silences every sound; false when never toggled.
+pub fn load_muted(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("muted")?.as_bool())
+        .unwrap_or(false)
+}
+
+pub fn save_muted(path: &Path, muted: bool) {
+    let _ = std::fs::write(path, serde_json::json!({ "muted": muted }).to_string());
+}
 
 /// Play the sound for `alert` without blocking.
 pub fn play(alert: Alert, volume: f32) {
@@ -41,6 +55,25 @@ mod imp {
         };
         let path = format!("/System/Library/Sounds/{file}.aiff");
         super::run("afplay", &["-v", &volume.to_string(), &path]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mute_round_trips() {
+        let dir = std::env::temp_dir().join(format!("glance-mute-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("glance-mute.json");
+        let _ = std::fs::remove_file(&path);
+        assert!(!load_muted(&path));
+        save_muted(&path, true);
+        assert!(load_muted(&path));
+        save_muted(&path, false);
+        assert!(!load_muted(&path));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

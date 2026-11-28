@@ -10,6 +10,7 @@ usage:
   glance toggle     expand or collapse the panel (bind to a global shortcut)
   glance jump       focus the terminal of the session that most needs you
   glance autohide   toggle auto hide: show only when a session needs you
+  glance mute       mute or unmute all sounds
   glance quit       stop the overlay
   glance install    add hooks to ~/.claude/settings.json and start the overlay at login
   glance uninstall  remove both again";
@@ -33,6 +34,7 @@ fn main() {
             ipc::send(&ipc::Request::Jump).map(drop)
         }
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
+        "mute" => ipc::send(&ipc::Request::Mute).map(drop),
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),

@@ -133,6 +133,7 @@ glance statusline # status line wrapper set up by install: forwards usage limits
 glance toggle     # expand/collapse the panel; bind to a global shortcut
 glance jump       # focus the session that most needs you; bind to a global shortcut
 glance autohide   # toggle auto hide mode; bind to a global shortcut
+glance mute       # mute or unmute all sounds; bind to a global shortcut
 glance quit       # stop the daemon
 ```
 
@@ -153,6 +154,16 @@ after `auto_hide_linger_secs`; questions and failures stay until you look at the
 `glance autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
 pill. That choice overrides `auto_hide` in the config and survives daemon restarts (it is kept in
 `glance-autohide.json` next to the socket/state file; delete it to fall back to the config).
+
+## Sounds
+
+A short sound plays when a session needs you (permission prompt, question or failed turn,
+`sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
+Set either to `false` in the config to drop it; `volume` sets the loudness.
+
+`glance mute` silences all sounds at runtime and flashes "sound off"; run it again for
+"sound on" plus a sample sound. Muting survives daemon restarts (kept in `glance-mute.json`
+next to the socket/state file) and leaves the config flags as they are.
 
 ## Config
 

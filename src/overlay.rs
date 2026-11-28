@@ -137,7 +137,9 @@ pub struct Core {
     dismissed: HashMap<String, u64>,
     /// Auto hide mode: stay hidden until a session needs the user.
     auto_hide: bool,
-    /// Brief text pill confirming a `glance autohide` toggle.
+    /// `glance mute`: silence every sound regardless of the config.
+    muted: bool,
+    /// Brief text pill confirming a `glance autohide` or `glance mute` toggle.
     flash: Option<(Instant, &'static str)>,
     /// Seconds left on the drawn limit countdown, to redraw as it ticks.
     countdown_key: Option<u64>,
@@ -157,6 +159,7 @@ impl Core {
         let auto_hide = autohide::load(&autohide_path()).unwrap_or(cfg.auto_hide);
         Core {
             auto_hide,
+            muted: crate::sound::load_muted(&mute_path()),
             flash: None,
             countdown_key: None,
             ring_key: None,
@@ -293,7 +296,7 @@ impl Core {
             Alert::NeedsInput => self.cfg.sound_needs_input,
             Alert::Done => self.cfg.sound_done,
         };
-        if on {
+        if on && !self.muted {
             crate::sound::play(alert, self.cfg.volume);
         }
     }
@@ -318,6 +321,16 @@ impl Core {
                 autohide::save(&autohide_path(), self.auto_hide);
                 let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
                 self.flash = Some((Instant::now(), text));
+                self.changed();
+            }
+            Request::Mute => {
+                self.muted = !self.muted;
+                crate::sound::save_muted(&mute_path(), self.muted);
+                let text = if self.muted { "sound off" } else { "sound on" };
+                self.flash = Some((Instant::now(), text));
+                if !self.muted {
+                    crate::sound::play(Alert::Done, self.cfg.volume);
+                }
                 self.changed();
             }
             Request::Limits(update) => {
@@ -787,6 +800,11 @@ fn state_path() -> std::path::PathBuf {
 /// Runtime `glance autohide` choice, kept next to the state file so it survives restarts.
 fn autohide_path() -> std::path::PathBuf {
     state_path().with_file_name("glance-autohide.json")
+}
+
+/// Runtime `glance mute` choice, kept next to the state file so it survives restarts.
+fn mute_path() -> std::path::PathBuf {
+    state_path().with_file_name("glance-mute.json")
 }
 
 fn save_state(state: &State) {
