@@ -39,7 +39,7 @@ impl Default for Config {
             sound_done: false,
             volume: 0.5,
             opacity: 0.9,
-            hide_when_empty: false,
+            hide_when_empty: true,
         }
     }
 }

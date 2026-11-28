@@ -7,7 +7,7 @@ use crate::render::{Fonts, Painter, Rgba};
 use crate::state::{Alert, Session, State, Status};
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, Region},
     delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::{
@@ -344,12 +344,13 @@ impl App {
         let hit = hover.and_then(|(x, y)| self.hit(x, y));
         let sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
+        let hidden = !expanded && sessions.is_empty() && self.cfg.hide_when_empty;
         {
             let mut p = Painter { pix: &mut pix, scale: scale as f32, fonts: &mut self.fonts };
             p.clear();
             if expanded {
                 draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t);
-            } else if !(sessions.is_empty() && self.cfg.hide_when_empty) {
+            } else if !hidden {
                 draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity);
             }
         }
@@ -366,6 +367,14 @@ impl App {
         let surface = self.layer.wl_surface();
         surface.set_buffer_scale(scale);
         surface.damage_buffer(0, 0, bw, bh);
+        // While hidden, let the pointer pass through so the 1x1 surface never catches a hover.
+        if hidden {
+            if let Ok(region) = Region::new(&self.compositor) {
+                surface.set_input_region(Some(region.wl_region()));
+            }
+        } else {
+            surface.set_input_region(None);
+        }
         if buffer.attach_to(surface).is_ok() {
             self.layer.commit();
         }
