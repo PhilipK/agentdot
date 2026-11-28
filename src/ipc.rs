@@ -1,7 +1,7 @@
 //! Local socket protocol between `glance hook` / `glance status` and the daemon: a unix socket
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
-use crate::state::{HookMsg, Origin};
+use crate::state::{Agent, HookMsg, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -83,13 +83,15 @@ fn trim(v: &mut Value, depth: usize) {
 
 fn origin() -> Origin {
     let chain = crate::proc::ancestors(24);
-    let claude_pid = chain.iter().find(|(_, n)| crate::proc::is_named(n, "claude")).map(|(p, _)| *p);
+    // The nearest agent CLI in the chain owns this session.
+    let agent = chain.iter().find_map(|(p, n)| Agent::from_process(n).map(|a| (*p, a)));
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     Origin {
         kitty_window_id: env("KITTY_WINDOW_ID"),
         kitty_listen_on: env("KITTY_LISTEN_ON"),
         ancestors: chain.into_iter().map(|(p, _)| p).collect(),
-        claude_pid,
+        agent_pid: agent.map(|(p, _)| p),
+        agent: agent.map(|(_, a)| a).unwrap_or_default(),
         console_window: console_window(),
     }
 }
@@ -116,7 +118,7 @@ pub fn allow_foreground() {
 }
 
 /// `glance hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
-/// a missing daemon must not disturb Claude.
+/// a missing daemon must not disturb the agent.
 pub fn run_hook() {
     let mut input = String::new();
     let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_string(&mut input);

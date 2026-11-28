@@ -1,4 +1,5 @@
-//! Wire glance into Claude Code (settings.json hooks) and start the overlay at login:
+//! Wire glance into Claude Code (settings.json hooks) and Copilot CLI (a hooks file), and start
+//! the overlay at login:
 //! a systemd user service on Linux, a LaunchAgent on macOS, a Run registry value on Windows.
 
 use serde_json::{json, Value};
@@ -18,6 +19,63 @@ const EVENTS: &[&str] = &[
     "SubagentStart",
     "SubagentStop",
 ];
+
+/// Copilot CLI events, under their Claude style aliases so the payloads come in Claude's shape.
+/// PermissionRequest is left out: Copilot fires it before checking whether the tool needs a
+/// prompt at all; the permission_prompt Notification marks real prompts. Subagent events are
+/// left out as Copilot documents no alias for the start event.
+const COPILOT_EVENTS: &[&str] = &[
+    "SessionStart",
+    "SessionEnd",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Notification",
+    "Stop",
+    "ErrorOccurred",
+];
+
+/// `~/.copilot` (or `$COPILOT_HOME`), when Copilot CLI has been used on this machine.
+fn copilot_home() -> Option<PathBuf> {
+    let dir = std::env::var_os("COPILOT_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::config::home().join(".copilot"));
+    dir.is_dir().then_some(dir)
+}
+
+fn copilot_hooks_path(home: &Path) -> PathBuf {
+    home.join("hooks").join("glance.json")
+}
+
+/// Copilot CLI hooks file. Copilot runs `bash` on Linux and macOS and `powershell` on Windows.
+fn copilot_hooks(exe: &Path) -> Value {
+    let path = exe.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let quoted = format!("'{}'", path.replace('\'', "'\\''"));
+    let bash = format!("{} hook", if cfg!(windows) { quoted.replace('\\', "/") } else { quoted });
+    let powershell = format!("& '{}' hook", path.replace('\'', "''"));
+    let entry = json!([{"type": "command", "bash": bash, "powershell": powershell, "timeoutSec": 5}]);
+    let hooks: serde_json::Map<String, Value> =
+        COPILOT_EVENTS.iter().map(|e| (e.to_string(), entry.clone())).collect();
+    json!({"version": 1, "hooks": hooks})
+}
+
+fn install_copilot(exe: &Path) -> Result<(), String> {
+    let Some(home) = copilot_home() else { return Ok(()) };
+    let path = copilot_hooks_path(&home);
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&copilot_hooks(exe)).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("Copilot CLI hooks written to {}", path.display());
+    Ok(())
+}
+
+fn uninstall_copilot() {
+    if let Some(home) = copilot_home() {
+        let _ = std::fs::remove_file(copilot_hooks_path(&home));
+    }
+}
 
 fn settings_path() -> PathBuf {
     crate::config::home().join(".claude").join("settings.json")
@@ -138,6 +196,7 @@ pub fn install() -> Result<(), String> {
     }
     write_settings(&settings)?;
     println!("hooks added to {}", settings_path().display());
+    install_copilot(&exe)?;
     autostart::install(&exe)
 }
 
@@ -145,6 +204,7 @@ pub fn uninstall() -> Result<(), String> {
     let mut settings = strip(read_settings()?);
     unwrap_statusline(&mut settings);
     write_settings(&settings)?;
+    uninstall_copilot();
     autostart::uninstall();
     println!("glance hooks and autostart removed");
     Ok(())
@@ -316,5 +376,18 @@ mod autostart {
     pub fn uninstall() {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("glance").as_ptr()) };
         stop_running();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn copilot_hooks_quote_the_path() {
+        let v = super::copilot_hooks(std::path::Path::new("/home/a b/it's/glance"));
+        assert_eq!(v["version"], 1);
+        let e = &v["hooks"]["PreToolUse"][0];
+        assert_eq!(e["bash"], r"'/home/a b/it'\''s/glance' hook");
+        assert_eq!(e["powershell"], "& '/home/a b/it''s/glance' hook");
+        assert!(v["hooks"].get("PermissionRequest").is_none());
     }
 }

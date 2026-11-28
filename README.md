@@ -1,14 +1,15 @@
 # glance
 
-**Know what every Claude Code session is doing without switching windows.**
+**Know what every Claude Code and Copilot CLI session is doing without switching windows.**
 
 <p align="center">
   <img src="docs/hero.gif" alt="glance in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
-glance is a tiny always on top overlay for Claude Code. One dot per running `claude` session
-sits in a screen corner, above fullscreen video and games, and lights up the moment a session
-finishes or needs you. Hover it for the details, click a row to jump straight to that terminal.
+glance is a tiny always on top overlay for Claude Code and GitHub Copilot CLI. One dot per running
+`claude` or `copilot` session sits in a screen corner, above fullscreen video and games, and lights
+up the moment a session finishes or needs you. Hover it for the details, click a row to jump
+straight to that terminal.
 
 * **See it at a glance:** working, done, asking, failed, idle, each with its own color and motion.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
@@ -81,10 +82,27 @@ panel line can be turned off with `show_session_limit`; the countdown always sho
   takes about 2 ms and exits silently when the daemon is down.
 * The daemon draws in software with tiny-skia and fontdue. On Linux it is a wlr layer shell
   surface on the overlay layer, so it draws above fullscreen windows.
-* Sessions vanish when their `claude` process exits. Interrupts (Esc) fire no hook, so the daemon
+* Sessions vanish when their `claude` or `copilot` process exits. Interrupts (Esc) fire no hook, so the daemon
   peeks at the transcript tail to notice them.
 * Jumping to a session raises the terminal window through a one shot KWin script. If kitty remote
   control is on (`KITTY_LISTEN_ON` set), it also switches to the right kitty tab first.
+
+## Copilot CLI
+
+`glance install` also writes `~/.copilot/hooks/glance.json` (or `$COPILOT_HOME/hooks/`) when that
+directory exists; run it again after installing Copilot CLI. Copilot sessions show in the same
+pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event names
+(`PreToolUse`, `Stop`, ...), which make it send Claude shaped payloads. Differences from Claude Code:
+
+* No subagent dots: Copilot documents no Claude style alias for its subagent start event.
+* Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
+* Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
+  hooked since Copilot fires it before deciding whether a prompt is needed.
+* Esc interrupts are not detected (glance only knows Claude's transcript format), so an
+  interrupted session stays "working" until its next event.
+* Only errors Copilot cannot retry past (`recoverable: false`) turn the dot red.
+
+`glance uninstall` removes the file again.
 
 ## Install (Linux)
 
@@ -122,8 +140,8 @@ Other catches: Windows and macOS builds are compile checked but less tested than
 macOS, hover is polled from the mouse position (AppKit sends no mouse moves to an inactive app),
 so expanding can lag by up to 80 ms, and on macOS 14+ activating another app from the background
 can be refused, in which case glance falls back to `open -a`. Sessions only get reaped when the
-`claude` process is found in the hook's process chain, which needs the native installer (`claude`
-or `claude.exe`), not an npm install running under `node`.
+`claude` or `copilot` process is found in the hook's process chain, which needs a native binary
+(`claude`, `copilot`, or their `.exe`), not an npm install running under `node`.
 
 ### Windows
 

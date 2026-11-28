@@ -1,10 +1,10 @@
 use glance::{install, ipc};
 
-const USAGE: &str = "glance: tiny always on top overlay for Claude Code sessions
+const USAGE: &str = "glance: tiny always on top overlay for Claude Code and Copilot CLI sessions
 
 usage:
   glance            run the overlay (same as `glance daemon`)
-  glance hook       forward a Claude Code hook event on stdin to the overlay
+  glance hook       forward a Claude Code or Copilot CLI hook event on stdin to the overlay
   glance statusline forward usage limits from the status line, then run the wrapped one
   glance status     print the sessions the overlay knows about
   glance toggle     expand or collapse the panel (bind to a global shortcut)
@@ -12,7 +12,7 @@ usage:
   glance autohide   toggle auto hide: show only when a session needs you
   glance mute       mute or unmute all sounds
   glance quit       stop the overlay
-  glance install    add hooks to ~/.claude/settings.json and start the overlay at login
+  glance install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
   glance uninstall  remove both again";
 
 fn main() {

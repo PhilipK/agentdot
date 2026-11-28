@@ -8,7 +8,7 @@ use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
 use crate::render::{Fonts, Painter, Palette, Rgba};
-use crate::state::{Alert, Session, State, Status, Subagent};
+use crate::state::{Agent, Alert, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -751,7 +751,7 @@ fn draw_panel(
 ) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(p.pal.background.a(0.95)), Some((p.pal.text.a(0.12), 1.0)));
     if sessions.is_empty() {
-        p.text("No Claude sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
+        p.text("No agent sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
     }
     let mut next = PANEL_PAD;
     for s in sessions {
@@ -774,7 +774,9 @@ fn draw_panel(
         let project = s.project();
         let name = p.fonts.fit(&project, 12.5, true, avail);
         let used = p.text(&name, x, l1, 12.5, true, p.pal.text);
-        if let Some(title) = s.title.as_deref().filter(|t| !t.is_empty()) {
+        let title = s.title.clone().filter(|t| !t.is_empty());
+        let title = title.or_else(|| (s.origin.agent == Agent::Copilot).then(|| "Copilot".to_string()));
+        if let Some(title) = &title {
             let rest = avail - used - 4.0;
             if rest > 40.0 {
                 let tt = p.fonts.fit(&format!("· {title}"), 11.5, false, rest);
