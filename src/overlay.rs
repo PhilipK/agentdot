@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::render::{Fonts, Painter, Rgba};
-use crate::state::{Alert, Session, State, Status};
+use crate::state::{Alert, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -29,6 +29,28 @@ pub const PANEL_W: f32 = 380.0;
 const ROW_H: f32 = 48.0;
 const PANEL_PAD: f32 = 6.0;
 const FOOTER_H: f32 = 22.0;
+/// Subagent rows under a session: where they start within its row, their height, and the cap.
+const SUB_TOP: f32 = 44.0;
+const SUB_H: f32 = 19.0;
+const SUB_PAD: f32 = 6.0;
+const SUB_MAX: usize = 4;
+
+/// Subagents listed under a session, running first then most recently finished, capped,
+/// plus how many did not fit.
+fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
+    let mut v: Vec<&Subagent> = s.subagents.iter().collect();
+    v.sort_by_key(|a| (!a.running(), std::cmp::Reverse(a.finished), a.started));
+    let more = v.len().saturating_sub(SUB_MAX);
+    v.truncate(SUB_MAX);
+    (v, more)
+}
+
+/// Panel height of a session including its subagent rows.
+fn session_h(s: &Session) -> f32 {
+    let (rows, more) = sub_rows(s);
+    let lines = rows.len() + usize::from(more > 0);
+    if lines == 0 { ROW_H } else { SUB_TOP + lines as f32 * SUB_H + SUB_PAD }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -126,8 +148,8 @@ impl Core {
         let view = self.view();
         let n = view.sessions.len();
         if self.expanded {
-            let rows = n.max(1) as f32;
-            let h = PANEL_PAD * 2.0 + rows * ROW_H + FOOTER_H;
+            let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
+            let h = PANEL_PAD * 2.0 + rows + FOOTER_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if n == 0 {
@@ -201,11 +223,16 @@ impl Core {
     fn hit(&self, x: f64, y: f64) -> Option<String> {
         let view = self.view();
         if self.expanded {
-            let i = ((y as f32 - PANEL_PAD) / ROW_H).floor();
-            if i < 0.0 {
-                return None;
+            // Subagent rows belong to their session's block.
+            let (y, mut top) = (y as f32, PANEL_PAD);
+            for s in &view.sessions {
+                let h = session_h(s);
+                if y >= top && y < top + h {
+                    return Some(s.id.clone());
+                }
+                top += h;
             }
-            return view.sessions.get(i as usize).map(|s| s.id.clone());
+            return None;
         }
         let i = ((x as f32 - PAD + GAP / 2.0) / (DOT + GAP)).floor();
         if i < 0.0 {
@@ -352,7 +379,7 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
         Status::Idle => p.ring(cx, cy, r - 1.5, 1.5, c),
         Status::Working => {
             p.ring(cx, cy, r - 1.5, 2.2, c.a(0.22));
-            let speed = if s.subagents > 0 && s.activity.contains("background") { 0.6 } else { 1.0 };
+            let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
             let a0 = t * std::f32::consts::TAU * 0.8 * speed;
             p.arc(cx, cy, r - 1.5, a0, 2.0, 2.2, c);
         }
@@ -369,6 +396,41 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
             }
             p.circle(cx, cy, r - 0.5, c);
         }
+    }
+}
+
+/// Tiny dots slowly orbiting a session's dot, one per running subagent (at most 3).
+fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, n: usize, t: f32) {
+    let n = n.min(3);
+    let r = DOT / 2.0 + 3.0;
+    for i in 0..n {
+        let a = t * std::f32::consts::TAU * 0.25 + i as f32 * std::f32::consts::TAU / n as f32;
+        p.circle(cx + a.cos() * r, cy + a.sin() * r, 1.4, MAUVE.a(0.85));
+    }
+}
+
+/// One compact subagent row centered on `cy`, text starting at `x`.
+fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, now: u64, t: f32) {
+    let dx = x - 10.0;
+    if a.running() {
+        p.ring(dx, cy, 3.5, 1.4, MAUVE.a(0.22));
+        p.arc(dx, cy, 3.5, t * std::f32::consts::TAU * 0.8, 2.0, 1.4, MAUVE);
+    } else {
+        p.circle(dx, cy, 2.5, GREEN.a(0.7));
+    }
+    let end = a.finished.unwrap_or(now);
+    let time = ago(end.saturating_sub(a.started));
+    let tw = p.fonts.measure(&time, 10.5, false);
+    p.text(&time, right - tw, cy + 4.0, 10.5, false, FAINT);
+
+    let avail = right - tw - 10.0 - x;
+    let (name_c, act_c) = if a.running() { (TEXT.a(0.85), SUBTLE) } else { (FAINT, FAINT) };
+    let name = p.fonts.fit(a.label(), 11.5, false, avail * 0.55);
+    let used = p.text(&name, x, cy + 4.0, 11.5, false, name_c);
+    let rest = avail - used - 5.0;
+    if rest > 30.0 && !a.activity.is_empty() {
+        let act = p.fonts.fit(&format!("· {}", a.activity), 11.0, false, rest);
+        p.text(&act, x + used + 5.0, cy + 4.0, 11.0, false, act_c);
     }
 }
 
@@ -390,6 +452,7 @@ fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>,
     let mut x = PAD + DOT / 2.0;
     for s in sessions {
         draw_dot(p, x, h / 2.0, s, t);
+        draw_satellites(p, x, h / 2.0, s.running_subagents(), t);
         x += DOT + GAP;
     }
     if let Some(label) = label {
@@ -405,10 +468,13 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
     if sessions.is_empty() {
         p.text("No Claude sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
     }
-    for (i, s) in sessions.iter().enumerate() {
-        let top = PANEL_PAD + i as f32 * ROW_H;
+    let mut next = PANEL_PAD;
+    for s in sessions {
+        let top = next;
+        let block = session_h(s);
+        next += block;
         if hit == Some(s.id.as_str()) {
-            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, ROW_H - 2.0, 10.0, Some(TEXT.a(0.07)), None);
+            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 10.0, Some(TEXT.a(0.07)), None);
         }
         draw_dot(p, 22.0, top + ROW_H / 2.0, s, t);
 
@@ -436,6 +502,24 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
         };
         let act = p.fonts.fit(&s.activity, 12.0, false, right - x);
         p.text(&act, x, top + 38.0, 12.0, false, act_color);
+
+        let (subs, more) = sub_rows(s);
+        let lines = subs.len() + usize::from(more > 0);
+        if lines > 0 {
+            // Faint guide from the session dot down to its last subagent row.
+            let y0 = top + ROW_H / 2.0 + DOT / 2.0 + 3.0;
+            let y1 = top + SUB_TOP + (lines as f32 - 0.5) * SUB_H;
+            p.rrect(21.5, y0, 1.0, y1 - y0, 0.5, Some(TEXT.a(0.10)), None);
+        }
+        let sx = x + 12.0;
+        for (j, a) in subs.iter().enumerate() {
+            let cy = top + SUB_TOP + (j as f32 + 0.5) * SUB_H;
+            draw_subagent(p, sx, cy, right, a, now, t);
+        }
+        if more > 0 {
+            let cy = top + SUB_TOP + (subs.len() as f32 + 0.5) * SUB_H;
+            p.text(&format!("+{more} more"), sx, cy + 4.0, 10.5, false, FAINT);
+        }
     }
     let fy = h - PANEL_PAD - 7.0;
     p.text("click: jump to terminal   right click: dismiss", 18.0, fy, 10.5, false, FAINT.a(0.8));

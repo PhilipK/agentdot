@@ -49,6 +49,54 @@ pub struct HookMsg {
     pub ts: u64,
 }
 
+/// A subagent the session spawned (Agent tool), tracked through its own hook events.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Subagent {
+    pub id: String,
+    /// e.g. "Explore" or "general-purpose".
+    pub agent_type: String,
+    /// The short task description the parent gave the Agent tool.
+    pub description: Option<String>,
+    /// Current tool, or the final answer once finished.
+    pub activity: String,
+    /// Unix millis of SubagentStart.
+    pub started: u64,
+    /// Unix millis of SubagentStop.
+    pub finished: Option<u64>,
+}
+
+impl Subagent {
+    pub fn running(&self) -> bool {
+        self.finished.is_none()
+    }
+
+    pub fn label(&self) -> &str {
+        match &self.description {
+            Some(d) => d,
+            None if !self.agent_type.is_empty() => &self.agent_type,
+            None => "agent",
+        }
+    }
+}
+
+/// An Agent tool call still waiting for its SubagentStart.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spawn {
+    pub tool_use_id: Option<String>,
+    pub agent_type: String,
+    pub description: Option<String>,
+}
+
+/// How long finished subagents stay listed.
+pub const SUBAGENT_LINGER_MS: u64 = 20_000;
+
+/// Old state files stored a bare count here; start those out empty.
+fn subagents_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Subagent>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -65,8 +113,11 @@ pub struct Session {
     pub since: u64,
     /// Unix millis of the last hook event.
     pub last_event: u64,
-    /// Running subagents.
-    pub subagents: u32,
+    /// Subagents of the current turn, running or recently finished, in start order.
+    #[serde(default, deserialize_with = "subagents_compat")]
+    pub subagents: Vec<Subagent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spawns: Vec<Spawn>,
     /// User already looked at this Done/NeedsInput state.
     pub seen: bool,
 }
@@ -78,6 +129,52 @@ impl Session {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.cwd.clone())
     }
+
+    pub fn running_subagents(&self) -> usize {
+        self.subagents.iter().filter(|a| a.running()).count()
+    }
+
+    /// The main turn ended and only background agents are left working.
+    pub fn awaiting_background(&self) -> bool {
+        self.status == Status::Working && self.running_subagents() > 0 && is_background_line(&self.activity)
+    }
+
+    fn clear_subagents(&mut self) {
+        self.subagents.clear();
+        self.spawns.clear();
+    }
+
+    fn prune_subagents(&mut self, now: u64) -> bool {
+        let before = self.subagents.len();
+        self.subagents
+            .retain(|a| a.finished.is_none_or(|f| now.saturating_sub(f) < SUBAGENT_LINGER_MS));
+        before != self.subagents.len()
+    }
+
+    /// Keep the "N background agents" line in step with the count.
+    fn refresh_background(&mut self) {
+        if is_background_line(&self.activity) {
+            let n = self.running_subagents();
+            self.activity = if n > 0 { background_line(n) } else { "Thinking".into() };
+        }
+    }
+}
+
+fn background_line(n: usize) -> String {
+    format!("{n} background agent{}", if n == 1 { "" } else { "s" })
+}
+
+fn is_background_line(s: &str) -> bool {
+    s.ends_with(" background agent") || s.ends_with(" background agents")
+}
+
+/// Subagent id of an event. The docs show ids both bare and with an "agent-" prefix.
+fn agent_id(p: &Value) -> Option<String> {
+    s(p, "agent_id").map(|id| id.strip_prefix("agent-").unwrap_or(id).to_string())
+}
+
+fn is_agent_tool(p: &Value) -> bool {
+    matches!(s(p, "tool_name"), Some("Agent" | "Task"))
 }
 
 /// A status change worth alerting on.
@@ -180,10 +277,12 @@ impl State {
             started: now,
             since: now,
             last_event: now,
-            subagents: 0,
+            subagents: Vec::new(),
+            spawns: Vec::new(),
             seen: false,
         });
         sess.last_event = now;
+        sess.prune_subagents(now);
         if let Some(cwd) = s(p, "cwd") {
             // Subagents may report a different cwd (worktrees), keep the main one.
             if p.get("agent_id").is_none() {
@@ -218,21 +317,52 @@ impl State {
                 if s(p, "source") == Some("compact") {
                     // Compaction happens mid turn; keep the current state.
                 } else {
-                    sess.subagents = 0;
+                    sess.clear_subagents();
                     set(sess, Status::Idle, "Ready".into());
                 }
             }
             "UserPromptSubmit" => {
-                sess.subagents = 0;
+                sess.clear_subagents();
                 let prompt = s(p, "prompt").map(|t| one_line(t, 80)).unwrap_or_default();
                 set(sess, Status::Working, format!("Thinking · {prompt}"));
             }
             "PreToolUse" => {
                 let what = describe_tool(p);
-                let what = if in_subagent { format!("Agent: {what}") } else { what };
-                set(sess, Status::Working, what);
+                if let Some(aid) = agent_id(p) {
+                    if let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid && a.running()) {
+                        a.activity = what.clone();
+                    }
+                }
+                if is_agent_tool(p) {
+                    let input = &p["tool_input"];
+                    sess.spawns.push(Spawn {
+                        tool_use_id: s(p, "tool_use_id").map(str::to_string),
+                        agent_type: s(input, "subagent_type").unwrap_or("general-purpose").to_string(),
+                        description: s(input, "description").map(|d| one_line(d, 60)),
+                    });
+                }
+                if !in_subagent {
+                    set(sess, Status::Working, what);
+                } else if sess.status != Status::Working {
+                    // Subagent rows show their own tools; only wake the main row.
+                    set(sess, Status::Working, format!("Agent: {what}"));
+                }
             }
             "PostToolUse" | "PostToolUseFailure" => {
+                if is_agent_tool(p) {
+                    // The launch (background) or the result (foreground) names the agent; use
+                    // it to fix a description guessed by type and order.
+                    let tid = s(p, "tool_use_id");
+                    sess.spawns.retain(|sp| tid.is_none() || sp.tool_use_id.as_deref() != tid);
+                    let aid = p.pointer("/tool_response/agentId").and_then(Value::as_str);
+                    let desc = s(&p["tool_input"], "description").map(|d| one_line(d, 60));
+                    if let (Some(aid), Some(desc)) = (aid, desc) {
+                        let aid = aid.strip_prefix("agent-").unwrap_or(aid);
+                        if let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid) {
+                            a.description = Some(desc);
+                        }
+                    }
+                }
                 if sess.status != Status::Working {
                     // A permission prompt was answered.
                     set(sess, Status::Working, "Thinking".into());
@@ -256,22 +386,58 @@ impl State {
                 }
                 "idle_prompt" => {
                     // Claude is waiting on the prompt. Fixes up missed Stop (interrupts).
-                    if sess.status == Status::Working && sess.subagents == 0 {
+                    if sess.status == Status::Working && sess.running_subagents() == 0 {
                         set(sess, Status::Done, "Waiting for you".into());
                     }
                 }
                 _ => {}
             },
-            "SubagentStart" => sess.subagents += 1,
-            "SubagentStop" => sess.subagents = sess.subagents.saturating_sub(1),
+            "SubagentStart" => {
+                if let Some(aid) = agent_id(p) {
+                    let agent_type = s(p, "agent_type").unwrap_or("").to_string();
+                    if let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid) {
+                        // Resumed, or a teammate picking up a new message.
+                        a.finished = None;
+                        a.started = now;
+                        a.activity = "Starting".into();
+                    } else {
+                        // No id links the parent's Agent call to this start: take the oldest
+                        // pending call of the same type.
+                        let spawn = sess
+                            .spawns
+                            .iter()
+                            .position(|sp| sp.agent_type == agent_type)
+                            .map(|i| sess.spawns.remove(i));
+                        sess.subagents.push(Subagent {
+                            id: aid,
+                            agent_type,
+                            description: spawn.and_then(|sp| sp.description),
+                            activity: "Starting".into(),
+                            started: now,
+                            finished: None,
+                        });
+                    }
+                    sess.refresh_background();
+                }
+            }
+            "SubagentStop" => {
+                if let Some(aid) = agent_id(p) {
+                    if let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid && a.running()) {
+                        a.finished = Some(now);
+                        a.activity = s(p, "last_assistant_message")
+                            .map(|m| one_line(m, 90))
+                            .unwrap_or_else(|| "Done".into());
+                    }
+                    sess.refresh_background();
+                }
+            }
             "Stop" => {
                 if in_subagent {
                     return None;
                 }
-                if sess.subagents > 0 {
-                    let n = sess.subagents;
-                    let plural = if n == 1 { "" } else { "s" };
-                    set(sess, Status::Working, format!("{n} background agent{plural}"));
+                let n = sess.running_subagents();
+                if n > 0 {
+                    set(sess, Status::Working, background_line(n));
                 } else {
                     let last = s(p, "last_assistant_message")
                         .map(|m| one_line(m, 90))
@@ -304,14 +470,22 @@ impl State {
         v
     }
 
-    /// Drop sessions whose claude process is gone.
+    /// Drop sessions whose claude process is gone, and finished subagents past their linger.
     pub fn reap(&mut self) -> bool {
         let before = self.sessions.len();
         self.sessions.retain(|_, s| match s.origin.claude_pid {
             Some(pid) => crate::proc::alive(pid),
             None => true,
         });
-        before != self.sessions.len()
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let pruned = self.prune_subagents(now);
+        before != self.sessions.len() || pruned
+    }
+
+    pub fn prune_subagents(&mut self, now: u64) -> bool {
+        self.sessions.values_mut().fold(false, |acc, s| s.prune_subagents(now) | acc)
     }
 
     /// Detect turns the user interrupted (no hook fires for that) by peeking at the transcript.
@@ -326,7 +500,7 @@ impl State {
                 sess.status = Status::Idle;
                 sess.activity = "Interrupted".into();
                 sess.since = now;
-                sess.subagents = 0;
+                sess.clear_subagents();
                 changed = true;
             }
         }
@@ -429,6 +603,111 @@ mod tests {
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
         ev(&mut st, "Notification", json!({"notification_type": "idle_prompt"}), 2);
         assert_eq!(st.sessions["s1"].status, Status::Done);
+    }
+
+    fn spawn(st: &mut State, tool_use_id: &str, kind: &str, desc: &str, ts: u64) {
+        let input = json!({"description": desc, "prompt": "...", "subagent_type": kind});
+        ev(st, "PreToolUse", json!({"tool_name": "Agent", "tool_use_id": tool_use_id, "tool_input": input}), ts);
+    }
+
+    #[test]
+    fn subagent_lifecycle() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        spawn(&mut st, "t1", "Explore", "Find API endpoints", 2);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "a1", "agent_type": "Explore"}), 3);
+        let a = &st.sessions["s1"].subagents[0];
+        assert_eq!((a.id.as_str(), a.label(), a.started, a.running()), ("a1", "Find API endpoints", 3, true));
+        assert!(st.sessions["s1"].spawns.is_empty());
+
+        let tool = json!({"agent_id": "a1", "agent_type": "Explore", "tool_name": "Grep", "tool_input": {"pattern": "route"}});
+        ev(&mut st, "PreToolUse", tool, 4);
+        assert_eq!(st.sessions["s1"].subagents[0].activity, "Grep · route");
+        assert_eq!(st.sessions["s1"].activity, "Agent · Find API endpoints");
+
+        let stop = json!({"agent_id": "a1", "agent_type": "Explore", "last_assistant_message": "Found 12"});
+        ev(&mut st, "SubagentStop", stop, 5);
+        let a = &st.sessions["s1"].subagents[0];
+        assert_eq!((a.finished, a.activity.as_str()), (Some(5), "Found 12"));
+        assert_eq!(st.sessions["s1"].running_subagents(), 0);
+    }
+
+    #[test]
+    fn subagents_match_spawns_by_type_then_id() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        spawn(&mut st, "t1", "Explore", "explore it", 2);
+        spawn(&mut st, "t2", "Plan", "plan it", 2);
+        spawn(&mut st, "t3", "Plan", "plan more", 2);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "p1", "agent_type": "Plan"}), 3);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "agent-p2", "agent_type": "Plan"}), 3);
+        let subs = &st.sessions["s1"].subagents;
+        assert_eq!((subs[0].label(), subs[1].label(), subs[1].id.as_str()), ("plan it", "plan more", "p2"));
+        // A background launch names its agent and corrects a wrong guess.
+        let post = json!({"tool_name": "Agent", "tool_use_id": "t2", "tool_input": {"description": "plan it"},
+            "tool_response": {"status": "async_launched", "agentId": "p2"}});
+        ev(&mut st, "PostToolUse", post, 4);
+        assert_eq!(st.sessions["s1"].subagents[1].label(), "plan it");
+        assert_eq!(st.sessions["s1"].spawns.len(), 1);
+    }
+
+    #[test]
+    fn finished_subagents_linger_then_drop() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "a", "agent_type": "Explore"}), 2);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "b", "agent_type": "Explore"}), 2);
+        ev(&mut st, "SubagentStop", json!({"agent_id": "a"}), 1000);
+        assert!(!st.prune_subagents(1000 + SUBAGENT_LINGER_MS - 1));
+        assert_eq!(st.sessions["s1"].subagents.len(), 2);
+        assert!(st.prune_subagents(1000 + SUBAGENT_LINGER_MS));
+        let subs = &st.sessions["s1"].subagents;
+        assert_eq!((subs.len(), subs[0].id.as_str()), (1, "b"));
+        // Any later event for the session prunes as well.
+        ev(&mut st, "SubagentStop", json!({"agent_id": "b"}), 2000);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Read"}), 2000 + SUBAGENT_LINGER_MS);
+        assert!(st.sessions["s1"].subagents.is_empty());
+    }
+
+    #[test]
+    fn new_prompt_clears_subagents() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        spawn(&mut st, "t1", "Plan", "orphan", 2);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "a", "agent_type": "Explore"}), 2);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 3);
+        assert!(st.sessions["s1"].subagents.is_empty() && st.sessions["s1"].spawns.is_empty());
+        ev(&mut st, "SubagentStart", json!({"agent_id": "b", "agent_type": "Explore"}), 4);
+        ev(&mut st, "SessionStart", json!({"source": "clear"}), 5);
+        assert!(st.sessions["s1"].subagents.is_empty());
+    }
+
+    #[test]
+    fn background_line_tracks_count() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+        ev(&mut st, "SubagentStart", json!({"agent_id": "b"}), 2);
+        ev(&mut st, "Stop", json!({}), 3);
+        assert_eq!(st.sessions["s1"].activity, "2 background agents");
+        ev(&mut st, "PreToolUse", json!({"agent_id": "a", "tool_name": "Read", "tool_input": {"file_path": "/x/y.rs"}}), 4);
+        assert!(st.sessions["s1"].awaiting_background());
+        assert_eq!(st.sessions["s1"].subagents[0].activity, "Read · y.rs");
+        ev(&mut st, "SubagentStop", json!({"agent_id": "a"}), 5);
+        assert_eq!(st.sessions["s1"].activity, "1 background agent");
+        ev(&mut st, "Notification", json!({"notification_type": "idle_prompt"}), 6);
+        assert_eq!(st.sessions["s1"].status, Status::Working);
+    }
+
+    #[test]
+    fn old_state_with_subagent_count_loads() {
+        let old = json!({"sessions": {"s1": {"id": "s1", "cwd": "/x", "title": null, "status": "Working",
+            "activity": "1 background agent", "origin": {"ancestors": []}, "transcript": null,
+            "started": 1, "since": 1, "last_event": 1, "subagents": 2, "seen": false}}});
+        let st: State = serde_json::from_value(old).unwrap();
+        assert!(st.sessions["s1"].subagents.is_empty());
+        let round: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(round.sessions.len(), 1);
     }
 
     #[test]
