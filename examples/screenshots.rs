@@ -145,8 +145,6 @@ fn busy_at(stage: u8) -> State {
     };
     let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
     infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
-    let web = shaped(web, Shape::Triangle);
-    let (api, docs, infra) = (shaped(api, Shape::Diamond), shaped(docs, Shape::Star), shaped(infra, Shape::Cross));
     state(vec![web, api, docs, infra], Some(63.0))
 }
 
@@ -411,15 +409,15 @@ fn states() {
     let mut denied = base(Status::Working, "Edit · main.rs", false);
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let cases: Vec<(&str, Session, f32)> = vec![
-        ("working", shaped(working, Shape::Triangle), 0.30),
-        ("subagents", shaped(agents, Shape::Cross), 0.30),
-        ("your move", shaped(base(Status::Done, "Done", false), Shape::Star), 0.0),
-        ("question", shaped(base(Status::NeedsInput, "Allow?", false), Shape::Diamond), 0.22),
-        ("failed", shaped(base(Status::Error, "Failed", false), Shape::Heart), 0.22),
-        ("idle", shaped(base(Status::Idle, "Ready", false), Shape::Square), 0.0),
-        ("compacting", shaped(compacting, Shape::Arrow), 0.35),
-        ("task list 2/5", shaped(tasked, Shape::Bolt), 0.30),
-        ("auto mode denied", shaped(denied, Shape::Plus), 0.30),
+        ("working", working, 0.30),
+        ("subagents", agents, 0.30),
+        ("your move", base(Status::Done, "Done", false), 0.0),
+        ("question", base(Status::NeedsInput, "Allow?", false), 0.22),
+        ("failed", base(Status::Error, "Failed", false), 0.22),
+        ("idle", base(Status::Idle, "Ready", false), 0.0),
+        ("compacting", compacting, 0.35),
+        ("task list 2/5", tasked, 0.30),
+        ("auto mode denied", denied, 0.30),
     ];
     let cell_w = 118.0;
     let rows = cases.len().div_ceil(3) as f32;

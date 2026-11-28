@@ -28,26 +28,30 @@ Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](
   <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied" width="370">
 </p>
 
-Each session's dot has its own shape (one of 15), so two sessions in the same repo still look
-different. A session gets a shape no other running session has when it starts, and a new one
-after `/clear`; resuming keeps it. The color and motion tell its status:
+Each session is one round dot. Its color and motion tell its status:
 
 | Dot | Meaning |
 | --- | --- |
-| purple outline with a bright piece running around it | working |
+| purple ring with a bright piece running around it | working |
 | filled green | turn finished, your move |
 | filled pulsing orange, orange pill border, project name shown | permission prompt or question |
 | filled pulsing red | turn failed (API error, rate limit) |
-| hollow gray outline | idle / interrupted |
-| purple outline squeezing onto a core | compacting context (`/compact` or automatic) |
+| hollow gray ring | idle / interrupted |
+| purple ring squeezing onto a core | compacting context (`/compact` or automatic) |
 | thin green bar under the dot | task list progress, filling as tasks get done |
 | small red corner badge | auto mode refused a tool call this turn |
+
+### Optional: a shape per session
+
+With several sessions open, glance can draw each one as its own shape (one of 15) instead of a
+circle, so two sessions in the same repo are easy to tell apart. Colors and motion mean the same
+as above. A session gets a shape no other running session has when it starts, and a new one after
+`/clear`; resuming keeps it. Set `session_shapes` to `false` in the [config](#config) to keep
+every session a plain round dot.
 
 <p align="center">
   <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
 </p>
-
-Set `session_shapes` to `false` for plain round dots.
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
