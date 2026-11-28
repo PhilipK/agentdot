@@ -1,6 +1,6 @@
 //! Plan usage limits. Claude Code hands the 5 hour ("session") and 7 day usage to its status
 //! line command, not to hooks, so `agentdot statusline` sits in front of the user's status line,
-//! forwards `rate_limits` to the daemon and then runs the original command. A turn refused for
+//! forwards `rate_limits` and context use to the daemon and then runs the original command. A turn refused for
 //! usage shows up as a `StopFailure`; the transcript entry it leaves says when the limit lifts.
 
 use serde::{Deserialize, Serialize};
@@ -129,6 +129,14 @@ pub fn parse_statusline(v: &Value) -> Option<Update> {
     (u.five_hour.is_some() || u.seven_day.is_some()).then_some(u)
 }
 
+/// Session id and percent of its context window in use, from the status line JSON. The percent
+/// is missing until the first answer.
+pub fn parse_context(v: &Value) -> Option<(String, u8)> {
+    let id = v.get("session_id")?.as_str().filter(|s| !s.is_empty())?;
+    let used = v.pointer("/context_window/used_percentage")?.as_f64()?;
+    Some((id.to_string(), used.round().clamp(0.0, 100.0) as u8))
+}
+
 /// If the last assistant entry of the transcript is a usage refusal: (lifts at unix ms, weekly).
 pub fn transcript_hit(path: &str) -> Option<(u64, bool)> {
     use std::io::{Seek, SeekFrom};
@@ -200,13 +208,18 @@ fn wrapped_command() -> Option<String> {
     v.get("command").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_string)
 }
 
-/// `agentdot statusline`: forward `rate_limits` to the daemon, then print the wrapped status line.
+/// `agentdot statusline`: forward `rate_limits` and context use to the daemon, then print the wrapped status line.
 /// Never fails loudly: the status line must keep working without the daemon.
 pub fn run_statusline() {
     let mut input = Vec::new();
     let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_end(&mut input);
-    if let Some(update) = serde_json::from_slice::<Value>(&input).ok().as_ref().and_then(parse_statusline) {
-        let _ = crate::ipc::send(&crate::ipc::Request::Limits(update));
+    if let Ok(v) = serde_json::from_slice::<Value>(&input) {
+        if let Some(update) = parse_statusline(&v) {
+            let _ = crate::ipc::send(&crate::ipc::Request::Limits(update));
+        }
+        if let Some((session, used)) = parse_context(&v) {
+            let _ = crate::ipc::send(&crate::ipc::Request::Context { session, used });
+        }
     }
     if let Some(cmd) = wrapped_command() {
         run_wrapped(&cmd, &input);
@@ -248,6 +261,14 @@ mod tests {
         assert_eq!(u.seven_day, Some(Window { used: 41.0, resets_at: 0 }));
         assert_eq!(parse_statusline(&json!({"model": {}})), None);
         assert_eq!(parse_statusline(&json!({"rate_limits": {}})), None);
+    }
+
+    #[test]
+    fn parses_statusline_context() {
+        let v = json!({"session_id": "s1", "context_window": {"used_percentage": 41.6}});
+        assert_eq!(parse_context(&v), Some(("s1".into(), 42)));
+        assert_eq!(parse_context(&json!({"session_id": "s1", "context_window": {"used_percentage": null}})), None);
+        assert_eq!(parse_context(&json!({"context_window": {"used_percentage": 5}})), None);
     }
 
     #[test]

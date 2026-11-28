@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::limits::{Hit, Limits};
+use crate::pet::{Book, Moment, Pet};
 use crate::shapes::{self, Shape};
 
 /// What a session is doing, ordered from least to most urgent.
@@ -258,6 +259,9 @@ pub struct Session {
     /// millis of the last sign of life. Possibly stuck; see `State::check_quiet`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_since: Option<u64>,
+    /// Its critter's mood and belly.
+    #[serde(default)]
+    pub pet: Pet,
 }
 
 impl Session {
@@ -462,10 +466,16 @@ pub struct State {
     /// under a new id, which should not get the old shape back.
     #[serde(skip)]
     released: Vec<(Shape, u64)>,
+    /// Critters of earlier sessions, to give a resumed one its own back.
+    #[serde(skip)]
+    pub book: Book,
 }
 
 /// How long an ended session's shape stays off limits for a new one.
 const RELEASE_MS: u64 = 10_000;
+
+/// PostCompact and SessionStart both report the same compaction; burp once.
+const BURP_MS: u64 = 10_000;
 
 /// How long after a rate limit failure to keep looking for its reset time.
 const LIMIT_CHECK_MS: u64 = 30_000;
@@ -550,6 +560,12 @@ impl State {
             return None;
         }
 
+        // A new job (startup, /clear) gets a new shape and critter; a resumed one its own back.
+        let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
+        let known = self.sessions.contains_key(&id);
+        let kept = if known || new_job { None } else { self.book.get(&id) };
+        let kept_shape =
+            kept.and_then(|k| k.shape).filter(|&sh| !self.sessions.values().any(|o| o.shape == Some(sh)));
         self.sessions.entry(id.clone()).or_insert_with(|| Session {
             id: id.clone(),
             cwd: s(p, "cwd").unwrap_or("?").to_string(),
@@ -569,11 +585,11 @@ impl State {
             tasks: Vec::new(),
             denials: Vec::new(),
             compacting: None,
-            shape: None,
+            shape: kept_shape,
             quiet_since: None,
+            pet: kept.map(|k| k.pet).unwrap_or_default(),
         });
-        // A new job (startup, /clear) gets a new shape, avoiding the one it had.
-        let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
+        // The new shape avoids the one it had.
         if new_job || self.sessions[&id].shape.is_none() {
             self.released.retain(|&(_, at)| now.saturating_sub(at) < RELEASE_MS);
             let in_use: Vec<Shape> = self
@@ -587,6 +603,9 @@ impl State {
             self.sessions.get_mut(&id).expect("just inserted").shape = Some(shape);
         }
         let sess = self.sessions.get_mut(&id).expect("just inserted");
+        if new_job {
+            sess.pet = Pet::default();
+        }
         sess.last_event = now;
         sess.quiet_since = None;
         sess.prune_subagents(now);
@@ -609,6 +628,7 @@ impl State {
 
         let in_subagent = p.get("agent_id").is_some();
         let prev = sess.status;
+        let prev_since = sess.since;
         let set = |sess: &mut Session, status: Status, activity: String| {
             if sess.status != status {
                 sess.since = now;
@@ -625,6 +645,9 @@ impl State {
             "SessionStart" => {
                 if s(p, "source") == Some("compact") {
                     // Compaction is over (PostCompact may come first, or not at all).
+                    if now.saturating_sub(sess.pet.burped) > BURP_MS {
+                        sess.pet.burp(now);
+                    }
                     sess.finish_compaction(now);
                     return None;
                 } else {
@@ -714,6 +737,7 @@ impl State {
             }
             "PostCompact" => {
                 // No alert: going back to Done after compacting while idle is not news.
+                sess.pet.burp(now);
                 sess.finish_compaction(now);
                 return None;
             }
@@ -827,6 +851,20 @@ impl State {
         }
 
         let now_status = sess.status;
+        match (event.as_str(), now_status) {
+            ("Stop", Status::Done) if prev != Status::Done => {
+                let all_done = sess.task_progress().is_some_and(|(done, total)| done == total);
+                sess.pet.feel(if all_done { Moment::Treat } else { Moment::Meal }, now);
+            }
+            ("PermissionDenied", _) => sess.pet.feel(Moment::Denied, now),
+            (_, Status::Error) if prev != Status::Error && !sess.limited && !sess.limit_pending => {
+                sess.pet.feel(Moment::Failed, now);
+            }
+            (_, Status::Working) if prev == Status::NeedsInput && !in_subagent => {
+                sess.pet.feel(Moment::Answered(now.saturating_sub(prev_since)), now);
+            }
+            _ => {}
+        }
         if now_status != prev {
             match now_status {
                 Status::NeedsInput | Status::Error => return Some(Alert::NeedsInput),
@@ -835,6 +873,14 @@ impl State {
             }
         }
         None
+    }
+
+    /// Note how much of its context window a session uses. Returns true when that changed.
+    pub fn set_context(&mut self, id: &str, used: u8) -> bool {
+        let Some(sess) = self.sessions.get_mut(id) else { return false };
+        let changed = sess.pet.context != Some(used);
+        sess.pet.context = Some(used);
+        changed
     }
 
     /// Sessions in display order: oldest first, so dots keep their place.
@@ -979,6 +1025,69 @@ mod tests {
             }
         }
         state.apply(msg(p, ts))
+    }
+
+    #[test]
+    fn critter_feels_what_happens() {
+        use crate::pet::Mood;
+        let cheer = |st: &State, t| st.sessions["s1"].pet.cheer(t);
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+        let start = cheer(&st, 1_000);
+        ev(&mut st, "Stop", json!({}), 2_000);
+        let fed = cheer(&st, 2_000);
+        assert!(fed > start);
+        // A question answered right away is nice, one answered late costs nothing.
+        ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash"}), 3_000);
+        ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 5_000);
+        assert!(cheer(&st, 5_000) > fed);
+        let before = st.sessions["s1"].pet;
+        ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash"}), 6_000);
+        ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 6_000 + 3_600_000);
+        assert_eq!(st.sessions["s1"].pet, before);
+        let t = 4_000_000;
+        ev(&mut st, "StopFailure", json!({"error": "server_error"}), t);
+        assert_eq!(st.sessions["s1"].pet.mood(t), Mood::Grumpy);
+    }
+
+    #[test]
+    fn rate_limit_is_not_the_critters_fault() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+        let before = st.sessions["s1"].pet;
+        ev(&mut st, "StopFailure", json!({"error": "rate_limit"}), 2_000);
+        assert_eq!(st.sessions["s1"].pet, before);
+    }
+
+    #[test]
+    fn compaction_empties_the_belly_once() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+        assert!(st.set_context("s1", 90));
+        assert!(!st.set_context("s1", 90));
+        assert!(!st.set_context("nobody", 90));
+        ev(&mut st, "PreCompact", json!({"trigger": "auto"}), 2_000);
+        assert_eq!(st.sessions["s1"].pet.context, Some(90));
+        ev(&mut st, "PostCompact", json!({}), 3_000);
+        assert_eq!(st.sessions["s1"].pet.context, None);
+        st.set_context("s1", 12);
+        ev(&mut st, "SessionStart", json!({"source": "compact"}), 3_500);
+        assert_eq!((st.sessions["s1"].pet.context, st.sessions["s1"].pet.burped), (Some(12), 3_000));
+    }
+
+    #[test]
+    fn resumed_session_gets_its_critter_back() {
+        let mut st = State::default();
+        ev(&mut st, "SessionStart", json!({"source": "startup"}), 1_000);
+        ev(&mut st, "Stop", json!({}), 2_000);
+        let (shape, pet) = (st.sessions["s1"].shape, st.sessions["s1"].pet);
+        st.book.keep("s1", shape, pet, 2_000);
+        ev(&mut st, "SessionEnd", json!({}), 3_000);
+        ev(&mut st, "SessionStart", json!({"source": "resume"}), 4_000);
+        assert_eq!((st.sessions["s1"].shape, st.sessions["s1"].pet), (shape, pet));
+        // A fresh start under the same id does not.
+        ev(&mut st, "SessionStart", json!({"source": "clear"}), 5_000);
+        assert_eq!(st.sessions["s1"].pet, Pet::default());
     }
 
     #[test]

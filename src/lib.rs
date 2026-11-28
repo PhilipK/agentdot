@@ -1,10 +1,12 @@
 pub mod autohide;
 pub mod config;
+pub mod critters;
 pub mod focus;
 pub mod install;
 pub mod ipc;
 pub mod limits;
 pub mod overlay;
+pub mod pet;
 pub mod proc;
 pub mod render;
 pub mod settings;

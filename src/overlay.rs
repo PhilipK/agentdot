@@ -4,9 +4,11 @@
 
 use crate::autohide;
 use crate::config::Config;
+use crate::critters::{self, Scene};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
+use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::shapes::{self, Shape};
 use crate::state::{Agent, Alert, Denial, Session, State, Status, Subagent};
@@ -41,6 +43,47 @@ const STRIP_PAD: f32 = 4.0;
 const STRIP_MAX: usize = 8;
 const STRIP_LABEL_MAX: f32 = 100.0;
 const USAGE: f32 = 9.0;
+
+/// With critters on: the pill and its dots are larger, to leave room for faces and hops.
+const CRITTER_PILL_H: f32 = 30.0;
+const CRITTER_DOT: f32 = 15.0;
+const CRITTER_GAP: f32 = 8.0;
+/// The den at the bottom of the panel: its height, the ground critters stand on, their radius,
+/// and how many fit.
+const DEN_H: f32 = 58.0;
+const DEN_GROUND: f32 = 41.0;
+const DEN_R: f32 = 11.0;
+const DEN_MAX: usize = 6;
+
+/// Sizes of the collapsed dots, and what drawing a dot needs to know besides its session.
+#[derive(Clone, Copy)]
+struct Style {
+    critters: bool,
+    pill_h: f32,
+    dot: f32,
+    gap: f32,
+    now: u64,
+    scene: Scene,
+}
+
+impl Style {
+    fn new(critters: bool) -> Style {
+        let (pill_h, dot, gap) =
+            if critters { (CRITTER_PILL_H, CRITTER_DOT, CRITTER_GAP) } else { (PILL_H, DOT, GAP) };
+        Style { critters, pill_h, dot, gap, now: 0, scene: Scene::default() }
+    }
+}
+
+/// Critters shown in the den and the width each gets.
+fn den_slots(n: usize) -> (usize, f32) {
+    let shown = n.clamp(1, DEN_MAX);
+    (shown, (PANEL_W - 2.0 * (PANEL_PAD + 6.0)) / shown as f32)
+}
+
+/// Center of the `i`th den slot.
+fn den_x(i: usize, slot: f32) -> f32 {
+    PANEL_PAD + 6.0 + (i as f32 + 0.5) * slot
+}
 
 /// Subagents listed under a session, running first then most recently finished, capped,
 /// plus how many did not fit.
@@ -362,6 +405,15 @@ impl Core {
         }
     }
 
+    fn style(&self) -> Style {
+        Style::new(self.cfg.critters)
+    }
+
+    /// Height of the den in the panel, none without critters.
+    fn den_h(&self, n: usize) -> f32 {
+        if self.cfg.critters && n > 0 { DEN_H } else { 0.0 }
+    }
+
     /// Window size in logical px.
     pub fn desired_size(&self) -> (u32, u32) {
         let view = self.view();
@@ -369,15 +421,16 @@ impl Core {
         let lv = self.limit_view(ipc::now_ms());
         if self.expanded {
             let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
-            let h = PANEL_PAD * 2.0 + rows + FOOT_H;
+            let h = PANEL_PAD * 2.0 + rows + self.den_h(n) + FOOT_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if self.bar {
             return (1, 1);
         }
+        let st = self.style();
         if let Some((_, text)) = self.flash {
             let w = PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true);
-            return (w.ceil() as u32, PILL_H as u32);
+            return (w.ceil() as u32, st.pill_h as u32);
         }
         if self.hidden_in(&view) {
             return (1, 1);
@@ -385,21 +438,30 @@ impl Core {
         let countdown = lv.countdown().map(|c| CLOCK + 4.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
         if n == 0 {
             return match countdown {
-                Some(cw) => ((PAD * 2.0 + cw).ceil() as u32, PILL_H as u32),
-                None => (PILL_H as u32, PILL_H as u32),
+                Some(cw) => ((PAD * 2.0 + cw).ceil() as u32, st.pill_h as u32),
+                None => (st.pill_h as u32, st.pill_h as u32),
             };
         }
-        let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
+        let mut w = PAD * 2.0 + n as f32 * st.dot + (n as f32 - 1.0) * st.gap;
         if let Some(label) = self.urgent_label(&view) {
             w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
         if let Some(cw) = countdown {
             w += GAP + cw;
         }
-        (w.ceil() as u32, PILL_H as u32)
+        (w.ceil() as u32, st.pill_h as u32)
     }
 
     fn animating(&self) -> bool {
+        // Critters always breathe, blink or look around.
+        if self.cfg.critters && !self.hidden() && !self.state.sessions.is_empty() {
+            return true;
+        }
+        self.busy()
+    }
+
+    /// Some dot's status calls for motion.
+    fn busy(&self) -> bool {
         if self.hidden() {
             return false;
         }
@@ -421,8 +483,17 @@ impl Core {
         if self.press.is_some() {
             return Duration::from_millis(16);
         }
-        if self.animating() || self.hover_since.is_some() || self.left_at.is_some() {
+        if self.cfg.critters && !self.hidden() {
+            let now = ipc::now_ms();
+            if self.state.sessions.values().any(|s| critters::lively(s, now)) {
+                return Duration::from_millis(33);
+            }
+        }
+        if self.busy() || self.hover_since.is_some() || self.left_at.is_some() {
             Duration::from_millis(50)
+        } else if self.animating() {
+            // Nothing but breathing and blinking: go easy on the CPU while only the pill shows.
+            Duration::from_millis(if self.expanded { 66 } else { 200 })
         } else {
             Duration::from_millis(500)
         }
@@ -475,6 +546,11 @@ impl Core {
                     self.changed();
                 }
             }
+            Request::Context { session, used } => {
+                if self.state.set_context(&session, used) {
+                    self.changed();
+                }
+            }
             Request::Reload => self.reload(),
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
@@ -497,6 +573,14 @@ impl Core {
     fn changed(&mut self) {
         self.dirty = true;
         save_state(&self.state);
+        // Write critters down for when their sessions are resumed.
+        if self.cfg.critters && self.watch_config {
+            let now = ipc::now_ms();
+            let State { sessions, book, .. } = &mut self.state;
+            if sessions.values().fold(false, |acc, s| book.keep(&s.id, s.shape, s.pet, now) | acc) {
+                book.save();
+            }
+        }
     }
 
     /// What is under the pointer, if anything.
@@ -508,6 +592,14 @@ impl Core {
             if y >= foot {
                 let cog = PANEL_W - COG_X;
                 return ((x - cog).abs() <= COG_HIT / 2.0).then_some(Target::Settings);
+            }
+            let n = view.sessions.len();
+            let den = self.den_h(n);
+            if den > 0.0 && y >= foot - den {
+                let (shown, slot) = den_slots(n);
+                let i = ((x - PANEL_PAD - 6.0) / slot).floor();
+                return (i >= 0.0 && (i as usize) < shown)
+                    .then(|| Target::Session(view.sessions[i as usize].id.clone()));
             }
             // Subagent rows belong to their session's block.
             let mut top = PANEL_PAD;
@@ -521,7 +613,8 @@ impl Core {
             return None;
         }
         let pad = if self.bar { STRIP_PAD } else { PAD };
-        let i = ((x as f32 - pad + GAP / 2.0) / (DOT + GAP)).floor();
+        let st = self.style();
+        let i = ((x as f32 - pad + st.gap / 2.0) / (st.dot + st.gap)).floor();
         if i < 0.0 || (self.bar && i as usize >= STRIP_MAX) {
             return None;
         }
@@ -797,7 +890,7 @@ impl Core {
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
         let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
-        if !self.cfg.session_shapes {
+        if !self.cfg.session_shapes && !self.cfg.critters {
             // No shape means the plain round dot.
             sessions.iter_mut().for_each(|s| s.shape = None);
         }
@@ -805,16 +898,20 @@ impl Core {
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
+        let mut st = Style { now: now_ms, ..self.style() };
+        if !self.hover_strip {
+            st.scene.pointer = self.hover.map(|(x, y)| (x as f32, y as f32));
+        }
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
         p.clear();
         if expanded {
-            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_ref(), now_ms, t, &lv);
+            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_ref(), t, &lv, st);
         } else if self.bar {
             // The strip carries the collapsed view.
         } else if let Some(text) = flash {
-            draw_flash(&mut p, w as f32, text, opacity);
+            draw_flash(&mut p, w as f32, st.pill_h, text, opacity);
         } else if !hidden {
-            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity, &lv);
+            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity, &lv, st);
         }
         Some(pix)
     }
@@ -851,7 +948,8 @@ impl Core {
                 return (hh, hh);
             }
         } else {
-            items.push(parts.shown as f32 * DOT + (parts.shown as f32 - 1.0) * GAP);
+            let st = self.style();
+            items.push(parts.shown as f32 * st.dot + (parts.shown as f32 - 1.0) * st.gap);
         }
         if parts.more > 0 {
             items.push(self.fonts.measure(&format!("+{}", parts.more), LABEL_SIZE, true));
@@ -879,7 +977,7 @@ impl Core {
         let mut pix = Pixmap::new(bw, bh)?;
         let t = self.start.elapsed().as_secs_f32();
         let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
-        if !self.cfg.session_shapes {
+        if !self.cfg.session_shapes && !self.cfg.critters {
             sessions.iter_mut().for_each(|s| s.shape = None);
         }
         let view = View { sessions: sessions.iter().collect() };
@@ -887,30 +985,40 @@ impl Core {
         let parts = self.strip_parts(&view);
         let flash = self.flash.map(|(_, text)| text);
         let pal = if light { self.cfg.colors.on_light() } else { self.cfg.colors };
+        let mut st = Style { now: ipc::now_ms(), ..self.style() };
+        if self.hover_strip {
+            st.scene.pointer = self.hover.map(|(x, y)| (x as f32, y as f32));
+        }
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal };
         p.clear();
         let (w, cy) = (w as f32, h as f32 / 2.0);
         if let Some(text) = flash {
             p.text(text, STRIP_PAD + 1.0, cy + 4.0, LABEL_SIZE, true, p.pal.text);
         } else if !hidden {
-            draw_strip(&mut p, w, cy, &sessions, &parts, t);
+            draw_strip(&mut p, w, cy, &sessions, &parts, t, st);
         }
         Some(pix)
     }
 }
 
-fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &StripParts, t: f32) {
+fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &StripParts, t: f32, mut st: Style) {
     if sessions.is_empty() && parts.countdown.is_none() {
         p.ring(w / 2.0, cy, 2.5, 1.1, p.pal.faint.a(0.8));
         return;
     }
     let mut x = STRIP_PAD;
-    for s in &sessions[..parts.shown] {
-        let cx = x + DOT / 2.0;
-        draw_dot(p, cx, cy, s, t);
-        draw_satellites(p, cx, cy, s.running_subagents(), t);
-        draw_dot_marks(p, cx, cy, s);
-        x += DOT + GAP;
+    let dot_x = |i: usize| STRIP_PAD + st.dot / 2.0 + i as f32 * (st.dot + st.gap);
+    let news = critters::news(&sessions[..parts.shown], st.now).map(|i| (i, dot_x(i)));
+    st.scene.news = news;
+    for (i, s) in sessions[..parts.shown].iter().enumerate() {
+        let cx = x + st.dot / 2.0;
+        draw_dot(p, cx, cy, i, s, t, &st);
+        draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
+        draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
+        x += st.dot + st.gap;
+    }
+    if parts.shown > 0 {
+        x += GAP - st.gap;
     }
     if parts.more > 0 {
         x += p.text(&format!("+{}", parts.more), x, cy + 4.0, LABEL_SIZE, true, p.pal.subtle) + GAP;
@@ -955,7 +1063,12 @@ fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
     }
 }
 
-fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
+fn draw_dot(p: &mut Painter, cx: f32, cy: f32, i: usize, s: &Session, t: f32, st: &Style) {
+    if st.critters {
+        let c = status_color(&p.pal, s.status);
+        critters::draw(p, cx, cy, st.dot / 2.0, i, s, c, st.now, t, &st.scene);
+        return;
+    }
     match s.shape {
         Some(shape) => draw_shape_dot(p, cx, cy, s, shape, t),
         None => draw_round_dot(p, cx, cy, s, t),
@@ -1043,10 +1156,9 @@ fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
 
 /// Marks on a session's dot in the pill: a red corner badge when auto mode refused a call this
 /// turn, and a thin bar underneath filling up as the task list gets done.
-fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, s: &Session) {
-    let r = DOT / 2.0;
+fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
     if let Some((done, total)) = s.task_progress().filter(|(d, t)| d < t) {
-        let (x, y, w) = (cx - r, cy + r + 1.8, DOT);
+        let (x, y, w) = (cx - r, cy + r + 1.8, r * 2.0);
         p.rrect(x, y, w, 1.6, 0.8, Some(p.pal.text.a(0.16)), None);
         if done > 0 {
             p.rrect(x, y, (w * done as f32 / total as f32).max(1.6), 1.6, 0.8, Some(p.pal.done), None);
@@ -1060,9 +1172,9 @@ fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, s: &Session) {
 }
 
 /// Tiny dots slowly orbiting a session's dot, one per running subagent (at most 3).
-fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, n: usize, t: f32) {
+fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) {
     let n = n.min(3);
-    let r = DOT / 2.0 + 2.5;
+    let r = r + 2.5;
     for i in 0..n {
         let a = t * std::f32::consts::TAU * 0.25 + i as f32 * std::f32::consts::TAU / n as f32;
         p.circle(cx + a.cos() * r, cy + a.sin() * r, 1.2, p.pal.working.a(0.85));
@@ -1155,6 +1267,7 @@ fn draw_countdown(p: &mut Painter, x: f32, cy: f32, text: &str, c: Rgba) -> f32 
     CLOCK + 4.0 + tw
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_pill(
     p: &mut Painter,
     w: f32,
@@ -1163,8 +1276,9 @@ fn draw_pill(
     t: f32,
     opacity: f32,
     lv: &LimitView,
+    mut st: Style,
 ) {
-    let h = PILL_H;
+    let h = st.pill_h;
     let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen);
     let bg = p.pal.background.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
     // The border doubles as the usage ring, a full lap at 100%. A question or failure takes
@@ -1190,14 +1304,17 @@ fn draw_pill(
         }
         return;
     }
-    let mut x = PAD + DOT / 2.0;
-    for s in sessions {
-        draw_dot(p, x, h / 2.0, s, t);
-        draw_satellites(p, x, h / 2.0, s.running_subagents(), t);
-        draw_dot_marks(p, x, h / 2.0, s);
-        x += DOT + GAP;
+    let mut x = PAD + st.dot / 2.0;
+    st.scene.news = critters::news(sessions, st.now).map(|i| (i, x + i as f32 * (st.dot + st.gap)));
+    // Ears and feelers reach up, so critters stand a little low.
+    let cy = if st.critters { h / 2.0 + 1.0 } else { h / 2.0 };
+    for (i, s) in sessions.iter().enumerate() {
+        draw_dot(p, x, cy, i, s, t, &st);
+        draw_satellites(p, x, cy, st.dot / 2.0, s.running_subagents(), t);
+        draw_dot_marks(p, x, cy, st.dot / 2.0, s);
+        x += st.dot + st.gap;
     }
-    let mut x0 = x - DOT / 2.0;
+    let mut x0 = x - st.dot / 2.0 - st.gap + GAP;
     if let Some(label) = label {
         let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = w - x0 - PAD - reserve;
@@ -1246,8 +1363,7 @@ fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
     p.text(&info, right - iw, base, 10.5, false, p.pal.faint);
 }
 
-fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
-    let h = PILL_H;
+fn draw_flash(p: &mut Painter, w: f32, h: f32, text: &str, opacity: f32) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(p.pal.background.a(0.86 * opacity)), Some((p.pal.text.a(0.10), 1.0)));
     p.text(text, PAD + 2.0, h / 2.0 + 4.0, LABEL_SIZE, true, p.pal.text);
 }
@@ -1259,23 +1375,27 @@ fn draw_panel(
     h: f32,
     sessions: &[Session],
     hit: Option<&Target>,
-    now: u64,
     t: f32,
     lv: &LimitView,
+    mut st: Style,
 ) {
+    let now = st.now;
+    let pointer = st.scene.pointer;
+    // Row critters look straight ahead; the ones in the den follow the pointer.
+    st.scene = Scene::default();
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(p.pal.background.a(0.95)), Some((p.pal.text.a(0.12), 1.0)));
     if sessions.is_empty() {
         p.text("No agent sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
     }
     let mut next = PANEL_PAD;
-    for s in sessions {
+    for (i, s) in sessions.iter().enumerate() {
         let top = next;
         let block = session_h(s);
         next += block;
         if hit == Some(&Target::Session(s.id.clone())) {
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
-        draw_dot(p, DOT_X, top + ROW_H / 2.0, s, t);
+        draw_dot(p, DOT_X, top + ROW_H / 2.0, i, s, t, &st);
 
         let x = 30.0;
         let right = w - 12.0;
@@ -1332,7 +1452,7 @@ fn draw_panel(
         }
         if lines > 0 {
             // Faint guide from the session dot down to its last subagent row.
-            let y0 = top + ROW_H / 2.0 + DOT / 2.0 + 3.0;
+            let y0 = top + ROW_H / 2.0 + st.dot / 2.0 + 3.0;
             let y1 = top + SUB_TOP + (lines as f32 - 0.5) * SUB_H;
             p.rrect(DOT_X - 0.5, y0, 1.0, y1 - y0, 0.5, Some(p.pal.text.a(0.10)), None);
         }
@@ -1345,12 +1465,55 @@ fn draw_panel(
         }
     }
     let foot = h - PANEL_PAD - FOOT_H;
+    if st.critters && !sessions.is_empty() {
+        st.scene.pointer = pointer;
+        draw_den(p, w, foot - DEN_H, sessions, hit, t, st);
+    }
     p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
     draw_limit_row(p, w - COG_HIT, foot, lv);
     draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
 }
 
 /// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
+/// The critters at home: larger than in the pill, with a name below. The one under the pointer
+/// tells its mood and how full its context is.
+fn draw_den(p: &mut Painter, w: f32, top: f32, sessions: &[Session], hit: Option<&Target>, t: f32, mut st: Style) {
+    let (shown, slot) = den_slots(sessions.len());
+    let sessions = &sessions[..shown];
+    let ground = top + DEN_GROUND;
+    let x0 = PANEL_PAD + 6.0;
+    p.rrect(x0, top + 2.0, w - 2.0 * x0, DEN_H - 5.0, 7.0, Some(p.pal.text.a(0.045)), None);
+    p.rrect(x0 + 8.0, ground, w - 2.0 * x0 - 16.0, 1.0, 0.5, Some(p.pal.text.a(0.10)), None);
+    st.scene.news = critters::news(sessions, st.now).map(|i| (i, den_x(i, slot)));
+    let cy = ground - DEN_R;
+    for (i, s) in sessions.iter().enumerate() {
+        let cx = den_x(i, slot);
+        p.rrect(cx - 9.0, ground - 0.5, 18.0, 2.5, 1.25, Some(p.pal.background.a(0.6)), None);
+        let room = ((slot / 2.0 - DEN_R - 1.0) / 7.0).max(0.0) as usize;
+        critters::draw_ducklings(p, cx - DEN_R - 5.0, ground, s.running_subagents().min(room).min(3), t);
+        let c = status_color(&p.pal, s.status);
+        critters::draw(p, cx, cy, DEN_R, i, s, c, st.now, t, &st.scene);
+        critters::draw_say(p, cx + 2.0, cy - DEN_R - 9.0, s, st.now, t);
+    }
+    let base = ground + 11.5;
+    let told = sessions.iter().find(|s| st.scene.pointer.is_some_and(|(_, y)| y >= top) && hit == Some(&Target::Session(s.id.clone())));
+    if let Some(s) = told {
+        let mut line = format!("{} · {}", s.project(), s.pet.mood(st.now).label());
+        if let Some(c) = s.pet.context {
+            line += &format!(" · context {c}%");
+        }
+        let line = p.fonts.fit(&line, 10.0, false, w - 2.0 * x0 - 16.0);
+        let lw = p.fonts.measure(&line, 10.0, false);
+        p.text(&line, (w - lw) / 2.0, base, 10.0, false, p.pal.text);
+    } else {
+        for (i, s) in sessions.iter().enumerate() {
+            let name = p.fonts.fit(&s.project(), 9.5, false, slot - 6.0);
+            let nw = p.fonts.measure(&name, 9.5, false);
+            p.text(&name, den_x(i, slot) - nw / 2.0, base, 9.5, false, p.pal.faint);
+        }
+    }
+}
+
 fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
     if hover {
         p.circle(cx, cy, 9.5, p.pal.text.a(0.09));
@@ -1403,6 +1566,7 @@ fn load_state() -> State {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    st.book = Book::load();
     st.reap();
     st
 }
@@ -1436,6 +1600,7 @@ mod tests {
             compacting: None,
             shape: None,
             quiet_since: None,
+            pet: Default::default(),
         }
     }
 
@@ -1467,6 +1632,61 @@ mod tests {
         let mut core = bar_core(n);
         core.set_bar(false);
         core
+    }
+
+    #[test]
+    fn critters_grow_the_pill_and_panel() {
+        let mut core = pill_core(3);
+        let plain = core.desired_size();
+        core.expanded = true;
+        let plain_panel = core.desired_size();
+        core.cfg.critters = true;
+        assert_eq!(core.desired_size(), (plain_panel.0, plain_panel.1 + DEN_H as u32));
+        core.expanded = false;
+        let (w, h) = core.desired_size();
+        assert!(w > plain.0 && h == CRITTER_PILL_H as u32);
+        // Each critter is hit at its own center.
+        for i in 0..3 {
+            let x = PAD + CRITTER_DOT / 2.0 + i as f32 * (CRITTER_DOT + CRITTER_GAP);
+            assert_eq!(hit_id(&core, x as f64, 15.0), Some(format!("s{i}")));
+        }
+    }
+
+    #[test]
+    fn den_critters_are_hit_and_rows_still_are() {
+        let mut core = pill_core(8);
+        core.cfg.critters = true;
+        core.expanded = true;
+        let foot = core.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
+        let (shown, slot) = den_slots(8);
+        assert_eq!(shown, DEN_MAX);
+        for i in 0..shown {
+            assert_eq!(hit_id(&core, den_x(i, slot) as f64, (foot - 20.0) as f64), Some(format!("s{i}")));
+        }
+        assert_eq!(hit_id(&core, 2.0, (foot - 20.0) as f64), None);
+        assert_eq!(hit_id(&core, 50.0, (PANEL_PAD + 5.0) as f64), Some("s0".into()));
+        // The last row ends where the den starts.
+        assert_eq!(hit_id(&core, 50.0, (foot - DEN_H - 1.0) as f64), Some("s7".into()));
+    }
+
+    #[test]
+    fn critters_pace_frames_by_what_moves() {
+        let mut core = pill_core(1);
+        core.cfg.critters = true;
+        let now = ipc::now_ms();
+        let set = |core: &mut Core, status, since| {
+            let s = core.state.sessions.get_mut("s0").unwrap();
+            (s.status, s.since) = (status, since);
+        };
+        set(&mut core, Status::Done, now);
+        assert_eq!(core.interval(), Duration::from_millis(33));
+        set(&mut core, Status::Done, now - 60_000);
+        assert_eq!(core.interval(), Duration::from_millis(200));
+        set(&mut core, Status::Working, now - 60_000);
+        assert_eq!(core.interval(), Duration::from_millis(50));
+        core.cfg.critters = false;
+        set(&mut core, Status::Done, now);
+        assert_eq!(core.interval(), Duration::from_millis(500));
     }
 
     #[test]

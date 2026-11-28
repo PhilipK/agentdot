@@ -41,6 +41,7 @@ pub enum Item {
     Corner,
     MenuBar,
     Shapes,
+    Critters,
     Limit,
     LimitLevels,
 }
@@ -65,6 +66,7 @@ impl Item {
             Item::Corner => "Corner",
             Item::MenuBar => "Menu bar",
             Item::Shapes => "Session shapes",
+            Item::Critters => "Critters",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
         }
@@ -83,6 +85,7 @@ impl Item {
             Item::Corner => "Pick one, or drag the pill anywhere",
             Item::MenuBar => "Dots in the menu bar, the corner while it hides",
             Item::Shapes => "Its own shape per session, not dots",
+            Item::Critters => "Sessions as small creatures with a den",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }
@@ -103,7 +106,7 @@ impl Item {
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
     let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::Volume, Item::Mute];
     // Only macOS has the menu bar mode.
-    let look = [Item::MenuBar, Item::Corner, Item::Shapes, Item::Limit, Item::LimitLevels];
+    let look = [Item::MenuBar, Item::Corner, Item::Shapes, Item::Critters, Item::Limit, Item::LimitLevels];
     vec![
         ("SOUNDS", sounds.into_iter().filter(|&i| !(cfg!(windows) && i == Item::Volume)).collect()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
@@ -186,6 +189,7 @@ impl Model {
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
             Item::MenuBar => self.cfg.menu_bar,
             Item::Shapes => self.cfg.session_shapes,
+            Item::Critters => self.cfg.critters,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
             Item::Volume | Item::Linger | Item::Opacity | Item::Corner => false,
@@ -230,6 +234,7 @@ impl Model {
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
+            Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
             Hit::Choice(Item::Volume, i) => {

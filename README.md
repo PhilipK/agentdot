@@ -56,6 +56,30 @@ running session has when it starts, and a new one after `/clear`; resuming keeps
   <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
 </p>
 
+### Optional: critters
+
+Set `critters` to `true` (or flip it in the [settings](#settings) window) and every session becomes
+a small creature, one of 15, in a slightly larger pill. Colors and fill mean the same as above; the
+rest is for company.
+
+<p align="center">
+  <img src="docs/critters.png" alt="panel with critters: one reading with two ducklings, one asking, one full heart, one asleep" width="520">
+</p>
+
+* They hatch from an egg, read while working, hop when a turn finishes, knock twice when they have a
+  question, slump when a turn fails and sleep while idle. When something happens to one, the others
+  look at it.
+* The panel gets a den where they stand larger, with subagents as ducklings. Point at one for its
+  mood and context use; click it to jump to the session, right click to dismiss it.
+* **Belly:** it fills as the session's context window does, and empties with a burp when the context
+  is compacted. The number comes from the status line, so Copilot critters stay slim.
+* **Mood:** cheerful, content or grumpy. Finished turns, finished task lists and quick answers cheer
+  a critter up; failed turns and auto mode denials do the opposite. It drifts back to content within
+  a couple of hours, slow answers cost nothing, and running into the usage limit is not held against
+  anyone.
+* Moods are kept in `critters.json` next to the config, for the last 200 sessions, so a resumed
+  session gets its own critter back. `/clear` hatches a new one.
+
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
@@ -100,7 +124,7 @@ in auto hide mode. When the limit lifts it flashes "limit reset" (with the done 
 `sound_done` is on).
 
 Claude Code only hands usage to status line commands, not to hooks, so `agentdot install` puts
-`agentdot statusline` in front of your status line: it forwards `rate_limits` to the daemon and
+`agentdot statusline` in front of your status line: it forwards `rate_limits` and the session's context use to the daemon and
 then runs your original command (kept in `~/.config/agentdot/statusline.json`) with the same
 input, so the status line looks the same. Without a status line of your own it prints nothing.
 `agentdot uninstall` restores the original. Usage needs a Claude subscription (API key sessions
@@ -281,8 +305,8 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
-option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), session shapes
-and the usage ring. Changes apply right away, no restart. They are written to the config file
+option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), session shapes,
+critters and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
@@ -310,6 +334,7 @@ shows it and saves nothing until it is fixed.
   "show_session_limit": true,
   "session_limit_levels": true,
   "session_shapes": false,
+  "critters": false,
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {

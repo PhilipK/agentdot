@@ -23,6 +23,8 @@ pub enum Request {
     Mute,
     /// Plan usage from `agentdot statusline`.
     Limits(crate::limits::Update),
+    /// Context window use of a session, in percent, from `agentdot statusline`.
+    Context { session: String, used: u8 },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
     /// Stop the daemon.

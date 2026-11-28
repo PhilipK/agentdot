@@ -97,6 +97,8 @@ pub struct Config {
     pub session_limit_levels: bool,
     /// Draw each session's dot as its own shape; off draws plain circles.
     pub session_shapes: bool,
+    /// Draw sessions as small creatures with a mood, and a den for them in the panel.
+    pub critters: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
     pub menu_bar: bool,
@@ -123,6 +125,7 @@ impl Default for Config {
             show_session_limit: true,
             session_limit_levels: true,
             session_shapes: false,
+            critters: false,
             menu_bar: true,
             stuck_after_mins: 10,
             colors: Palette::default(),
@@ -208,6 +211,14 @@ mod tests {
         assert!(!cfg.session_shapes);
         let cfg: Config = serde_json::from_str(r#"{"session_shapes": true}"#).unwrap();
         assert!(cfg.session_shapes);
+    }
+
+    #[test]
+    fn critters_default_off() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(!cfg.critters);
+        let cfg: Config = serde_json::from_str(r#"{"critters": true}"#).unwrap();
+        assert!(cfg.critters);
     }
 
     #[test]

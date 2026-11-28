@@ -6,6 +6,7 @@ use agentdot::config::Config;
 use agentdot::ipc::now_ms;
 use agentdot::limits::{Hit, Window};
 use agentdot::overlay::Core;
+use agentdot::pet::Pet;
 use agentdot::render::{Fonts, Painter, Palette, Rgba};
 use agentdot::settings::{self, Model};
 use agentdot::shapes::{Shape, ALL};
@@ -50,6 +51,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         compacting: None,
         shape: None,
         quiet_since: None,
+        pet: Pet::default(),
     }
 }
 
@@ -533,6 +535,63 @@ fn shapes_sheet() {
     sheet.save_png("target/shapes-1x.png").unwrap();
 }
 
+/// Critters in the panel with their den, and the pill in every state.
+fn critters() {
+    let cfg = || Config { critters: true, ..Config::default() };
+    let shapes = [Shape::Circle, Shape::Triangle, Shape::Heart, Shape::Hourglass];
+    let dress = |mut st: State| {
+        for (i, s) in st.sessions.values_mut().enumerate() {
+            s.shape = Some(shapes[i % shapes.len()]);
+            s.pet.context = Some([62, 34, 88, 12][i % 4]);
+        }
+        st
+    };
+    let (w, h) = (520.0, 360.0);
+    let mut scene = backdrop(w, h);
+    let mut core = Core::demo(cfg(), dress(busy()));
+    core.demo_pose(true, None, None, 0.4);
+    let (pw, ph) = core.desired_size();
+    let (px, py) = (pw as f32 * 0.65, ph as f32 - 66.0);
+    core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
+    let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
+    cursor(&mut scene, x + px + 6.0, y + py + 6.0);
+    save_png(&scene, "critters.png");
+
+    // Every critter in every state, at 2x and 1x, for checking legibility.
+    let rows = [
+        (Status::Idle, true), (Status::Working, true), (Status::Done, false), (Status::Done, true),
+        (Status::NeedsInput, true), (Status::Error, true),
+    ];
+    for scale in [1.0f32, 2.0, 5.0] {
+        let pills: Vec<Pixmap> = rows
+            .iter()
+            .map(|&(status, seen)| {
+                let sessions = ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &sh)| {
+                        let mut s = shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh);
+                        s.pet.context = Some((i * 7) as u8);
+                        s
+                    })
+                    .collect();
+                let mut core = Core::demo(cfg(), state(sessions, None));
+                core.demo_pose(false, None, None, 0.3);
+                let (w, h) = core.desired_size();
+                core.render(w, h, scale).unwrap()
+            })
+            .collect();
+        let step = pills[0].height() + 6;
+        let mut sheet = Pixmap::new(pills[0].width() + 8, pills.len() as u32 * step + 4).unwrap();
+        sheet.fill(c(0x1e1e2e, 1.0));
+        for (i, pill) in pills.iter().enumerate() {
+            let y = 4 + i as i32 * step as i32;
+            sheet.draw_pixmap(4, y, pill.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        }
+        sheet.save_png(format!("target/critters-{scale}x.png")).unwrap();
+    }
+}
+
 fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     let (pw, ph) = ((w * SCALE) as u32, (h * SCALE) as u32);
     let mut pix = Pixmap::new(pw, ph).unwrap();
@@ -618,6 +677,7 @@ fn main() {
     settings_window();
     states();
     shapes_sheet();
+    critters();
     limits();
     panel();
     menubar();
