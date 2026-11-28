@@ -1,5 +1,5 @@
 use crate::render::Palette;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +24,50 @@ impl Corner {
     }
 }
 
+impl Corner {
+    fn left(self) -> bool {
+        matches!(self, Corner::TopLeft | Corner::BottomLeft)
+    }
+    fn top(self) -> bool {
+        matches!(self, Corner::TopLeft | Corner::TopRight)
+    }
+}
+
+/// Where dragging the pill left it: gaps from the pill to the two screen edges of `corner`,
+/// `x` to the left or right edge and `y` to the top or bottom one, in logical pixels.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Offset {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Top left of a window of `size` kept `gaps` away from `corner` of a `screen`, all logical px.
+pub fn origin(corner: Corner, gaps: (i32, i32), size: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
+    let (gx, gy) = (gaps.0 as f64, gaps.1 as f64);
+    let x = if corner.left() { gx } else { screen.0 - gx - size.0 };
+    let y = if corner.top() { gy } else { screen.1 - gy - size.1 };
+    (x, y)
+}
+
+/// The corner nearest a window of `size` at `origin` on a `screen`, and its gaps to that corner,
+/// with the window kept on screen. Anchoring at the nearest corner makes the panel open towards
+/// the middle of the screen.
+pub fn nearest(origin: (f64, f64), size: (f64, f64), screen: (f64, f64)) -> (Corner, Offset) {
+    let x = origin.0.min(screen.0 - size.0).max(0.0);
+    let y = origin.1.min(screen.1 - size.1).max(0.0);
+    let left = x + size.0 / 2.0 < screen.0 / 2.0;
+    let top = y + size.1 / 2.0 < screen.1 / 2.0;
+    let corner = match (top, left) {
+        (true, true) => Corner::TopLeft,
+        (true, false) => Corner::TopRight,
+        (false, true) => Corner::BottomLeft,
+        (false, false) => Corner::BottomRight,
+    };
+    let gx = if left { x } else { screen.0 - x - size.0 };
+    let gy = if top { y } else { screen.1 - y - size.1 };
+    (corner, Offset { x: gx.max(0.0).round() as i32, y: gy.max(0.0).round() as i32 })
+}
+
 /// `~/.config/agentdot/config.json`; every field optional.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
@@ -31,6 +75,8 @@ pub struct Config {
     pub corner: Corner,
     /// Gap to the screen edges in logical pixels.
     pub margin: i32,
+    /// Set by dragging the pill: its gaps to `corner`'s edges, in place of `margin`.
+    pub offset: Option<Offset>,
     /// Play a sound when a session needs permission or has a question.
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
@@ -66,6 +112,7 @@ impl Default for Config {
         Config {
             corner: Corner::TopRight,
             margin: 14,
+            offset: None,
             sound_needs_input: true,
             sound_done: false,
             volume: 0.5,
@@ -80,6 +127,13 @@ impl Default for Config {
             stuck_after_mins: 10,
             colors: Palette::default(),
         }
+    }
+}
+
+impl Config {
+    /// Gaps from the pill to its corner's side edge and top or bottom edge, logical px.
+    pub fn gaps(&self) -> (i32, i32) {
+        self.offset.map_or((self.margin, self.margin), |o| (o.x, o.y))
     }
 }
 
@@ -117,7 +171,8 @@ pub fn load() -> Config {
     })
 }
 
-/// Set one top level field of config.json, keeping every other field and their order.
+/// Set one top level field of config.json, keeping every other field and their order. `null`
+/// removes the field.
 pub fn set(key: &str, value: Value) -> Result<(), String> {
     set_in(&path(), key, value)
 }
@@ -129,7 +184,11 @@ fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
         Err(e) => return Err(e.to_string()),
     };
     let obj = root.as_object_mut().ok_or("config.json is not a JSON object")?;
-    obj.insert(key.to_string(), value);
+    if value.is_null() {
+        obj.remove(key);
+    } else {
+        obj.insert(key.to_string(), value);
+    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -160,6 +219,35 @@ mod tests {
     }
 
     #[test]
+    fn offset_replaces_margin() {
+        let cfg: Config = serde_json::from_str(r#"{"margin": 20}"#).unwrap();
+        assert_eq!(cfg.gaps(), (20, 20));
+        let cfg: Config = serde_json::from_str(r#"{"margin": 20, "offset": {"x": 300, "y": 5}}"#).unwrap();
+        assert_eq!(cfg.gaps(), (300, 5));
+    }
+
+    #[test]
+    fn nearest_corner_round_trips() {
+        let screen = (1920.0, 1080.0);
+        let size = (60.0, 26.0);
+        for (at, corner) in [
+            ((100.0, 50.0), Corner::TopLeft),
+            ((1500.0, 50.0), Corner::TopRight),
+            ((100.0, 900.0), Corner::BottomLeft),
+            ((1500.0, 900.0), Corner::BottomRight),
+        ] {
+            let (c, o) = nearest(at, size, screen);
+            assert_eq!(c, corner);
+            assert_eq!(origin(c, (o.x, o.y), size, screen), at);
+        }
+        // Off screen origins are pulled back onto it.
+        let (c, o) = nearest((-40.0, 2000.0), size, screen);
+        assert_eq!((c, o), (Corner::BottomLeft, Offset { x: 0, y: 0 }));
+        let (c, o) = nearest((1900.0, -5.0), size, screen);
+        assert_eq!((c, o), (Corner::TopRight, Offset { x: 0, y: 0 }));
+    }
+
+    #[test]
     fn set_keeps_other_fields_in_order() {
         let dir = std::env::temp_dir().join(format!("agentdot-cfg-{}", std::process::id()));
         let path = dir.join("config.json");
@@ -183,6 +271,11 @@ mod tests {
         std::fs::write(&path, "{ nope").unwrap();
         assert!(set_in(&path, "volume", Value::from(1.0)).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ nope");
+
+        // null drops the field.
+        std::fs::write(&path, r#"{"corner": "top-left", "offset": {"x": 3, "y": 4}}"#).unwrap();
+        set_in(&path, "offset", Value::Null).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"corner\": \"top-left\"\n}\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

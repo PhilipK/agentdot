@@ -421,16 +421,17 @@ impl Mac {
             right = (f.origin.x + f.size.width) - (v.origin.x + v.size.width);
         }
         let px = |pt: f64| (pt * scale).round() as i32;
-        let m = self.core.cfg.margin as f64;
+        let (gx, gy) = self.core.cfg.gaps();
+        let (gx, gy) = (gx as f64, gy as f64);
         let (mx, my) = (monitor.position().x, monitor.position().y);
         let (mw, mh) = (monitor.size().width as i32, monitor.size().height as i32);
         let x = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::BottomLeft => mx + px(left + m),
-            Corner::TopRight | Corner::BottomRight => mx + mw - px(right + m) - pw,
+            Corner::TopLeft | Corner::BottomLeft => mx + px(left + gx),
+            Corner::TopRight | Corner::BottomRight => mx + mw - px(right + gx) - pw,
         };
         let y = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::TopRight => my + px(top + m),
-            Corner::BottomLeft | Corner::BottomRight => my + mh - px(bottom + m) - ph,
+            Corner::TopLeft | Corner::TopRight => my + px(top + gy),
+            Corner::BottomLeft | Corner::BottomRight => my + mh - px(bottom + gy) - ph,
         };
 
         // In menu bar mode the panel hangs under the strip; key it by its point position.
@@ -461,8 +462,36 @@ impl Mac {
         self.shown = Some(key);
     }
 
+    /// The mouse in points from the top left of the screen's visible frame (the area the
+    /// corner pill is placed in), and that area's size.
+    fn cursor(&self) -> Option<((f64, f64), (f64, f64))> {
+        let s = self.surface.as_ref()?;
+        let monitor = s.window.primary_monitor().or_else(|| s.window.current_monitor())?;
+        let screen = monitor.ns_screen()? as *const AnyObject;
+        let (loc, v): (NSPoint, NSRect) =
+            unsafe { (msg_send![class!(NSEvent), mouseLocation], msg_send![&*screen, visibleFrame]) };
+        let at = (loc.x - v.origin.x, v.origin.y + v.size.height - loc.y);
+        Some((at, (v.size.width, v.size.height)))
+    }
+
+    /// Follow a held left button: drag the pill along, and drop it if the release went missing.
+    fn poll_drag(&mut self) {
+        if !self.core.pressed() {
+            return;
+        }
+        let held: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+        if held & 1 == 0 {
+            self.core.release_drag();
+            return;
+        }
+        if let Some((at, size)) = self.cursor() {
+            self.core.drag(at, size);
+        }
+    }
+
     fn tick(&mut self) {
         self.poll_hover();
+        self.poll_drag();
         self.core.tick();
         self.update(false);
         let mut next = self.core.interval();
@@ -552,7 +581,20 @@ impl ApplicationHandler for Mac {
                     MouseButton::Middle => Button::Middle,
                     _ => return,
                 };
-                self.core.click(b);
+                let at = self.cursor().map(|(at, _)| at);
+                self.core.press(b, at);
+                self.update(false);
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                self.poll_hover();
+                if let Some((at, size)) = self.cursor().filter(|_| self.core.pressed()) {
+                    self.core.drag(at, size);
+                }
+                self.core.release();
+                self.update(false);
+            }
+            WindowEvent::CursorMoved { .. } => {
+                self.poll_drag();
                 self.update(false);
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::RedrawRequested => self.update(true),

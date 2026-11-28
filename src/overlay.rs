@@ -177,6 +177,20 @@ pub struct Core {
     watch_config: bool,
     /// config.json's modified time as last loaded.
     config_mtime: Option<std::time::SystemTime>,
+    /// Left button held on the pill or panel.
+    press: Option<Press>,
+}
+
+/// Moving this far (logical px) with the button held turns a click into a drag.
+const DRAG_START: f64 = 4.0;
+
+/// A left press: a click when released in place, a drag of the pill once it moves.
+struct Press {
+    /// Pointer at the press, screen logical px.
+    start: (f64, f64),
+    /// The point of the window held under the pointer, window logical px.
+    grab: (f64, f64),
+    dragging: bool,
 }
 
 fn config_mtime() -> Option<std::time::SystemTime> {
@@ -224,6 +238,7 @@ impl Core {
             hover_strip: false,
             watch_config: true,
             config_mtime: config_mtime(),
+            press: None,
         }
     }
 
@@ -253,6 +268,7 @@ impl Core {
             hover_strip: false,
             watch_config: false,
             config_mtime: None,
+            press: None,
         }
     }
 
@@ -307,7 +323,7 @@ impl Core {
     }
 
     fn hidden_in(&self, view: &View) -> bool {
-        if self.expanded || self.flash.is_some() {
+        if self.expanded || self.flash.is_some() || self.dragging() {
             return false;
         }
         // Waiting out a usage limit: keep the countdown in view.
@@ -401,6 +417,10 @@ impl Core {
 
     /// How long the backend may sleep before the next `tick`.
     pub fn interval(&self) -> Duration {
+        // macOS polls the pointer while the button is held.
+        if self.press.is_some() {
+            return Duration::from_millis(16);
+        }
         if self.animating() || self.hover_since.is_some() || self.left_at.is_some() {
             Duration::from_millis(50)
         } else {
@@ -557,6 +577,10 @@ impl Core {
 
     pub fn pointer_motion(&mut self, x: f64, y: f64) {
         self.hover = Some((x, y));
+        // Moving on after a drop starts the hover dwell again.
+        if self.hover_since.is_none() && self.press.is_none() {
+            self.hover_since = Some(Instant::now());
+        }
         self.dirty = true;
     }
 
@@ -569,6 +593,90 @@ impl Core {
 
     pub fn hovering(&self) -> bool {
         self.hover.is_some()
+    }
+
+    /// A button went down at `cursor` (screen logical px, None when the backend cannot tell).
+    /// Left waits for `release` to tell a click from a drag; the others click right away.
+    pub fn press(&mut self, button: Button, cursor: Option<(f64, f64)>) {
+        match (button, cursor, self.hover) {
+            (Button::Left, Some(start), Some(grab)) if !self.bar => {
+                self.press = Some(Press { start, grab, dragging: false });
+            }
+            _ => self.click(button),
+        }
+    }
+
+    /// The pointer moved to `cursor` (screen logical px) on a `screen` of that size. While the
+    /// left button is held this drags the pill: its corner and gaps in `cfg` follow, for the
+    /// backend to place the window by.
+    pub fn drag(&mut self, cursor: (f64, f64), screen: (f64, f64)) {
+        let Some(p) = &mut self.press else { return };
+        if !p.dragging {
+            if (cursor.0 - p.start.0).hypot(cursor.1 - p.start.1) < DRAG_START {
+                return;
+            }
+            p.dragging = true;
+            let was_expanded = self.expanded;
+            // Drag the dots alone; the panel shuts and stays shut until the drop.
+            self.expanded = false;
+            self.pinned = false;
+            self.left_at = None;
+            self.hover_since = None;
+            if was_expanded {
+                let (w, h) = self.desired_size();
+                if let Some(p) = &mut self.press {
+                    p.grab = (w as f64 / 2.0, h as f64 / 2.0);
+                }
+            }
+        }
+        let Some(p) = &self.press else { return };
+        let (w, h) = self.desired_size();
+        let at = (cursor.0 - p.grab.0, cursor.1 - p.grab.1);
+        let (corner, offset) = crate::config::nearest(at, (w as f64, h as f64), screen);
+        if self.cfg.corner != corner || self.cfg.offset != Some(offset) {
+            self.cfg.corner = corner;
+            self.cfg.offset = Some(offset);
+            self.dirty = true;
+        }
+    }
+
+    /// The left button is held since a `press`.
+    pub fn pressed(&self) -> bool {
+        self.press.is_some()
+    }
+
+    /// The pointer is mid drag.
+    pub fn dragging(&self) -> bool {
+        self.press.as_ref().is_some_and(|p| p.dragging)
+    }
+
+    /// The left button went up: click if it stayed put, or keep where a drag left the pill.
+    pub fn release(&mut self) {
+        let Some(p) = self.press.take() else { return };
+        if !p.dragging {
+            self.click(Button::Left);
+            return;
+        }
+        self.dirty = true;
+        if !self.watch_config {
+            return;
+        }
+        let offset = self.cfg.offset.map(|o| serde_json::json!({ "x": o.x, "y": o.y }));
+        let saved = crate::config::set("corner", self.cfg.corner.name().into())
+            .and_then(|_| crate::config::set("offset", offset.unwrap_or_default()));
+        match saved {
+            Ok(()) => self.config_mtime = config_mtime(),
+            Err(e) => eprintln!("agentdot: could not save the position: {e}"),
+        }
+    }
+
+    /// The press was cut short (the window lost the pointer): keep a drag, drop a click.
+    pub fn release_drag(&mut self) {
+        if self.dragging() {
+            self.release();
+        } else {
+            self.press = None;
+        }
     }
 
     pub fn click(&mut self, button: Button) {
@@ -604,7 +712,7 @@ impl Core {
         let now = Instant::now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
-            && !self.expanded && now.duration_since(since) > Duration::from_millis(120) {
+            && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120) {
                 self.expanded = true;
                 self.changed();
             }
@@ -1302,6 +1410,7 @@ fn load_state() -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Corner;
     use crate::state::Origin;
 
     fn session(i: usize) -> Session {
@@ -1352,6 +1461,72 @@ mod tests {
     /// Center x of the `i`th dot in the strip.
     fn dot_x(i: usize) -> f64 {
         (STRIP_PAD + DOT / 2.0 + i as f32 * (DOT + GAP)) as f64
+    }
+
+    fn pill_core(n: usize) -> Core {
+        let mut core = bar_core(n);
+        core.set_bar(false);
+        core
+    }
+
+    #[test]
+    fn dragging_the_pill_moves_it_to_the_nearest_corner() {
+        let screen = (1920.0, 1080.0);
+        let mut core = pill_core(2);
+        let (w, h) = core.desired_size();
+        // Top right pill, held at its left end.
+        let origin = crate::config::origin(core.cfg.corner, core.cfg.gaps(), (w as f64, h as f64), screen);
+        core.pointer_enter(5.0, 10.0);
+        let start = (origin.0 + 5.0, origin.1 + 10.0);
+        core.press(Button::Left, Some(start));
+        // A wobble is still a click.
+        core.drag((start.0 + 2.0, start.1 + 1.0), screen);
+        assert!(!core.dragging());
+        assert_eq!(core.cfg.offset, None);
+        // Down to the bottom left quarter.
+        core.drag((305.0, 810.0), screen);
+        assert!(core.dragging());
+        assert!(!core.hidden());
+        assert_eq!(core.cfg.corner, Corner::BottomLeft);
+        let o = core.cfg.offset.unwrap();
+        assert_eq!((o.x, o.y), (300, 1080 - 800 - h as i32));
+        let at = crate::config::origin(core.cfg.corner, core.cfg.gaps(), (w as f64, h as f64), screen);
+        assert_eq!(at, (300.0, 800.0));
+        core.release();
+        assert!(!core.pressed());
+        // The position stays after the drop.
+        assert_eq!(core.cfg.offset, Some(o));
+    }
+
+    #[test]
+    fn dragging_the_panel_shuts_it_and_holds_the_pill_by_its_middle() {
+        let screen = (1920.0, 1080.0);
+        let mut core = pill_core(2);
+        core.expanded = true;
+        core.pointer_enter(200.0, 120.0);
+        core.press(Button::Left, Some((1500.0, 300.0)));
+        // Holding still does not open or close anything.
+        core.tick();
+        assert!(core.expanded);
+        core.drag((1000.0, 300.0), screen);
+        assert!(!core.expanded);
+        let (w, h) = core.desired_size();
+        let at = crate::config::origin(core.cfg.corner, core.cfg.gaps(), (w as f64, h as f64), screen);
+        assert_eq!(core.cfg.corner, Corner::TopRight);
+        assert!((at.0 + w as f64 / 2.0 - 1000.0).abs() <= 0.5 && (at.1 + h as f64 / 2.0 - 300.0).abs() <= 0.5);
+        core.release();
+        // The pill does not pop open under the pointer right after the drop.
+        core.tick();
+        assert!(!core.expanded);
+    }
+
+    #[test]
+    fn no_dragging_in_the_menu_bar() {
+        let mut core = bar_core(2);
+        // Past the dots, so the click it turns into hits nothing.
+        core.pointer_enter(1000.0, 10.0);
+        core.press(Button::Left, Some((100.0, 10.0)));
+        assert!(!core.pressed());
     }
 
     #[test]

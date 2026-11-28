@@ -60,6 +60,11 @@ Hover the pill to expand it: project, session title, current tool or last answer
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
+Drag the pill (or the open panel) to put the dots anywhere on screen. The panel shuts while you
+drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
+it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
+puts it back into that corner.
+
 <p align="center">
   <img src="docs/panel.png" alt="expanded panel listing four sessions with subagents and plan usage" width="500">
 </p>
@@ -334,6 +339,8 @@ until the file is fixed, with the reason in the daemon log.
 
 `corner` is one of `top-right`, `top-left`, `bottom-right`, `bottom-left`. On Windows and macOS
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
+Dragging the pill sets `corner` and `offset`, `{"x": 300, "y": 14}`: the gaps from the pill to
+that corner's side edge and its top or bottom edge, used in place of `margin`.
 The daemon watches the file, so changes apply within about two seconds, whether made in the
 settings window or by hand. A save that leaves the file invalid (say, halfway through an edit)
 keeps the last good config and logs why.

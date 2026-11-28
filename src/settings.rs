@@ -80,7 +80,7 @@ impl Item {
             Item::Linger => "In auto hide, until you look",
             Item::HideWhenEmpty => "No pill at all while idle",
             Item::Opacity => "The collapsed pill",
-            Item::Corner => "Where the pill sits on screen",
+            Item::Corner => "Pick one, or drag the pill anywhere",
             Item::MenuBar => "Dots in the menu bar, the corner while it hides",
             Item::Shapes => "Its own shape per session, not dots",
             Item::Limit => "5 hour plan usage around the pill",
@@ -246,6 +246,7 @@ impl Model {
             }
             Hit::Choice(Item::Corner, i) => {
                 c.corner = *CORNERS.get(i)?;
+                c.offset = None;
                 Change::Config("corner", Value::from(c.corner.name()))
             }
             _ => return None,
@@ -257,7 +258,13 @@ impl Model {
 /// on or the volume changes.
 pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
     match change {
-        Change::Config(key, value) => config::set(key, value.clone())?,
+        Change::Config(key, value) => {
+            config::set(key, value.clone())?;
+            // Picking a corner puts the pill back into it, wherever it was dragged to.
+            if *key == "corner" {
+                config::set("offset", Value::Null)?;
+            }
+        }
         Change::AutoHide(on) => autohide::save(&crate::overlay::autohide_path(), *on),
         Change::Mute(muted) => sound::save_muted(&crate::overlay::mute_path(), *muted),
     }

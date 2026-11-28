@@ -59,11 +59,15 @@ pub struct App {
     /// Size we last asked for.
     requested: (u32, u32),
     scale: i32,
-    /// Corner and margin the surface is anchored with, to follow config reloads.
-    placed: (Corner, i32),
+    /// Corner and gaps the surface is anchored with, to follow config reloads and drags.
+    placed: (Corner, (i32, i32)),
+    /// The output the surface is on, for its size while dragging.
+    output: Option<wl_output::WlOutput>,
+    /// The cursor shows the closed hand of a drag.
+    grabbing: bool,
 }
 
-fn place(layer: &LayerSurface, corner: Corner, m: i32) {
+fn place(layer: &LayerSurface, corner: Corner, (gx, gy): (i32, i32)) {
     let anchor = match corner {
         Corner::TopRight => Anchor::TOP | Anchor::RIGHT,
         Corner::TopLeft => Anchor::TOP | Anchor::LEFT,
@@ -71,13 +75,39 @@ fn place(layer: &LayerSurface, corner: Corner, m: i32) {
         Corner::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
     };
     layer.set_anchor(anchor);
-    layer.set_margin(m, m, m, m);
+    layer.set_margin(gy, gx, gy, gx);
 }
 
 impl App {
+    /// Logical size of the output the surface is on (or the first one).
+    fn screen(&self) -> Option<(f64, f64)> {
+        let info = match &self.output {
+            Some(o) => self.output_state.info(o),
+            None => self.output_state.outputs().next().and_then(|o| self.output_state.info(&o)),
+        }?;
+        let (w, h) = info.logical_size?;
+        Some((w as f64, h as f64))
+    }
+
+    /// A surface local pointer position in output logical px, from where the surface is placed.
+    fn on_screen(&self, (x, y): (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+        let screen = self.screen()?;
+        let size = (self.size.0 as f64, self.size.1 as f64);
+        let (ox, oy) = crate::config::origin(self.placed.0, self.placed.1, size, screen);
+        Some(((ox + x, oy + y), screen))
+    }
+
+    fn set_cursor(&mut self, grabbing: bool) {
+        self.grabbing = grabbing;
+        if let Some(ptr) = &self.pointer {
+            let icon = if grabbing { CursorIcon::Grabbing } else { CursorIcon::Pointer };
+            let _ = ptr.set_cursor(&self.conn, icon);
+        }
+    }
+
     /// Ask for a new size when the content changed shape, then paint if needed.
     fn update(&mut self) {
-        let placed = (self.core.cfg.corner, self.core.cfg.margin);
+        let placed = (self.core.cfg.corner, self.core.cfg.gaps());
         if placed != self.placed {
             self.placed = placed;
             place(&self.layer, placed.0, placed.1);
@@ -143,7 +173,7 @@ pub fn run() -> Result<(), String> {
 
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("agentdot"), None);
-    let placed = (cfg.corner, cfg.margin);
+    let placed = (cfg.corner, cfg.gaps());
     place(&layer, placed.0, placed.1);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
     layer.set_exclusive_zone(-1);
@@ -165,6 +195,8 @@ pub fn run() -> Result<(), String> {
         requested: (0, 0),
         scale: 1,
         placed,
+        output: None,
+        grabbing: false,
     };
     app.update();
 
@@ -207,7 +239,9 @@ impl CompositorHandler for App {
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
+        self.output = Some(output.clone());
+    }
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
 
@@ -263,18 +297,35 @@ impl PointerHandler for App {
             match ev.kind {
                 PointerEventKind::Enter { .. } => {
                     self.core.pointer_enter(ev.position.0, ev.position.1);
-                    if let Some(ptr) = &self.pointer {
-                        let _ = ptr.set_cursor(&self.conn, CursorIcon::Pointer);
-                    }
+                    self.set_cursor(false);
                 }
                 PointerEventKind::Leave { .. } => self.core.pointer_leave(),
-                PointerEventKind::Motion { .. } => self.core.pointer_motion(ev.position.0, ev.position.1),
-                PointerEventKind::Press { button, .. } => match button {
-                    BTN_LEFT => self.core.click(Button::Left),
-                    BTN_RIGHT => self.core.click(Button::Right),
-                    BTN_MIDDLE => self.core.click(Button::Middle),
-                    _ => {}
-                },
+                // While a button is held the compositor keeps sending motion here (implicit
+                // grab), even outside the surface.
+                PointerEventKind::Motion { .. } => {
+                    self.core.pointer_motion(ev.position.0, ev.position.1);
+                    if let Some((cursor, screen)) = self.on_screen(ev.position) {
+                        self.core.drag(cursor, screen);
+                    }
+                    if self.core.dragging() && !self.grabbing {
+                        self.set_cursor(true);
+                    }
+                }
+                PointerEventKind::Press { button, .. } => {
+                    let cursor = self.on_screen(ev.position).map(|(c, _)| c);
+                    match button {
+                        BTN_LEFT => self.core.press(Button::Left, cursor),
+                        BTN_RIGHT => self.core.press(Button::Right, cursor),
+                        BTN_MIDDLE => self.core.press(Button::Middle, cursor),
+                        _ => {}
+                    }
+                }
+                PointerEventKind::Release { button: BTN_LEFT, .. } => {
+                    self.core.release();
+                    if self.grabbing {
+                        self.set_cursor(false);
+                    }
+                }
                 _ => {}
             }
         }

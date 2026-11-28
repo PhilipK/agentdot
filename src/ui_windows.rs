@@ -18,13 +18,15 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, IDC_HAND, KillTimer, LoadCursorW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, HWND_TOPMOST, IDC_HAND, KillTimer, LoadCursorW,
     MA_NOACTIVATE, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+    WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -74,14 +76,15 @@ impl Win {
         let (work, scale) = screen();
         let (w, h) = size;
         let (pw, ph) = ((w as f32 * scale).round() as i32, (h as f32 * scale).round() as i32);
-        let m = (self.core.cfg.margin as f32 * scale).round() as i32;
+        let (gx, gy) = self.core.cfg.gaps();
+        let (mx, my) = ((gx as f32 * scale).round() as i32, (gy as f32 * scale).round() as i32);
         let x = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::BottomLeft => work.left + m,
-            Corner::TopRight | Corner::BottomRight => work.right - m - pw,
+            Corner::TopLeft | Corner::BottomLeft => work.left + mx,
+            Corner::TopRight | Corner::BottomRight => work.right - mx - pw,
         };
         let y = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::TopRight => work.top + m,
-            Corner::BottomLeft | Corner::BottomRight => work.bottom - m - ph,
+            Corner::TopLeft | Corner::TopRight => work.top + my,
+            Corner::BottomLeft | Corner::BottomRight => work.bottom - my - ph,
         };
         let key = (size, scale, (x, y));
         if !force && !self.core.needs_draw() && self.shown == Some(key) {
@@ -160,6 +163,17 @@ impl Win {
         (x / scale, y / scale)
     }
 
+    /// The cursor in logical px from the work area's top left, and the work area's size.
+    fn cursor(&self) -> ((f64, f64), (f64, f64)) {
+        let (work, scale) = screen();
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut pt) };
+        let s = scale as f64;
+        let at = ((pt.x - work.left) as f64 / s, (pt.y - work.top) as f64 / s);
+        let size = ((work.right - work.left) as f64 / s, (work.bottom - work.top) as f64 / s);
+        (at, size)
+    }
+
     fn message(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_AGENTDOT => {
@@ -184,6 +198,10 @@ impl Win {
                     self.tracking = true;
                     self.core.pointer_enter(x, y);
                 }
+                if unsafe { GetCapture() } == self.hwnd {
+                    let (at, size) = self.cursor();
+                    self.core.drag(at, size);
+                }
                 self.update(false);
             }
             WM_MOUSELEAVE => {
@@ -194,11 +212,29 @@ impl Win {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                 let (x, y) = self.pos(lp);
                 self.core.pointer_motion(x, y);
-                self.core.click(match msg {
+                let button = match msg {
                     WM_LBUTTONDOWN => Button::Left,
                     WM_RBUTTONDOWN => Button::Right,
                     _ => Button::Middle,
-                });
+                };
+                if button == Button::Left {
+                    // Keep the moves coming while the button is held, for dragging.
+                    unsafe { SetCapture(self.hwnd) };
+                }
+                let (at, _) = self.cursor();
+                self.core.press(button, Some(at));
+                self.update(false);
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = self.pos(lp);
+                self.core.pointer_motion(x, y);
+                self.core.release();
+                unsafe { ReleaseCapture() };
+                self.update(false);
+            }
+            // Capture taken away mid press: end it where it is.
+            WM_CAPTURECHANGED => {
+                self.core.release_drag();
                 self.update(false);
             }
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.update(true),
