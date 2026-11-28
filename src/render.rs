@@ -1,0 +1,208 @@
+//! Software drawing: tiny-skia shapes plus fontdue text, in logical units scaled to the buffer.
+
+use std::collections::HashMap;
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+
+#[derive(Clone, Copy)]
+pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
+
+impl Rgba {
+    pub const fn hex(v: u32) -> Rgba {
+        Rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 1.0)
+    }
+    pub fn a(self, alpha: f32) -> Rgba {
+        Rgba(self.0, self.1, self.2, (self.3 * alpha).clamp(0.0, 1.0))
+    }
+    fn color(self) -> Color {
+        Color::from_rgba8(self.0, self.1, self.2, (self.3.clamp(0.0, 1.0) * 255.0) as u8)
+    }
+}
+
+pub struct Fonts {
+    regular: fontdue::Font,
+    bold: fontdue::Font,
+    cache: HashMap<(bool, char, u32), (fontdue::Metrics, Vec<u8>)>,
+}
+
+fn load_font(candidates: &[&str]) -> fontdue::Font {
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
+                return f;
+            }
+        }
+    }
+    panic!("glance: no usable font found in {candidates:?}");
+}
+
+impl Fonts {
+    pub fn load() -> Fonts {
+        Fonts {
+            regular: load_font(&[
+                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+            ]),
+            bold: load_font(&[
+                "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
+                "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            ]),
+            cache: HashMap::new(),
+        }
+    }
+
+    fn font(&self, bold: bool) -> &fontdue::Font {
+        if bold { &self.bold } else { &self.regular }
+    }
+
+    /// Width in logical px.
+    pub fn measure(&self, text: &str, size: f32, bold: bool) -> f32 {
+        let f = self.font(bold);
+        text.chars().map(|c| f.metrics(c, size).advance_width).sum()
+    }
+
+    /// Cut `text` with an ellipsis so it fits in `max` logical px.
+    pub fn fit(&self, text: &str, size: f32, bold: bool, max: f32) -> String {
+        if self.measure(text, size, bold) <= max {
+            return text.to_string();
+        }
+        let ell = self.measure("…", size, bold);
+        let f = self.font(bold);
+        let mut w = 0.0;
+        let mut out = String::new();
+        for c in text.chars() {
+            let adv = f.metrics(c, size).advance_width;
+            if w + adv + ell > max {
+                break;
+            }
+            w += adv;
+            out.push(c);
+        }
+        format!("{}…", out.trim_end())
+    }
+}
+
+pub struct Painter<'a> {
+    pub pix: &'a mut Pixmap,
+    pub scale: f32,
+    pub fonts: &'a mut Fonts,
+}
+
+fn paint(c: Rgba) -> Paint<'static> {
+    let mut p = Paint::default();
+    p.set_color(c.color());
+    p.anti_alias = true;
+    p
+}
+
+impl Painter<'_> {
+    fn tf(&self) -> Transform {
+        Transform::from_scale(self.scale, self.scale)
+    }
+
+    pub fn clear(&mut self) {
+        self.pix.fill(Color::TRANSPARENT);
+    }
+
+    pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>) {
+        let r = r.min(w / 2.0).min(h / 2.0);
+        let k = 0.5523 * r;
+        let mut pb = PathBuilder::new();
+        pb.move_to(x + r, y);
+        pb.line_to(x + w - r, y);
+        pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+        pb.line_to(x + w, y + h - r);
+        pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+        pb.line_to(x + r, y + h);
+        pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+        pb.line_to(x, y + r);
+        pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        pb.close();
+        let Some(path) = pb.finish() else { return };
+        let tf = self.tf();
+        if let Some(c) = fill {
+            self.pix.fill_path(&path, &paint(c), FillRule::Winding, tf, None);
+        }
+        if let Some((c, wdt)) = stroke {
+            let st = Stroke { width: wdt, ..Stroke::default() };
+            self.pix.stroke_path(&path, &paint(c), &st, tf, None);
+        }
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32, fill: Rgba) {
+        if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
+            let tf = self.tf();
+            self.pix.fill_path(&path, &paint(fill), FillRule::Winding, tf, None);
+        }
+    }
+
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, c: Rgba) {
+        if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
+            let st = Stroke { width, ..Stroke::default() };
+            let tf = self.tf();
+            self.pix.stroke_path(&path, &paint(c), &st, tf, None);
+        }
+    }
+
+    /// Arc from angle `a0` spanning `sweep` radians, drawn as a polyline.
+    pub fn arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, sweep: f32, width: f32, c: Rgba) {
+        let steps = 24;
+        let mut pb = PathBuilder::new();
+        for i in 0..=steps {
+            let a = a0 + sweep * i as f32 / steps as f32;
+            let (x, y) = (cx + r * a.cos(), cy + r * a.sin());
+            if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+        }
+        let Some(path) = pb.finish() else { return };
+        let st = Stroke { width, line_cap: tiny_skia::LineCap::Round, ..Stroke::default() };
+        let tf = self.tf();
+        self.pix.stroke_path(&path, &paint(c), &st, tf, None);
+    }
+
+    /// Draw text with its baseline at logical `y`. Returns the advance in logical px.
+    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool, c: Rgba) -> f32 {
+        let s = self.scale;
+        let px = size * s;
+        let key_px = (px * 4.0).round() as u32;
+        let mut pen = x * s;
+        let base = y * s;
+        let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
+        let alpha = c.3.clamp(0.0, 1.0);
+        for ch in text.chars() {
+            let fonts = &mut *self.fonts;
+            let font = if bold { &fonts.bold } else { &fonts.regular };
+            let (m, bitmap) = fonts
+                .cache
+                .entry((bold, ch, key_px))
+                .or_insert_with(|| font.rasterize(ch, px));
+            let gx = (pen + m.xmin as f32).round() as i32;
+            let gy = (base - m.height as f32 - m.ymin as f32).round() as i32;
+            let data = self.pix.data_mut();
+            for row in 0..m.height as i32 {
+                let yy = gy + row;
+                if yy < 0 || yy >= ph {
+                    continue;
+                }
+                for col in 0..m.width as i32 {
+                    let xx = gx + col;
+                    if xx < 0 || xx >= pw {
+                        continue;
+                    }
+                    let cov = bitmap[(row * m.width as i32 + col) as usize] as f32 / 255.0 * alpha;
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    let i = ((yy * pw + xx) * 4) as usize;
+                    let src = [c.0 as f32 * cov, c.1 as f32 * cov, c.2 as f32 * cov, 255.0 * cov];
+                    for k in 0..4 {
+                        data[i + k] = (src[k] + data[i + k] as f32 * (1.0 - cov)).round().min(255.0) as u8;
+                    }
+                }
+            }
+            pen += m.advance_width;
+        }
+        pen / s - x
+    }
+}

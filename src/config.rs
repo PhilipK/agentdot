@@ -1,0 +1,62 @@
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+
+/// `~/.config/glance/config.json`; every field optional.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub corner: Corner,
+    /// Gap to the screen edges in logical pixels.
+    pub margin: i32,
+    /// Play a sound when a session needs permission or has a question.
+    pub sound_needs_input: bool,
+    /// Play a sound when a session finishes its turn.
+    pub sound_done: bool,
+    /// Sound volume for pw-play, 0.0 to 1.0.
+    pub volume: f32,
+    /// Overall opacity of the collapsed pill, 0.0 to 1.0.
+    pub opacity: f32,
+    /// Hide the pill entirely when no sessions run.
+    pub hide_when_empty: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            corner: Corner::TopRight,
+            margin: 14,
+            sound_needs_input: true,
+            sound_done: false,
+            volume: 0.5,
+            opacity: 0.9,
+            hide_when_empty: false,
+        }
+    }
+}
+
+pub fn path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
+    base.join("glance").join("config.json")
+}
+
+pub fn load() -> Config {
+    match std::fs::read_to_string(path()) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("glance: bad config, using defaults: {e}");
+            Config::default()
+        }),
+        Err(_) => Config::default(),
+    }
+}
