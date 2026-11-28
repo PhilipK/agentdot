@@ -8,6 +8,7 @@ use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
 use crate::render::{Fonts, Painter, Palette, Rgba};
+use crate::shapes::{self, Shape};
 use crate::state::{Agent, Alert, Denial, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use tiny_skia::Pixmap;
 
 pub const PILL_H: f32 = 22.0;
 const PAD: f32 = 7.0;
-const DOT: f32 = 9.0;
+const DOT: f32 = 11.0;
 const GAP: f32 = 6.0;
 pub const PANEL_W: f32 = 300.0;
 const ROW_H: f32 = 38.0;
@@ -542,7 +543,11 @@ impl Core {
         let opacity = self.cfg.opacity;
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
-        let sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        if !self.cfg.session_shapes {
+            // No shape means the plain round dot.
+            sessions.iter_mut().for_each(|s| s.shape = None);
+        }
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
@@ -572,6 +577,56 @@ pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
 }
 
 fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
+    match s.shape {
+        Some(shape) => draw_shape_dot(p, cx, cy, s, shape, t),
+        None => draw_round_dot(p, cx, cy, s, t),
+    }
+}
+
+/// A session's dot drawn as its shape: outline while idle or working, filled once it is the
+/// user's turn, with the same colors and motion as the round dot.
+fn draw_shape_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, shape: Shape, t: f32) {
+    let c = status_color(&p.pal, s.status);
+    let r = DOT / 2.0;
+    let at = |rad: f32| shapes::path(shape, cx, cy, rad);
+    match s.status {
+        Status::Idle => p.stroke_shape(&at(r - 0.8), 1.3, c),
+        Status::Working if s.compacting.is_some() => {
+            // Compacting: the outline squeezes in onto a solid core.
+            for k in 0..2 {
+                let phase = (t * 0.9 + k as f32 * 0.5).fract();
+                let rad = (r + 1.0 - phase * (r - 0.5)).max(1.5);
+                p.stroke_shape(&at(rad), 1.2, c.a(0.25 + 0.6 * phase));
+            }
+            p.circle(cx, cy, 1.6, c);
+        }
+        Status::Working => {
+            let outline = at(r - 0.8);
+            p.stroke_shape(&outline, 1.6, c.a(0.22));
+            // A bright piece runs around the outline, the shape's spinner.
+            let len = shapes::outline_len(&outline);
+            let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
+            let offset = -(t * 0.8 * speed).fract() * len;
+            p.stroke_dash(&outline, 1.6, len * 0.35, len * 0.65, offset, c);
+        }
+        Status::Done => {
+            if !s.seen {
+                p.fill_shape(&at(r + 2.0), c.a(0.18));
+            }
+            p.fill_shape(&at(r - 0.3), if s.seen { c.a(0.55) } else { c });
+        }
+        Status::NeedsInput | Status::Error => {
+            if !s.seen {
+                let phase = (t * 1.1).fract();
+                p.fill_shape(&at(r + 0.5 + phase * 5.0), c.a(0.45 * (1.0 - phase)));
+            }
+            p.fill_shape(&at(r - 0.3), c);
+        }
+    }
+}
+
+/// The plain round dot, used with `session_shapes` off.
+fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
     let c = status_color(&p.pal, s.status);
     let r = DOT / 2.0;
     match s.status {
@@ -612,7 +667,7 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
 fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, s: &Session) {
     let r = DOT / 2.0;
     if let Some((done, total)) = s.task_progress().filter(|(d, t)| d < t) {
-        let (x, y, w) = (cx - r, cy + r + 2.5, DOT);
+        let (x, y, w) = (cx - r, cy + r + 1.8, DOT);
         p.rrect(x, y, w, 1.6, 0.8, Some(p.pal.text.a(0.16)), None);
         if done > 0 {
             p.rrect(x, y, (w * done as f32 / total as f32).max(1.6), 1.6, 0.8, Some(p.pal.done), None);

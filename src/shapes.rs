@@ -169,7 +169,7 @@ pub fn path(shape: Shape, cx: f32, cy: f32, r: f32) -> Path {
             u.arc(0.0, c, rho, up + theta, up + TAU - theta);
         }
         Shape::Hourglass => u.points(&[(-0.75, -0.9), (0.75, -0.9), (0.12, 0.0), (0.75, 0.9), (-0.75, 0.9), (-0.12, 0.0)]),
-        Shape::Bolt => u.points(&[(0.3, -0.95), (-0.65, 0.12), (-0.05, 0.12), (-0.3, 0.95), (0.65, -0.12), (0.05, -0.12)]),
+        Shape::Bolt => u.points(&[(0.42, -0.95), (-0.78, 0.16), (-0.02, 0.16), (-0.42, 0.95), (0.78, -0.16), (0.02, -0.16)]),
         Shape::Capsule => {
             let (hw, hh) = (0.95f32, 0.62f32);
             let x = hw - hh;
@@ -178,6 +178,17 @@ pub fn path(shape: Shape, cx: f32, cy: f32, r: f32) -> Path {
         }
     }
     u.finish()
+}
+
+/// Length of an outline, counting curves by their control polygon (a little long, which is
+/// fine for spacing a dash).
+pub fn outline_len(path: &Path) -> f32 {
+    let pts = path.points();
+    let mut len: f32 = pts.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt()).sum();
+    if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
+        len += ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt();
+    }
+    len
 }
 
 #[cfg(test)]
@@ -212,6 +223,12 @@ mod tests {
             assert!(b.left() >= 4.9 && b.top() >= 4.9 && b.right() <= 15.1 && b.bottom() <= 15.1, "{s:?} {b:?}");
             assert!(b.width() >= 6.0 && b.height() >= 6.0, "{s:?} {b:?}");
         }
+    }
+
+    #[test]
+    fn square_outline_len() {
+        let len = outline_len(&path(Shape::Square, 0.0, 0.0, 5.0));
+        assert!((len - 32.0).abs() < 0.01, "{len}");
     }
 
     #[test]

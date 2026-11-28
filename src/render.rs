@@ -245,6 +245,31 @@ impl Painter<'_> {
         }
     }
 
+    pub fn fill_shape(&mut self, path: &tiny_skia::Path, c: Rgba) {
+        let tf = self.tf();
+        self.pix.fill_path(path, &paint(c), FillRule::Winding, tf, None);
+    }
+
+    pub fn stroke_shape(&mut self, path: &tiny_skia::Path, width: f32, c: Rgba) {
+        let st = Stroke { width, line_join: tiny_skia::LineJoin::Round, ..Stroke::default() };
+        let tf = self.tf();
+        self.pix.stroke_path(path, &paint(c), &st, tf, None);
+    }
+
+    /// Stroke `on` long pieces of `path` with `off` gaps, the pattern shifted by `offset`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_dash(&mut self, path: &tiny_skia::Path, width: f32, on: f32, off: f32, offset: f32, c: Rgba) {
+        let st = Stroke {
+            width,
+            line_cap: tiny_skia::LineCap::Round,
+            line_join: tiny_skia::LineJoin::Round,
+            dash: tiny_skia::StrokeDash::new(vec![on, off], offset),
+            ..Stroke::default()
+        };
+        let tf = self.tf();
+        self.pix.stroke_path(path, &paint(c), &st, tf, None);
+    }
+
     /// Arc from angle `a0` spanning `sweep` radians, drawn as a polyline.
     pub fn arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, sweep: f32, width: f32, c: Rgba) {
         let steps = 24;

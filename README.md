@@ -28,16 +28,26 @@ Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](
   <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied" width="370">
 </p>
 
+Each session's dot has its own shape (one of 15), so two sessions in the same repo still look
+different. A session gets a shape no other running session has when it starts, and a new one
+after `/clear`; resuming keeps it. The color and motion tell its status:
+
 | Dot | Meaning |
 | --- | --- |
-| spinning purple ring | working |
-| green | turn finished, your move |
-| pulsing orange, orange pill border, project name shown | permission prompt or question |
-| pulsing red | turn failed (API error, rate limit) |
-| hollow gray | idle / interrupted |
-| purple rings squeezing onto a core | compacting context (`/compact` or automatic) |
+| purple outline with a bright piece running around it | working |
+| filled green | turn finished, your move |
+| filled pulsing orange, orange pill border, project name shown | permission prompt or question |
+| filled pulsing red | turn failed (API error, rate limit) |
+| hollow gray outline | idle / interrupted |
+| purple outline squeezing onto a core | compacting context (`/compact` or automatic) |
 | thin green bar under the dot | task list progress, filling as tasks get done |
 | small red corner badge | auto mode refused a tool call this turn |
+
+<p align="center">
+  <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
+</p>
+
+Set `session_shapes` to `false` for plain round dots.
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
@@ -239,6 +249,7 @@ next to the socket/state file) and leaves the config flags as they are.
   "auto_hide": false,
   "auto_hide_linger_secs": 25,
   "show_session_limit": true,
+  "session_shapes": true,
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",

@@ -7,6 +7,7 @@ use glance::ipc::now_ms;
 use glance::limits::{Hit, Window};
 use glance::overlay::Core;
 use glance::render::{Fonts, Painter, Palette, Rgba};
+use glance::shapes::{Shape, ALL};
 use glance::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
@@ -84,6 +85,11 @@ fn denial(what: &str, reason: &str, ago: u64) -> Denial {
     Denial { what: what.into(), reason: Some(reason.into()), at: now_ms() - ago }
 }
 
+fn shaped(mut s: Session, shape: Shape) -> Session {
+    s.shape = Some(shape);
+    s
+}
+
 fn state(sessions: Vec<Session>, used: Option<f32>) -> State {
     let mut st = State::default();
     let now = now_ms();
@@ -139,6 +145,8 @@ fn busy_at(stage: u8) -> State {
     };
     let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
     infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
+    let web = shaped(web, Shape::Triangle);
+    let (api, docs, infra) = (shaped(api, Shape::Diamond), shaped(docs, Shape::Star), shaped(infra, Shape::Hexagon));
     state(vec![web, api, docs, infra], Some(63.0))
 }
 
@@ -403,15 +411,15 @@ fn states() {
     let mut denied = base(Status::Working, "Edit · main.rs", false);
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let cases: Vec<(&str, Session, f32)> = vec![
-        ("working", working, 0.30),
-        ("subagents", agents, 0.30),
-        ("your move", base(Status::Done, "Done", false), 0.0),
-        ("question", base(Status::NeedsInput, "Allow?", false), 0.22),
-        ("failed", base(Status::Error, "Failed", false), 0.22),
-        ("idle", base(Status::Idle, "Ready", false), 0.0),
-        ("compacting", compacting, 0.35),
-        ("task list 2/5", tasked, 0.30),
-        ("auto mode denied", denied, 0.30),
+        ("working", shaped(working, Shape::Triangle), 0.30),
+        ("subagents", shaped(agents, Shape::Hexagon), 0.30),
+        ("your move", shaped(base(Status::Done, "Done", false), Shape::Star), 0.0),
+        ("question", shaped(base(Status::NeedsInput, "Allow?", false), Shape::Diamond), 0.22),
+        ("failed", shaped(base(Status::Error, "Failed", false), Shape::Heart), 0.22),
+        ("idle", shaped(base(Status::Idle, "Ready", false), Shape::Square), 0.0),
+        ("compacting", shaped(compacting, Shape::Pentagon), 0.35),
+        ("task list 2/5", shaped(tasked, Shape::Bolt), 0.30),
+        ("auto mode denied", shaped(denied, Shape::Plus), 0.30),
     ];
     let cell_w = 118.0;
     let rows = cases.len().div_ceil(3) as f32;
@@ -474,6 +482,41 @@ fn limits() {
     save_png(&scene, "limits.png");
 }
 
+/// Every shape, one pill per status, to judge whether they stay apart at size.
+fn shapes_sheet() {
+    let rows: [(&str, Status, bool, f32); 4] = [
+        ("idle", Status::Idle, true, 0.0),
+        ("working", Status::Working, true, 0.3),
+        ("your move", Status::Done, true, 0.0),
+        ("question", Status::NeedsInput, true, 0.0),
+    ];
+    let (label_w, row_h) = (78.0, 34.0);
+    let mut cores: Vec<Core> = rows
+        .iter()
+        .map(|&(_, status, seen, _)| {
+            let sessions = ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &sh)| shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh))
+                .collect();
+            Core::demo(Config::default(), state(sessions, None))
+        })
+        .collect();
+    let pill_w = cores[0].desired_size().0 as f32;
+    let (w, h) = (label_w + pill_w + 16.0, rows.len() as f32 * row_h + 12.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    for (i, (core, &(caption, _, _, t))) in cores.iter_mut().zip(rows.iter()).enumerate() {
+        core.demo_pose(false, None, None, t);
+        let (_, pix) = overlay(core);
+        let top = 10.0 + i as f32 * row_h;
+        place(&mut scene, &pix, label_w, top);
+        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+        p.text(caption, 12.0, top + 15.0, 11.0, false, SUBTLE);
+    }
+    save_png(&scene, "shapes.png");
+}
+
 fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     let (pw, ph) = ((w * SCALE) as u32, (h * SCALE) as u32);
     let mut pix = Pixmap::new(pw, ph).unwrap();
@@ -495,6 +538,7 @@ fn backdrop_plain(w: f32, h: f32) -> Pixmap {
 fn main() {
     std::fs::create_dir_all("docs").unwrap();
     states();
+    shapes_sheet();
     limits();
     panel();
     hero();
