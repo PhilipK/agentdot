@@ -24,10 +24,11 @@ task, current tool and run time. Finished ones linger for 20 s.
 
 ## Usage limits
 
-A thin ring just inside the pill's border traces your 5 hour ("session") plan usage: it starts
-at the top center and runs clockwise, a full lap at 100%. It is green below 50%, yellow from
-50%, peach from 80% and red from 95%, and drops back once the window resets. The panel lists it
-too: `Session 63%` with a bar, time until the window resets, and weekly usage.
+The pill's border traces your 5 hour ("session") plan usage: it starts at the top center and
+runs clockwise, a full lap at 100%. It is green below 50%, yellow from 50%, peach from 80% and
+red from 95%, and drops back once the window resets. While a session waits on a question the
+pulsing orange border takes its place. The panel lists it too: `63%` with a bar, time until the
+window resets, and weekly usage.
 
 When a turn is refused because a limit was reached, the pill shows a clock and a ticking
 countdown to when you can resume (`1:23:45`), the session's row says `Usage limit · resumes in

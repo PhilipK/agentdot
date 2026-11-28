@@ -24,24 +24,25 @@ const PEACH: Rgba = Rgba::hex(0xfab387);
 const RED: Rgba = Rgba::hex(0xf38ba8);
 const YELLOW: Rgba = Rgba::hex(0xf9e2af);
 
-pub const PILL_H: f32 = 30.0;
-const PAD: f32 = 11.0;
-const DOT: f32 = 12.0;
-const GAP: f32 = 8.0;
-pub const PANEL_W: f32 = 380.0;
-const ROW_H: f32 = 48.0;
-const PANEL_PAD: f32 = 6.0;
-const FOOTER_H: f32 = 22.0;
-/// Usage limit line above the footer.
-const LIMIT_H: f32 = 24.0;
+pub const PILL_H: f32 = 22.0;
+const PAD: f32 = 7.0;
+const DOT: f32 = 9.0;
+const GAP: f32 = 6.0;
+pub const PANEL_W: f32 = 300.0;
+const ROW_H: f32 = 38.0;
+const PANEL_PAD: f32 = 4.0;
+/// Usage limit line at the bottom of the panel.
+const LIMIT_H: f32 = 22.0;
 /// Clock icon in front of the countdown.
-const CLOCK: f32 = 11.0;
-const LABEL_SIZE: f32 = 12.5;
+const CLOCK: f32 = 9.0;
+const LABEL_SIZE: f32 = 11.5;
 /// Subagent rows under a session: where they start within its row, their height, and the cap.
-const SUB_TOP: f32 = 44.0;
-const SUB_H: f32 = 19.0;
-const SUB_PAD: f32 = 6.0;
+const SUB_TOP: f32 = 35.0;
+const SUB_H: f32 = 16.0;
+const SUB_PAD: f32 = 4.0;
 const SUB_MAX: usize = 4;
+/// Center of a session's dot in the panel.
+const DOT_X: f32 = 16.0;
 
 /// Subagents listed under a session, running first then most recently finished, capped,
 /// plus how many did not fit.
@@ -235,17 +236,17 @@ impl Core {
         if self.expanded {
             let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
             let limit_row = if lv.session.is_some() || lv.blocked.is_some() { LIMIT_H } else { 0.0 };
-            let h = PANEL_PAD * 2.0 + rows + limit_row + FOOTER_H;
+            let h = PANEL_PAD * 2.0 + rows + limit_row;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if let Some((_, text)) = self.flash {
-            let w = PAD * 2.0 + self.fonts.measure(text, 12.5, true);
+            let w = PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true);
             return (w.ceil() as u32, PILL_H as u32);
         }
         if self.hidden_in(&view) {
             return (1, 1);
         }
-        let countdown = lv.countdown().map(|c| CLOCK + 5.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
+        let countdown = lv.countdown().map(|c| CLOCK + 4.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
         if n == 0 {
             return match countdown {
                 Some(cw) => ((PAD * 2.0 + cw).ceil() as u32, PILL_H as u32),
@@ -254,7 +255,7 @@ impl Core {
         }
         let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
         if let Some(label) = self.urgent_label(&view) {
-            w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(160.0);
+            w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
         if let Some(cw) = countdown {
             w += GAP + cw;
@@ -531,23 +532,23 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
     let c = status_color(s.status);
     let r = DOT / 2.0;
     match s.status {
-        Status::Idle => p.ring(cx, cy, r - 1.5, 1.5, c),
+        Status::Idle => p.ring(cx, cy, r - 1.0, 1.3, c),
         Status::Working => {
-            p.ring(cx, cy, r - 1.5, 2.2, c.a(0.22));
+            p.ring(cx, cy, r - 1.0, 1.8, c.a(0.22));
             let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
             let a0 = t * std::f32::consts::TAU * 0.8 * speed;
-            p.arc(cx, cy, r - 1.5, a0, 2.0, 2.2, c);
+            p.arc(cx, cy, r - 1.0, a0, 2.0, 1.8, c);
         }
         Status::Done => {
             if !s.seen {
-                p.circle(cx, cy, r + 2.5, c.a(0.18));
+                p.circle(cx, cy, r + 2.0, c.a(0.18));
             }
             p.circle(cx, cy, r - 0.5, if s.seen { c.a(0.55) } else { c });
         }
         Status::NeedsInput | Status::Error => {
             if !s.seen {
                 let phase = (t * 1.1).fract();
-                p.circle(cx, cy, r + 1.0 + phase * 6.0, c.a(0.45 * (1.0 - phase)));
+                p.circle(cx, cy, r + 0.5 + phase * 5.0, c.a(0.45 * (1.0 - phase)));
             }
             p.circle(cx, cy, r - 0.5, c);
         }
@@ -557,35 +558,35 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
 /// Tiny dots slowly orbiting a session's dot, one per running subagent (at most 3).
 fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, n: usize, t: f32) {
     let n = n.min(3);
-    let r = DOT / 2.0 + 3.0;
+    let r = DOT / 2.0 + 2.5;
     for i in 0..n {
         let a = t * std::f32::consts::TAU * 0.25 + i as f32 * std::f32::consts::TAU / n as f32;
-        p.circle(cx + a.cos() * r, cy + a.sin() * r, 1.4, MAUVE.a(0.85));
+        p.circle(cx + a.cos() * r, cy + a.sin() * r, 1.2, MAUVE.a(0.85));
     }
 }
 
 /// One compact subagent row centered on `cy`, text starting at `x`.
 fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, now: u64, t: f32) {
-    let dx = x - 10.0;
+    let dx = x - 8.0;
     if a.running() {
-        p.ring(dx, cy, 3.5, 1.4, MAUVE.a(0.22));
-        p.arc(dx, cy, 3.5, t * std::f32::consts::TAU * 0.8, 2.0, 1.4, MAUVE);
+        p.ring(dx, cy, 3.0, 1.2, MAUVE.a(0.22));
+        p.arc(dx, cy, 3.0, t * std::f32::consts::TAU * 0.8, 2.0, 1.2, MAUVE);
     } else {
-        p.circle(dx, cy, 2.5, GREEN.a(0.7));
+        p.circle(dx, cy, 2.2, GREEN.a(0.7));
     }
     let end = a.finished.unwrap_or(now);
     let time = ago(end.saturating_sub(a.started));
-    let tw = p.fonts.measure(&time, 10.5, false);
-    p.text(&time, right - tw, cy + 4.0, 10.5, false, FAINT);
+    let tw = p.fonts.measure(&time, 10.0, false);
+    p.text(&time, right - tw, cy + 3.5, 10.0, false, FAINT);
 
-    let avail = right - tw - 10.0 - x;
+    let avail = right - tw - 8.0 - x;
     let (name_c, act_c) = if a.running() { (TEXT.a(0.85), SUBTLE) } else { (FAINT, FAINT) };
-    let name = p.fonts.fit(a.label(), 11.5, false, avail * 0.55);
-    let used = p.text(&name, x, cy + 4.0, 11.5, false, name_c);
-    let rest = avail - used - 5.0;
+    let name = p.fonts.fit(a.label(), 10.5, false, avail * 0.55);
+    let used = p.text(&name, x, cy + 3.5, 10.5, false, name_c);
+    let rest = avail - used - 4.0;
     if rest > 30.0 && !a.activity.is_empty() {
-        let act = p.fonts.fit(&format!("· {}", a.activity), 11.0, false, rest);
-        p.text(&act, x + used + 5.0, cy + 4.0, 11.0, false, act_c);
+        let act = p.fonts.fit(&format!("· {}", a.activity), 10.5, false, rest);
+        p.text(&act, x + used + 4.0, cy + 3.5, 10.5, false, act_c);
     }
 }
 
@@ -600,8 +601,8 @@ fn draw_clock(p: &mut Painter, cx: f32, cy: f32, c: Rgba) {
 /// Clock plus countdown starting at `x`. Returns the width used.
 fn draw_countdown(p: &mut Painter, x: f32, cy: f32, text: &str, c: Rgba) -> f32 {
     draw_clock(p, x + CLOCK / 2.0, cy, c);
-    let tw = p.text(text, x + CLOCK + 5.0, cy + 4.5, LABEL_SIZE, true, c);
-    CLOCK + 5.0 + tw
+    let tw = p.text(text, x + CLOCK + 4.0, cy + 4.0, LABEL_SIZE, true, c);
+    CLOCK + 4.0 + tw
 }
 
 fn draw_pill(
@@ -616,18 +617,18 @@ fn draw_pill(
     let h = PILL_H;
     let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen);
     let bg = BASE.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
-    let border = if urgent {
+    // The border doubles as the usage ring, a full lap at 100%. A question or failure takes
+    // the whole border over with a peach pulse until it is seen.
+    let i = 0.75;
+    let (bw, bh, r) = (w - 2.0 * i, h - 2.0 * i, h / 2.0 - i);
+    if urgent {
         let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
-        (PEACH.a(pulse), 1.5)
+        p.rrect(i, i, bw, bh, r, Some(bg), Some((PEACH.a(pulse), 1.5)));
     } else {
-        (TEXT.a(0.10), 1.0)
-    };
-    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(bg), Some(border));
-    if let Some(pct) = lv.session {
-        // Usage ring just inside the border, a full lap at 100%.
-        let (i, sw) = (3.25, 1.6);
-        p.rrect(i, i, w - 2.0 * i, h - 2.0 * i, h / 2.0 - i, None, Some((TEXT.a(0.07), sw)));
-        p.stadium_progress(i, i, w - 2.0 * i, h - 2.0 * i, pct / 100.0, sw, level_color(pct).a(0.9));
+        p.rrect(i, i, bw, bh, r, Some(bg), Some((TEXT.a(0.10), 1.0)));
+        if let Some(pct) = lv.session {
+            p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, level_color(pct).a(0.9));
+        }
     }
     let countdown = lv.countdown();
     if sessions.is_empty() {
@@ -635,7 +636,7 @@ fn draw_pill(
             Some(c) => {
                 draw_countdown(p, PAD, h / 2.0, c, RED);
             }
-            None => p.ring(w / 2.0, h / 2.0, 3.0, 1.2, FAINT.a(0.8)),
+            None => p.ring(w / 2.0, h / 2.0, 2.5, 1.1, FAINT.a(0.8)),
         }
         return;
     }
@@ -647,59 +648,57 @@ fn draw_pill(
     }
     let mut x0 = x - DOT / 2.0;
     if let Some(label) = label {
-        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 5.0 + stable_width(p.fonts, c, LABEL_SIZE));
+        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = w - x0 - PAD - reserve;
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
-        x0 += p.text(&text, x0, h / 2.0 + 4.5, LABEL_SIZE, true, PEACH) + GAP;
+        x0 += p.text(&text, x0, h / 2.0 + 4.0, LABEL_SIZE, true, PEACH) + GAP;
     }
     if let Some(c) = &countdown {
         draw_countdown(p, x0, h / 2.0, c, RED);
     }
 }
 
-/// Usage line above the footer: 5 hour usage with a bar, or the countdown while limited.
+/// Usage line at the bottom of the panel: 5 hour usage with a bar, or the countdown while limited.
 fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
-    let (x, right) = (18.0, w - 16.0);
-    let base = top + 15.5;
-    p.rrect(PANEL_PAD + 8.0, top, w - 2.0 * (PANEL_PAD + 8.0), 1.0, 0.5, Some(TEXT.a(0.08)), None);
+    let (x, right) = (14.0, w - 12.0);
+    let base = top + 14.5;
+    p.rrect(PANEL_PAD + 6.0, top, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(TEXT.a(0.08)), None);
     if let Some((hit, left)) = lv.blocked {
-        let what = if hit.weekly { "Weekly limit reached" } else { "Usage limit reached" };
-        p.text(what, x, base, 12.0, true, RED);
+        let what = if hit.weekly { "Weekly limit" } else { "Usage limit" };
+        p.text(what, x, base, 11.0, true, RED);
         let c = format!("resumes in {}", limits::countdown(left));
-        let cw = p.fonts.measure(&c, 12.0, true);
-        p.text(&c, right - cw, base, 12.0, true, TEXT);
+        let cw = p.fonts.measure(&c, 11.0, true);
+        p.text(&c, right - cw, base, 11.0, true, TEXT);
         return;
     }
     let Some(pct) = lv.session else { return };
-    let used = p.text("Session", x, base, 12.0, false, SUBTLE);
     let num = format!("{pct:.0}%");
-    let nx = x + used + 5.0;
-    let nw = p.text(&num, nx, base, 12.0, true, level_color(pct));
-    let bx = nx + nw.max(p.fonts.measure("100%", 12.0, true)) + 8.0;
-    let bar_w = 70.0;
-    let by = base - 6.0;
-    p.rrect(bx, by, bar_w, 4.0, 2.0, Some(TEXT.a(0.10)), None);
+    let nw = p.text(&num, x, base, 11.0, true, level_color(pct));
+    let bx = x + nw.max(p.fonts.measure("100%", 11.0, true)) + 6.0;
+    let bar_w = 60.0;
+    let by = base - 5.5;
+    p.rrect(bx, by, bar_w, 3.0, 1.5, Some(TEXT.a(0.10)), None);
     if pct > 0.0 {
-        p.rrect(bx, by, (bar_w * pct / 100.0).max(4.0), 4.0, 2.0, Some(level_color(pct)), None);
+        p.rrect(bx, by, (bar_w * pct / 100.0).max(3.0), 3.0, 1.5, Some(level_color(pct)), None);
     }
     let mut info = Vec::new();
     if let Some(r) = lv.resets_in {
-        info.push(format!("resets in {}", limits::short(r)));
+        info.push(format!("resets {}", limits::short(r)));
     }
     if let Some(wk) = lv.week {
         info.push(format!("week {wk:.0}%"));
     }
     let info = info.join(" · ");
-    let avail = right - (bx + bar_w + 10.0);
-    let info = p.fonts.fit(&info, 11.0, false, avail);
-    let iw = p.fonts.measure(&info, 11.0, false);
-    p.text(&info, right - iw, base, 11.0, false, FAINT);
+    let avail = right - (bx + bar_w + 8.0);
+    let info = p.fonts.fit(&info, 10.5, false, avail);
+    let iw = p.fonts.measure(&info, 10.5, false);
+    p.text(&info, right - iw, base, 10.5, false, FAINT);
 }
 
 fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
     let h = PILL_H;
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(BASE.a(0.86 * opacity)), Some((TEXT.a(0.10), 1.0)));
-    p.text(text, PAD, h / 2.0 + 4.5, 12.5, true, TEXT);
+    p.text(text, PAD + 2.0, h / 2.0 + 4.0, LABEL_SIZE, true, TEXT);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -713,9 +712,9 @@ fn draw_panel(
     t: f32,
     lv: &LimitView,
 ) {
-    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
+    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
     if sessions.is_empty() {
-        p.text("No Claude sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
+        p.text("No Claude sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, SUBTLE);
     }
     let mut next = PANEL_PAD;
     for s in sessions {
@@ -723,25 +722,26 @@ fn draw_panel(
         let block = session_h(s);
         next += block;
         if hit == Some(s.id.as_str()) {
-            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 10.0, Some(TEXT.a(0.07)), None);
+            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(TEXT.a(0.07)), None);
         }
-        draw_dot(p, 22.0, top + ROW_H / 2.0, s, t);
+        draw_dot(p, DOT_X, top + ROW_H / 2.0, s, t);
 
-        let x = 40.0;
-        let right = w - 16.0;
+        let x = 30.0;
+        let right = w - 12.0;
+        let (l1, l2) = (top + 16.0, top + 30.5);
         let time = ago(now.saturating_sub(s.since));
-        let tw = p.fonts.measure(&time, 11.0, false);
-        p.text(&time, right - tw, top + 20.0, 11.0, false, FAINT);
+        let tw = p.fonts.measure(&time, 10.5, false);
+        p.text(&time, right - tw, l1, 10.5, false, FAINT);
 
-        let avail = right - tw - 10.0 - x;
+        let avail = right - tw - 8.0 - x;
         let project = s.project();
-        let name = p.fonts.fit(&project, 13.5, true, avail);
-        let used = p.text(&name, x, top + 20.0, 13.5, true, TEXT);
-        if let Some(title) = &s.title {
+        let name = p.fonts.fit(&project, 12.5, true, avail);
+        let used = p.text(&name, x, l1, 12.5, true, TEXT);
+        if let Some(title) = s.title.as_deref().filter(|t| !t.is_empty()) {
             let rest = avail - used - 4.0;
             if rest > 40.0 {
-                let tt = p.fonts.fit(&format!("· {title}"), 12.5, false, rest);
-                p.text(&tt, x + used + 5.0, top + 20.0, 12.5, false, SUBTLE);
+                let tt = p.fonts.fit(&format!("· {title}"), 11.5, false, rest);
+                p.text(&tt, x + used + 4.0, l1, 11.5, false, SUBTLE);
             }
         }
 
@@ -754,8 +754,8 @@ fn draw_panel(
             (true, None) => "Usage limit lifted · ready to resume".into(),
             _ => s.activity.clone(),
         };
-        let act = p.fonts.fit(&activity, 12.0, false, right - x);
-        p.text(&act, x, top + 38.0, 12.0, false, act_color);
+        let act = p.fonts.fit(&activity, 11.5, false, right - x);
+        p.text(&act, x, l2, 11.5, false, act_color);
 
         let (subs, more) = sub_rows(s);
         let lines = subs.len() + usize::from(more > 0);
@@ -763,23 +763,21 @@ fn draw_panel(
             // Faint guide from the session dot down to its last subagent row.
             let y0 = top + ROW_H / 2.0 + DOT / 2.0 + 3.0;
             let y1 = top + SUB_TOP + (lines as f32 - 0.5) * SUB_H;
-            p.rrect(21.5, y0, 1.0, y1 - y0, 0.5, Some(TEXT.a(0.10)), None);
+            p.rrect(DOT_X - 0.5, y0, 1.0, y1 - y0, 0.5, Some(TEXT.a(0.10)), None);
         }
-        let sx = x + 12.0;
+        let sx = x + 10.0;
         for (j, a) in subs.iter().enumerate() {
             let cy = top + SUB_TOP + (j as f32 + 0.5) * SUB_H;
             draw_subagent(p, sx, cy, right, a, now, t);
         }
         if more > 0 {
             let cy = top + SUB_TOP + (subs.len() as f32 + 0.5) * SUB_H;
-            p.text(&format!("+{more} more"), sx, cy + 4.0, 10.5, false, FAINT);
+            p.text(&format!("+{more} more"), sx, cy + 3.5, 10.0, false, FAINT);
         }
     }
     if lv.session.is_some() || lv.blocked.is_some() {
-        draw_limit_row(p, w, h - PANEL_PAD - FOOTER_H - LIMIT_H, lv);
+        draw_limit_row(p, w, h - PANEL_PAD - LIMIT_H, lv);
     }
-    let fy = h - PANEL_PAD - 7.0;
-    p.text("click: jump to terminal   right click: dismiss", 18.0, fy, 10.5, false, FAINT.a(0.8));
 }
 
 fn state_path() -> std::path::PathBuf {
