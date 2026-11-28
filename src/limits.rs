@@ -93,11 +93,10 @@ impl Limits {
 
     /// Work out a hit from a `StopFailure`: the transcript first, the status line data second.
     pub fn hit_from_failure(&self, transcript: Option<&str>, message: &str, now: u64) -> Option<Hit> {
-        if let Some((until, weekly)) = transcript.and_then(transcript_hit) {
-            if until > now {
+        if let Some((until, weekly)) = transcript.and_then(transcript_hit)
+            && until > now {
                 return Some(Hit { until, weekly, at: now });
             }
-        }
         if !is_limit_message(message) {
             return None;
         }

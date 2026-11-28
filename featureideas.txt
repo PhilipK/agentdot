@@ -1,8 +1,0 @@
-# Ideas for features
-A short list of feature ideas that agents can work on
-
-## Limits (done: usage ring + limit countdown, see README "Usage limits")
-Showing the session limit in the glance overview, maybe a colored border around the dots, that shows the session limit , so once it comes around "full circle" that is 100%, should be a config to show this limit or not.
-
-Once a limit has been hit, then it should show when it can be resumed again in the glance, a countdown preferably.
-

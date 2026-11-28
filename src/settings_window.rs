@@ -72,7 +72,7 @@ impl App {
         settings::draw(&mut p, &self.model, self.hover, lw, lh);
         let Ok(mut buf) = o.surface.buffer_mut() else { return };
         // The background is opaque, so premultiplied RGBA is plain RGB here; softbuffer takes 0RGB.
-        for (d, s) in buf.iter_mut().zip(pix.data().chunks_exact(4)) {
+        for (d, s) in buf.iter_mut().zip(pix.data().as_chunks::<4>().0) {
             *d = (s[0] as u32) << 16 | (s[1] as u32) << 8 | s[2] as u32;
         }
         let _ = buf.present();
@@ -101,23 +101,21 @@ impl App {
             settings::open_config();
             return;
         }
-        if let Some(change) = self.model.apply(hit) {
-            if let Err(e) = settings::persist(&change, &self.model) {
+        if let Some(change) = self.model.apply(hit)
+            && let Err(e) = settings::persist(&change, &self.model) {
                 self.model.error = Some(e);
             }
-        }
         self.redraw();
     }
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.open.is_none() {
-            if let Err(e) = self.create(el) {
+        if self.open.is_none()
+            && let Err(e) = self.create(el) {
                 self.error = Some(e);
                 el.exit();
             }
-        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {

@@ -245,6 +245,7 @@ impl Painter<'_> {
         self.pix.fill(Color::TRANSPARENT);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>) {
         let r = r.min(w / 2.0).min(h / 2.0);
         let k = 0.5523 * r;
@@ -311,6 +312,7 @@ impl Painter<'_> {
     }
 
     /// Arc from angle `a0` spanning `sweep` radians, drawn as a polyline.
+    #[allow(clippy::too_many_arguments)]
     pub fn arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, sweep: f32, width: f32, c: Rgba) {
         let steps = 24;
         let mut pb = PathBuilder::new();
@@ -327,6 +329,7 @@ impl Painter<'_> {
 
     /// Stroke the first `frac` of a stadium outline (rounded rect with fully round ends),
     /// clockwise from the top center: a progress ring around a pill.
+    #[allow(clippy::too_many_arguments)]
     pub fn stadium_progress(&mut self, x: f32, y: f32, w: f32, h: f32, frac: f32, width: f32, c: Rgba) {
         use std::f32::consts::{FRAC_PI_2, PI};
         let r = h / 2.0;

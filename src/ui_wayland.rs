@@ -12,7 +12,7 @@ use smithay_client_toolkit::{
     reexports::{
         calloop::{
             self,
-            channel::{self, Channel},
+            channel,
             timer::{TimeoutAction, Timer},
             EventLoop, LoopHandle,
         },
@@ -126,10 +126,12 @@ impl App {
 
 pub fn run() -> Result<(), String> {
     let cfg = crate::config::load();
-    let (tx, rx): (channel::Sender<(Request, Conn)>, Channel<(Request, Conn)>) = channel::channel();
+    let (tx, rx) = channel::channel::<(Request, Conn)>();
     let tx = std::sync::Mutex::new(tx);
     ipc::serve(Arc::new(move |req, conn| {
-        let _ = tx.lock().map(|t| t.send((req, conn)));
+        if let Ok(t) = tx.lock() {
+            let _ = t.send((req, conn));
+        }
     }))?;
 
     let conn = Connection::connect_to_env().map_err(|e| format!("wayland: {e}"))?;

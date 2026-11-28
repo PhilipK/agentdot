@@ -490,11 +490,10 @@ impl Core {
 
     /// Start the settings window as its own process, unless the one started last is still open.
     fn open_settings(&mut self) {
-        if let Some(child) = &mut self.settings {
-            if matches!(child.try_wait(), Ok(None)) {
+        if let Some(child) = &mut self.settings
+            && matches!(child.try_wait(), Ok(None)) {
                 return;
             }
-        }
         let Ok(exe) = std::env::current_exe() else { return };
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("settings")
@@ -584,26 +583,23 @@ impl Core {
     pub fn tick(&mut self) {
         let now = Instant::now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
-        if let Some(since) = self.hover_since {
-            if !self.expanded && now.duration_since(since) > Duration::from_millis(120) {
+        if let Some(since) = self.hover_since
+            && !self.expanded && now.duration_since(since) > Duration::from_millis(120) {
                 self.expanded = true;
                 self.changed();
             }
-        }
-        if let Some(left) = self.left_at {
-            if self.expanded && now.duration_since(left) > Duration::from_millis(350) {
+        if let Some(left) = self.left_at
+            && self.expanded && now.duration_since(left) > Duration::from_millis(350) {
                 self.expanded = false;
                 self.pinned = false;
                 self.left_at = None;
                 self.changed();
             }
-        }
-        if let Some((at, _)) = self.flash {
-            if now.duration_since(at) > Duration::from_millis(1500) {
+        if let Some((at, _)) = self.flash
+            && now.duration_since(at) > Duration::from_millis(1500) {
                 self.flash = None;
                 self.changed();
             }
-        }
         self.tick_limits();
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
@@ -806,7 +802,7 @@ fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &St
 /// Premultiplied RGBA (tiny-skia) to premultiplied BGRA, the byte order of Wayland ARGB8888,
 /// Win32 DIBs and CoreGraphics 32 bit little endian.
 pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
-    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
         d[0] = s[2];
         d[1] = s[1];
         d[2] = s[0];
@@ -1354,8 +1350,7 @@ mod tests {
 
     #[test]
     fn light_bar_swaps_only_default_colors() {
-        let mut pal = Palette::default();
-        pal.done = Rgba::hex(0x123456);
+        let pal = Palette { done: Rgba::hex(0x123456), ..Palette::default() };
         let light = pal.on_light();
         assert_eq!(light.done, Rgba::hex(0x123456));
         assert_eq!(light.working, Palette::latte().working);

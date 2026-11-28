@@ -1,5 +1,7 @@
 # glance
 
+[![CI](https://github.com/PhilipK/glance/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/glance/actions/workflows/ci.yml)
+
 **Know what every Claude Code and Copilot CLI session is doing without switching windows.**
 
 <p align="center">

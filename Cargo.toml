@@ -2,7 +2,13 @@
 name = "glance"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Always on top overlay showing what every Claude Code and Copilot CLI session is doing"
 license = "MIT"
+repository = "https://github.com/PhilipK/glance"
+readme = "README.md"
+keywords = ["claude-code", "copilot", "overlay", "wayland", "statusbar"]
+categories = ["command-line-utilities", "gui"]
 
 [lib]
 path = "src/lib.rs"

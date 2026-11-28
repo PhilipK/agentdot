@@ -157,9 +157,7 @@ fn busy() -> State {
 
 fn fill_rect(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, shader: tiny_skia::Shader<'static>) {
     let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w, h) else { return };
-    let mut paint = Paint::default();
-    paint.shader = shader;
-    paint.anti_alias = true;
+    let paint = Paint { shader, anti_alias: true, ..Paint::default() };
     pix.fill_rect(rect, &paint, Transform::identity(), None);
 }
 
@@ -246,8 +244,7 @@ fn cursor(pix: &mut Pixmap, x: f32, y: f32) {
     }
     pb.close();
     let path = pb.finish().unwrap();
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
+    let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.set_color(Color::WHITE);
     pix.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     paint.set_color(Color::BLACK);
@@ -568,8 +565,7 @@ fn settings_window() {
             p.circle(36.0 + i as f32 * 18.0, 20.0 + bar / 2.0, 5.5, Rgba::hex(hex).a(0.8));
         }
     }
-    let mut cfg = Config::default();
-    cfg.sound_done = true;
+    let cfg = Config { sound_done: true, ..Config::default() };
     let model = Model { cfg, auto_hide: false, muted: false, error: None };
     let mut win = Pixmap::new((ww * SCALE) as u32, (wh * SCALE) as u32).unwrap();
     let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal };

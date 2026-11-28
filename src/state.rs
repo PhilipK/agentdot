@@ -573,11 +573,10 @@ impl State {
                 sess.cwd = cwd.to_string();
             }
         }
-        if let Some(t) = s(p, "transcript_path") {
-            if p.get("agent_id").is_none() {
+        if let Some(t) = s(p, "transcript_path")
+            && p.get("agent_id").is_none() {
                 sess.transcript = Some(t.to_string());
             }
-        }
         if let Some(t) = s(p, "session_title") {
             sess.title = Some(one_line(t, 60));
         }
@@ -623,11 +622,10 @@ impl State {
             }
             "PreToolUse" => {
                 let what = describe_tool(p);
-                if let Some(aid) = agent_id(p) {
-                    if let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid && a.running()) {
+                if let Some(aid) = agent_id(p)
+                    && let Some(a) = sess.subagents.iter_mut().find(|a| a.id == aid && a.running()) {
                         a.activity = what.clone();
                     }
-                }
                 if is_agent_tool(p) {
                     let input = &p["tool_input"];
                     sess.spawns.push(Spawn {
@@ -1127,7 +1125,7 @@ mod tests {
     fn usage_limit_found_when_transcript_catches_up() {
         let mut st = State::default();
         let ok = json!({"type": "assistant", "message": {"content": "hi"}});
-        let path = transcript("lag.jsonl", &[ok.clone()]);
+        let path = transcript("lag.jsonl", std::slice::from_ref(&ok));
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path.clone()}), 1_000);
         ev(&mut st, "StopFailure", json!({"error": "rate_limit"}), 2_000);
         assert!(st.sessions["s1"].limit_pending && st.limits.hit.is_none());
