@@ -17,6 +17,8 @@ pub enum Request {
     Toggle,
     /// Focus the session that most needs the user.
     Jump,
+    /// Toggle auto hide mode (for a global shortcut).
+    AutoHide,
     /// Stop the daemon.
     Quit,
 }

@@ -1,3 +1,4 @@
+pub mod autohide;
 pub mod config;
 pub mod focus;
 pub mod install;

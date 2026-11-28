@@ -28,6 +28,10 @@ pub struct Config {
     pub opacity: f32,
     /// Hide the pill entirely when no sessions run.
     pub hide_when_empty: bool,
+    /// Stay hidden until a session finishes, asks something or fails. `glance autohide` overrides.
+    pub auto_hide: bool,
+    /// In auto hide mode, how long an unseen finished turn keeps the pill shown.
+    pub auto_hide_linger_secs: u64,
 }
 
 impl Default for Config {
@@ -40,6 +44,8 @@ impl Default for Config {
             volume: 0.5,
             opacity: 0.9,
             hide_when_empty: true,
+            auto_hide: false,
+            auto_hide_linger_secs: 25,
         }
     }
 }

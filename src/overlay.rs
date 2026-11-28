@@ -2,6 +2,7 @@
 //! (Wayland, Win32, AppKit) owns the window, feeds pointer and IPC events in, asks for the
 //! desired logical size, and presents what `render` paints.
 
+use crate::autohide;
 use crate::config::Config;
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
@@ -92,6 +93,10 @@ pub struct Core {
     pinned: bool,
     /// Sessions the user dismissed, hidden until their status changes.
     dismissed: HashMap<String, u64>,
+    /// Auto hide mode: stay hidden until a session needs the user.
+    auto_hide: bool,
+    /// Brief text pill confirming a `glance autohide` toggle.
+    flash: Option<(Instant, &'static str)>,
     last_reap: Instant,
     dirty: bool,
 }
@@ -103,7 +108,10 @@ struct View<'a> {
 
 impl Core {
     pub fn new(cfg: Config) -> Core {
+        let auto_hide = autohide::load(&autohide_path()).unwrap_or(cfg.auto_hide);
         Core {
+            auto_hide,
+            flash: None,
             cfg,
             state: load_state(),
             fonts: Fonts::load(),
@@ -140,7 +148,18 @@ impl Core {
 
     /// Nothing to show: the backend should make the window invisible and click through.
     pub fn hidden(&self) -> bool {
-        !self.expanded && self.cfg.hide_when_empty && self.view().sessions.is_empty()
+        self.hidden_in(&self.view())
+    }
+
+    fn hidden_in(&self, view: &View) -> bool {
+        if self.expanded || self.flash.is_some() {
+            return false;
+        }
+        if view.sessions.is_empty() {
+            return self.cfg.hide_when_empty || self.auto_hide;
+        }
+        let linger = self.cfg.auto_hide_linger_secs * 1000;
+        self.auto_hide && !autohide::should_show(&view.sessions, ipc::now_ms(), linger)
     }
 
     /// Window size in logical px.
@@ -152,8 +171,15 @@ impl Core {
             let h = PANEL_PAD * 2.0 + rows + FOOTER_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
+        if let Some((_, text)) = self.flash {
+            let w = PAD * 2.0 + self.fonts.measure(text, 12.5, true);
+            return (w.ceil() as u32, PILL_H as u32);
+        }
+        if self.hidden_in(&view) {
+            return (1, 1);
+        }
         if n == 0 {
-            return if self.cfg.hide_when_empty { (1, 1) } else { (PILL_H as u32, PILL_H as u32) };
+            return (PILL_H as u32, PILL_H as u32);
         }
         let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
         if let Some(label) = self.urgent_label(&view) {
@@ -163,6 +189,9 @@ impl Core {
     }
 
     fn animating(&self) -> bool {
+        if self.hidden() {
+            return false;
+        }
         self.state.sessions.values().any(|s| match s.status {
             Status::Working => true,
             Status::NeedsInput | Status::Error => !s.seen,
@@ -209,6 +238,13 @@ impl Core {
                 self.changed();
             }
             Request::Jump => self.jump(),
+            Request::AutoHide => {
+                self.auto_hide = !self.auto_hide;
+                autohide::save(&autohide_path(), self.auto_hide);
+                let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
+                self.flash = Some((Instant::now(), text));
+                self.changed();
+            }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
@@ -318,6 +354,12 @@ impl Core {
                 self.changed();
             }
         }
+        if let Some((at, _)) = self.flash {
+            if now.duration_since(at) > Duration::from_millis(1500) {
+                self.flash = None;
+                self.changed();
+            }
+        }
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.state.reap();
@@ -350,10 +392,13 @@ impl Core {
         let sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
+        let flash = self.flash.map(|(_, text)| text);
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts };
         p.clear();
         if expanded {
             draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t);
+        } else if let Some(text) = flash {
+            draw_flash(&mut p, w as f32, text, opacity);
         } else if !hidden {
             draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity);
         }
@@ -463,6 +508,12 @@ fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>,
     }
 }
 
+fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
+    let h = PILL_H;
+    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(BASE.a(0.86 * opacity)), Some((TEXT.a(0.10), 1.0)));
+    p.text(text, PAD, h / 2.0 + 4.5, 12.5, true, TEXT);
+}
+
 fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option<&str>, now: u64, t: f32) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
     if sessions.is_empty() {
@@ -527,6 +578,11 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
 
 fn state_path() -> std::path::PathBuf {
     ipc::runtime_dir().join("glance-state.json")
+}
+
+/// Runtime `glance autohide` choice, kept next to the state file so it survives restarts.
+fn autohide_path() -> std::path::PathBuf {
+    state_path().with_file_name("glance-autohide.json")
 }
 
 fn save_state(state: &State) {
