@@ -1715,6 +1715,28 @@ mod tests {
     }
 
     #[test]
+    fn every_accessory_shows_on_every_species() {
+        let (mut s, mut fonts, pal) = (session(0), Fonts::load(), Palette::default());
+        for (species, status) in Species::all().flat_map(|sp| [(sp, Status::Working), (sp, Status::Error)]) {
+            s.status = status;
+            let looks: std::collections::HashSet<Vec<u8>> = Accessory::ALL
+                .into_iter()
+                .map(|accessory| {
+                    s.critter = Some(Critter { repo: String::new(), species, accessory });
+                    // One session's share of the pill.
+                    let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
+                    let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
+                    let mut p = Painter { pix: &mut pix, scale: 1.0, fonts: &mut fonts, pal };
+                    let (x, y) = (w / 2.0, h / 2.0 + CRITTER_LOW);
+                    critters::draw(&mut p, x, y, CRITTER_DOT / 2.0, 0, &s, pal.done, s.since, 0.3, &Scene::default());
+                    pix.data().to_vec()
+                })
+                .collect();
+            assert_eq!(looks.len(), Accessory::ALL.len(), "{} {status:?}", species.name());
+        }
+    }
+
+    #[test]
     fn strip_critters_fit_a_menu_bar() {
         let mut core = bar_core(2);
         core.cfg.critters = true;

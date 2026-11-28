@@ -562,17 +562,17 @@ fn critter_sheets() {
     ];
     let bodies = ["cat", "robot", "bug", "ghost", "devil", "starfruit", "seed"];
     for scale in [1.0f32, 4.0] {
-        let pills: Vec<Pixmap> = rows
+        let pills: Vec<Pixmap> = bodies
             .iter()
-            .map(|&(status, seen)| {
-                let sessions = bodies
+            .flat_map(|b| rows.iter().map(move |row| (b, row)))
+            .map(|(b, &(status, seen))| {
+                let sessions = Accessory::ALL
                     .iter()
-                    .flat_map(|b| Accessory::ALL[1..].iter().map(move |&a| (b, a)))
                     .enumerate()
-                    .map(|(i, (b, a))| {
+                    .map(|(i, &a)| {
                         let mut s = session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen);
                         s.critter = Some(critter(b, a));
-                        s.pet.context = Some((i * 4) as u8);
+                        s.pet.context = Some((i * 8) as u8);
                         s
                     })
                     .collect();
@@ -612,13 +612,12 @@ fn cast() {
     let (cols, cell_w, cell_h) = (8, 74.0, 66.0);
     let all: Vec<(String, Critter)> =
         Species::all().map(|sp| (sp.name().to_string(), critter(sp.name(), Accessory::Plain))).collect();
-    let siblings = [(Accessory::Plain, "first"), (Accessory::Scarf, "second"), (Accessory::Bow, "third"), (Accessory::Glasses, "fourth")];
     let rows = all.len().div_ceil(cols);
-    let (w, h) = (cols as f32 * cell_w + 16.0, (rows + 1) as f32 * cell_h + 30.0);
+    let (w, h) = (cols as f32 * cell_w + 16.0, (rows + Accessory::ALL.len().div_ceil(6)) as f32 * cell_h + 30.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     let pal = Palette::default();
-    let looks = [(Status::Done, pal.done), (Status::Working, pal.working), (Status::NeedsInput, pal.attention), (Status::Done, pal.done)];
+    let looks = [(Status::Done, pal.done), (Status::Working, pal.working), (Status::NeedsInput, pal.attention)];
     let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal };
     let mut put = |x: f32, y: f32, caption: &str, crit: &Critter, look: (Status, Rgba)| {
         let mut s = session("cast", "p", "Demo", look.0, "x", 20_000, true);
@@ -633,8 +632,10 @@ fn cast() {
         put(8.0 + (col as f32 + 0.5) * cell_w, 34.0 + row as f32 * cell_h, name, crit, looks[0]);
     }
     let y = 34.0 + rows as f32 * cell_h + 14.0;
-    for (k, &(a, caption)) in siblings.iter().enumerate() {
-        put(8.0 + (k as f32 * 2.0 + 1.0) * cell_w, y, caption, &critter("cat", a), looks[k]);
+    for (k, &a) in Accessory::ALL.iter().enumerate() {
+        let (col, row) = (k % 6, k / 6);
+        let x = 8.0 + (col as f32 + 0.5) * cell_w * cols as f32 / 6.0;
+        put(x, y + row as f32 * cell_h, a.name(), &critter("cat", a), looks[(col + row) % 3]);
     }
     save_png(&scene, "critter-cast.png");
 }

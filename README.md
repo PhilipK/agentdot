@@ -52,13 +52,14 @@ agentdots stand at the head of their row, larger, and follow the pointer with th
 ### A species per repository
 
 <p align="center">
-  <img src="docs/critter-cast.png" alt="all 32 species by name, and a cat plain, with a scarf, a bow and glasses" width="608">
+  <img src="docs/critter-cast.png" alt="all 32 species by name, and a cat in each of the 12 looks" width="608">
 </p>
 
 A repository gets a species the first time a session runs there and keeps it, worktrees included.
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
-With more than 32 repositories some share. A second running session of the same species wears a
-scarf, the third a bow, the fourth glasses.
+With more than 32 repositories some share. The first running session of a species goes plain, each
+further one wears something of its own, in this order: scarf, bow, glasses, top hat, headphones,
+balloon, eyepatch, cape, flower, crown, headband.
 
 To pick species yourself, name repositories in the [config](#config) by folder, by the name in their
 origin URL, or by full path (the rest keep choosing on their own):

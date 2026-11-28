@@ -114,10 +114,49 @@ pub enum Accessory {
     Scarf,
     Bow,
     Glasses,
+    TopHat,
+    Headphones,
+    Balloon,
+    Eyepatch,
+    Cape,
+    Flower,
+    Crown,
+    Headband,
 }
 
 impl Accessory {
-    pub const ALL: [Accessory; 4] = [Accessory::Plain, Accessory::Scarf, Accessory::Bow, Accessory::Glasses];
+    /// In the order they are handed out.
+    pub const ALL: [Accessory; 12] = [
+        Accessory::Plain,
+        Accessory::Scarf,
+        Accessory::Bow,
+        Accessory::Glasses,
+        Accessory::TopHat,
+        Accessory::Headphones,
+        Accessory::Balloon,
+        Accessory::Eyepatch,
+        Accessory::Cape,
+        Accessory::Flower,
+        Accessory::Crown,
+        Accessory::Headband,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Accessory::Plain => "plain",
+            Accessory::Scarf => "scarf",
+            Accessory::Bow => "bow",
+            Accessory::Glasses => "glasses",
+            Accessory::TopHat => "top hat",
+            Accessory::Headphones => "headphones",
+            Accessory::Balloon => "balloon",
+            Accessory::Eyepatch => "eyepatch",
+            Accessory::Cape => "cape",
+            Accessory::Flower => "flower",
+            Accessory::Crown => "crown",
+            Accessory::Headband => "headband",
+        }
+    }
 
     /// The first of the least worn ones.
     pub fn pick(worn: &[Accessory]) -> Accessory {
@@ -475,10 +514,12 @@ fn draw_topper(p: &mut Painter, pl: &Place, topper: Topper, c: Rgba) {
     }
 }
 
-fn draw_eyes(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, pose: &Pose, c: Rgba) {
+/// Both eyes, or just the left one.
+#[allow(clippy::too_many_arguments)]
+fn draw_eyes(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, pose: &Pose, one: bool, c: Rgba) {
     let w = (r * 0.17).max(1.0);
     let q = r * 0.18;
-    for d in [-1.0f32, 1.0] {
+    for d in [-1.0f32, 1.0].into_iter().take(if one { 1 } else { 2 }) {
         let ex = x + d * r * gap + pose.gaze.0 * r * 0.15;
         let ey = y + pose.gaze.1 * r * 0.15;
         let mut pb = PathBuilder::new();
@@ -609,6 +650,11 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     if solid && !s.seen {
         p.stroke_shape(&path, r * 0.5, c.a(0.18));
     }
+    match accessory {
+        Accessory::Cape => draw_cape(p, &pl, solid),
+        Accessory::Balloon => draw_balloon(p, &pl, base, solid),
+        _ => {}
+    }
     if r >= 9.0 && !matches!(base, Base::Heart | Base::Ghost | Base::Star) {
         for d in [-1.0, 1.0] {
             fill(p, pl.oval(0.4 * d, 0.88, 0.22, 0.14), edge);
@@ -641,18 +687,26 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     let (fy, gap) = face(base);
     // A full belly pushes the face up, where there is head left above it.
     let push = if matches!(base, Base::Heart | Base::Ghost | Base::Star) { 0.06 } else { 0.2 };
-    let (fx, fy) = pl.at(0.0, fy - push * full);
-    if accessory == Accessory::Scarf {
-        draw_scarf(p, &pl, base, solid);
+    let face_y = fy - push * full;
+    let (fx, fy) = pl.at(0.0, face_y);
+    match accessory {
+        Accessory::Scarf => draw_scarf(p, &pl, base, solid),
+        Accessory::Headband => draw_headband(p, &pl, base, face_y, solid),
+        _ => {}
     }
-    draw_eyes(p, fx, fy, r, gap, &pose, ink);
+    draw_eyes(p, fx, fy, r, gap, &pose, accessory == Accessory::Eyepatch, ink);
     if r >= 9.0 {
         draw_mouth(p, fx, fy + r * 0.38, r, pose.mouth, ink);
     }
     match accessory {
         Accessory::Bow => draw_bow(p, &pl, base, solid),
         Accessory::Glasses => draw_glasses(p, fx, fy, r, gap, ink),
-        Accessory::Plain | Accessory::Scarf => {}
+        Accessory::TopHat => draw_top_hat(p, &pl, base, solid),
+        Accessory::Headphones => draw_headphones(p, &pl, base, face_y, solid),
+        Accessory::Eyepatch => draw_eyepatch(p, &pl, base, face_y, gap, solid),
+        Accessory::Flower => draw_flower(p, &pl, base, skin, solid),
+        Accessory::Crown => draw_crown(p, &pl, base, solid),
+        Accessory::Plain | Accessory::Scarf | Accessory::Balloon | Accessory::Cape | Accessory::Headband => {}
     }
 }
 
@@ -697,6 +751,110 @@ fn draw_glasses(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, c: Rgba) {
     let rim = r * (gap - 0.04).min(0.32);
     for d in [-1.0, 1.0] {
         p.ring(x + d * r * gap, y, rim, w, c);
+    }
+}
+
+/// Half the body's width at height `y`.
+fn half_width(base: Base, y: f32) -> f32 {
+    let pts = outline(base);
+    let ends = pts.iter().zip(pts.iter().cycle().skip(1));
+    ends.filter(|(a, b)| (a.1 <= y) != (b.1 <= y))
+        .map(|(a, b)| (a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1)).abs())
+        .fold(0.0, f32::max)
+}
+
+fn head_top(base: Base) -> f32 {
+    outline(base).iter().map(|q| q.1).fold(0.0, f32::min)
+}
+
+/// Where a hat sits: its height, and half its width.
+fn hat_seat(base: Base) -> (f32, f32) {
+    match base {
+        Base::Round | Base::Ghost => (-0.76, 0.5),
+        Base::Square => (-0.78, 0.5),
+        Base::Wide => (-0.68, 0.52),
+        Base::Heart => (-0.6, 0.5),
+        Base::Drop => (-0.6, 0.4),
+        Base::Star => (-0.68, 0.4),
+    }
+}
+
+fn draw_top_hat(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+    let (y, w) = hat_seat(base);
+    let c = cloth(solid);
+    let top = y - 0.66;
+    fill(p, pl.poly(&[(-w * 0.72, y), (-w * 0.82, top), (w * 0.82, top), (w * 0.72, y)], true), c);
+    stroke(p, pl.poly(&[(-w * 1.3, y), (w * 1.3, y)], false), pl.r * 0.2, c);
+}
+
+fn draw_crown(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+    let (y, w) = hat_seat(base);
+    let (y, top) = (y + 0.08, y - 0.58);
+    let dip = y - 0.26;
+    let pts =
+        [(-w, y), (-w * 1.25, top), (-w * 0.5, dip), (0.0, top), (w * 0.5, dip), (w * 1.25, top), (w, y)];
+    fill(p, pl.poly(&pts, true), cloth(solid));
+}
+
+fn draw_headphones(p: &mut Painter, pl: &Place, base: Base, face_y: f32, solid: bool) {
+    let c = cloth(solid);
+    let w = half_width(base, face_y).max(0.6) + 0.04;
+    let top = head_top(base) - 0.1;
+    let band: Vec<(f32, f32)> = (0..=16)
+        .map(|i| i as f32 / 16.0 * PI)
+        .map(|a| (-a.cos() * w, face_y + (top - face_y) * a.sin()))
+        .collect();
+    stroke(p, pl.poly(&band, false), pl.r * 0.16, c);
+    for d in [-1.0, 1.0] {
+        fill(p, pl.oval(w * d, face_y, 0.23, 0.36), c);
+    }
+}
+
+fn draw_balloon(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+    let c = cloth(solid);
+    let hand = (-half_width(base, 0.3) + 0.06, 0.3);
+    stroke(p, pl.poly(&[hand, (-1.1, -0.1), (-1.06, -0.7)], false), (pl.r * 0.09).max(0.8), c);
+    fill(p, pl.oval(-1.06, -0.96, 0.33, 0.4), c);
+}
+
+fn draw_eyepatch(p: &mut Painter, pl: &Place, base: Base, face_y: f32, gap: f32, solid: bool) {
+    let c = cloth(solid);
+    // The strap clears the left eye, however wide open.
+    let (up, down) = ((face_y - 0.6).max(head_top(base) + 0.14), face_y + 0.06);
+    let strap = [(-half_width(base, up) + 0.05, up), (gap, face_y - 0.16), (half_width(base, down) - 0.05, down)];
+    stroke(p, pl.poly(&strap, false), pl.r * 0.13, c);
+    fill(p, pl.oval(gap, face_y, 0.29, 0.32), c);
+}
+
+fn draw_cape(p: &mut Painter, pl: &Place, solid: bool) {
+    let cape = [(-0.5, -0.4), (0.5, -0.4), (0.95, 0.1), (1.28, 0.98), (0.0, 0.86), (-1.28, 0.98), (-0.95, 0.1)];
+    fill(p, pl.poly(&cape, true), cloth(solid));
+}
+
+fn draw_flower(p: &mut Painter, pl: &Place, base: Base, skin: Rgba, solid: bool) {
+    // On the other side than the bow.
+    let (x, y) = match base {
+        Base::Star => (-0.62, -0.5),
+        Base::Drop => (-0.42, -0.46),
+        Base::Wide => (-0.64, -0.68),
+        _ => (-0.6, -0.74),
+    };
+    let c = cloth(solid);
+    for a in (0..5).map(|i| i as f32 / 5.0 * TAU) {
+        fill(p, pl.oval(x + a.sin() * 0.25, y - a.cos() * 0.25, 0.19, 0.19), c);
+    }
+    fill(p, pl.oval(x, y, 0.14, 0.14), skin);
+}
+
+fn draw_headband(p: &mut Painter, pl: &Place, base: Base, face_y: f32, solid: bool) {
+    let c = cloth(solid);
+    let y = (face_y - 0.48).max(head_top(base) + 0.2);
+    let w = half_width(base, y).max(0.3) - 0.04;
+    let band: Vec<(f32, f32)> = (-4..=4).map(|i| i as f32 / 4.0).map(|u| (u * w, y - 0.05 * (1.0 - u * u))).collect();
+    stroke(p, pl.poly(&band, false), pl.r * 0.2, c);
+    // The knot's two tails.
+    for (dx, dy) in [(0.36, -0.16), (0.32, 0.22)] {
+        stroke(p, pl.poly(&[(w, y), (w + dx, y + dy)], false), pl.r * 0.16, c);
     }
 }
 
