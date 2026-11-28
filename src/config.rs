@@ -35,6 +35,8 @@ pub struct Config {
     pub auto_hide_linger_secs: u64,
     /// Trace 5 hour usage around the pill and list it in the panel.
     pub show_session_limit: bool,
+    /// Color the usage ring and bar by level (green, yellow, orange, red); off keeps them `usage`.
+    pub session_limit_levels: bool,
     /// Draw each session's dot as its own shape; off draws plain circles.
     pub session_shapes: bool,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
@@ -54,6 +56,7 @@ impl Default for Config {
             auto_hide: false,
             auto_hide_linger_secs: 25,
             show_session_limit: true,
+            session_limit_levels: true,
             session_shapes: true,
             colors: Palette::default(),
         }
@@ -98,5 +101,13 @@ mod tests {
         assert!(cfg.session_shapes);
         let cfg: Config = serde_json::from_str(r#"{"session_shapes": false}"#).unwrap();
         assert!(!cfg.session_shapes);
+    }
+
+    #[test]
+    fn session_limit_levels_default_on() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.session_limit_levels);
+        let cfg: Config = serde_json::from_str(r#"{"session_limit_levels": false}"#).unwrap();
+        assert!(!cfg.session_limit_levels);
     }
 }

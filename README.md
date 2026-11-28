@@ -97,7 +97,9 @@ then runs your original command (kept in `~/.config/glance/statusline.json`) wit
 input, so the status line looks the same. Without a status line of your own it prints nothing.
 `glance uninstall` restores the original. Usage needs a Claude subscription (API key sessions
 have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
-panel line can be turned off with `show_session_limit`; the countdown always shows.
+panel line can be turned off with `show_session_limit`; the countdown always shows. Set
+`session_limit_levels` to `false` to keep the ring and bar one steady color (`usage`) instead of
+changing with the level.
 
 ## How it works
 
@@ -253,6 +255,7 @@ next to the socket/state file) and leaves the config flags as they are.
   "auto_hide": false,
   "auto_hide_linger_secs": 25,
   "show_session_limit": true,
+  "session_limit_levels": true,
   "session_shapes": true,
   "colors": {
     "background": "#11111b",
@@ -261,7 +264,8 @@ next to the socket/state file) and leaves the config flags as they are.
     "faint": "#6c7086",
     "working": "#cba6f7",
     "done": "#a6e3a1",
-    "warning": "#f9e2af",
+    "warning": "#bfae8a",
+    "usage": "#9399b2",
     "attention": "#fab387",
     "error": "#f38ba8"
   }
@@ -272,7 +276,8 @@ next to the socket/state file) and leaves the config flags as they are.
 (also `#rgb`, or `#rrggbbaa` for extra transparency). `working`, `done`, `attention` and `error`
 color the session dots (purple, green, orange and red in the table above); `attention` also
 colors the question border and label, `error` the limit countdown. The usage ring and bar go
-`done`, then `warning` from 50%, `attention` from 80% and `error` from 95%. `text`, `subtle` and
+`done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
+with `session_limit_levels` off. `text`, `subtle` and
 `faint` are the panel's text shades, `faint` also the idle dot. A malformed color makes the whole
 config fall back to defaults, with the reason in the daemon log.
 

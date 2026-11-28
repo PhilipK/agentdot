@@ -61,6 +61,8 @@ pub struct Palette {
     pub done: Rgba,
     /// Usage from 50%.
     pub warning: Rgba,
+    /// Usage ring and bar with `session_limit_levels` off.
+    pub usage: Rgba,
     /// Permission prompt or question; usage from 80%.
     pub attention: Rgba,
     /// Failed turn, usage limit; usage from 95%.
@@ -76,7 +78,8 @@ impl Default for Palette {
             faint: Rgba::hex(0x6c7086),
             working: Rgba::hex(0xcba6f7),
             done: Rgba::hex(0xa6e3a1),
-            warning: Rgba::hex(0xf9e2af),
+            warning: Rgba::hex(0xbfae8a),
+            usage: Rgba::hex(0x9399b2),
             attention: Rgba::hex(0xfab387),
             error: Rgba::hex(0xf38ba8),
         }

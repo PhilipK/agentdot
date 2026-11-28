@@ -100,9 +100,15 @@ struct LimitView {
     resets_in: Option<u64>,
     /// Active limit hit and millis until it lifts.
     blocked: Option<(Hit, u64)>,
+    /// Color usage by level instead of the steady `usage` color.
+    levels: bool,
 }
 
 impl LimitView {
+    fn color(&self, pal: &Palette, pct: f32) -> Rgba {
+        if self.levels { level_color(pal, pct) } else { pal.usage }
+    }
+
     fn countdown(&self) -> Option<String> {
         self.blocked.map(|(_, left)| limits::countdown(left))
     }
@@ -227,6 +233,7 @@ impl Core {
             week: l.seven_day.map(|w| w.used_at(now)).filter(|_| show),
             resets_in: l.five_hour.map(|w| w.resets_at).filter(|&r| r > now).map(|r| r - now),
             blocked: l.blocked(now).map(|h| (h, h.until - now)),
+            levels: self.cfg.session_limit_levels,
         }
     }
 
@@ -798,7 +805,7 @@ fn draw_pill(
     } else {
         p.rrect(i, i, bw, bh, r, Some(bg), Some((p.pal.text.a(0.10), 1.0)));
         if let Some(pct) = lv.session {
-            p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, level_color(&p.pal, pct).a(0.9));
+            p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, lv.color(&p.pal, pct).a(0.9));
         }
     }
     let countdown = lv.countdown();
@@ -845,13 +852,13 @@ fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
     }
     let Some(pct) = lv.session else { return };
     let num = format!("{pct:.0}%");
-    let nw = p.text(&num, x, base, 11.0, true, level_color(&p.pal, pct));
+    let nw = p.text(&num, x, base, 11.0, true, lv.color(&p.pal, pct));
     let bx = x + nw.max(p.fonts.measure("100%", 11.0, true)) + 6.0;
     let bar_w = 60.0;
     let by = base - 5.5;
     p.rrect(bx, by, bar_w, 3.0, 1.5, Some(p.pal.text.a(0.10)), None);
     if pct > 0.0 {
-        p.rrect(bx, by, (bar_w * pct / 100.0).max(3.0), 3.0, 1.5, Some(level_color(&p.pal, pct)), None);
+        p.rrect(bx, by, (bar_w * pct / 100.0).max(3.0), 3.0, 1.5, Some(lv.color(&p.pal, pct)), None);
     }
     let mut info = Vec::new();
     if let Some(r) = lv.resets_in {
