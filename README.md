@@ -324,3 +324,7 @@ daemon: `systemctl --user restart glance` on Linux, `glance quit` and log in aga
 
 The images in `docs/` are drawn by the real overlay code with made up sessions. After changing
 how the overlay looks, regenerate them with `cargo run --release --example screenshots`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
