@@ -159,10 +159,10 @@ mod imp {
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, &mut pid);
-            if let Some(i) = s.pids.iter().position(|&p| p == pid) {
-                if s.best.is_none_or(|(r, _)| i < r) {
-                    s.best = Some((i, hwnd));
-                }
+            if let Some(i) = s.pids.iter().position(|&p| p == pid)
+                && s.best.is_none_or(|(r, _)| i < r)
+            {
+                s.best = Some((i, hwnd));
             }
         }
         1

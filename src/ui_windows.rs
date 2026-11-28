@@ -32,6 +32,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const WM_GLANCE: u32 = WM_APP + 1;
 const TIMER: usize = 1;
 
+/// Logical size, scale and origin of the last presented frame.
+type Shown = ((u32, u32), f32, (i32, i32));
+
 struct Win {
     core: Core,
     hwnd: HWND,
@@ -39,7 +42,7 @@ struct Win {
     /// TrackMouseEvent armed; the pointer is over us.
     tracking: bool,
     /// Last presented (logical size, scale, origin); forces a repaint when the screen changes.
-    shown: Option<((u32, u32), f32, (i32, i32))>,
+    shown: Option<Shown>,
     interval: Duration,
     last_topmost: Instant,
 }
@@ -260,7 +263,9 @@ pub fn run() -> Result<(), String> {
     let target = hwnd as usize;
     let tx = Mutex::new(tx);
     ipc::serve(Arc::new(move |req, conn| {
-        if tx.lock().map(|t| t.send((req, conn))).is_ok() {
+        if let Ok(t) = tx.lock()
+            && t.send((req, conn)).is_ok()
+        {
             unsafe { PostMessageW(target as HWND, WM_GLANCE, 0, 0) };
         }
     }))?;

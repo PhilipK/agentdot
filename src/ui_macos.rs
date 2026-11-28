@@ -251,6 +251,9 @@ impl Bar {
     }
 }
 
+/// Logical size, scale and origin of the last presented frame.
+type Shown = ((u32, u32), f64, (i32, i32));
+
 struct Mac {
     core: Core,
     rx: mpsc::Receiver<(Request, Conn)>,
@@ -259,7 +262,7 @@ struct Mac {
     /// Creating the status item failed; stay with the corner pill.
     bar_failed: bool,
     /// Last presented (logical size, scale, physical origin).
-    shown: Option<((u32, u32), f64, (i32, i32))>,
+    shown: Option<Shown>,
     inside: bool,
     hittest: Option<bool>,
     next_tick: Instant,
@@ -576,7 +579,9 @@ pub fn run() -> Result<(), String> {
     let proxy = Mutex::new(event_loop.create_proxy());
     let tx = Mutex::new(tx);
     ipc::serve(Arc::new(move |req, conn| {
-        if tx.lock().map(|t| t.send((req, conn))).is_ok() {
+        if let Ok(t) = tx.lock()
+            && t.send((req, conn)).is_ok()
+        {
             let _ = proxy.lock().map(|p| p.send_event(()));
         }
     }))?;
