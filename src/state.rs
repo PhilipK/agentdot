@@ -118,6 +118,84 @@ pub struct Spawn {
     pub description: Option<String>,
 }
 
+/// Where a task of the session's task list stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskState {
+    #[default]
+    Pending,
+    Active,
+    Done,
+}
+
+impl TaskState {
+    fn parse(status: &str) -> Option<TaskState> {
+        match status {
+            "pending" => Some(TaskState::Pending),
+            "in_progress" => Some(TaskState::Active),
+            "completed" => Some(TaskState::Done),
+            _ => None,
+        }
+    }
+}
+
+/// One entry of the session's task list (TaskCreate/TaskUpdate tools, or TodoWrite).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Task {
+    pub id: Option<String>,
+    pub subject: String,
+    /// What it reads like while in progress, e.g. "Running tests".
+    pub active_form: Option<String>,
+    pub state: TaskState,
+}
+
+impl Task {
+    /// The line shown for it: the in progress wording while active, else the subject.
+    pub fn label(&self) -> &str {
+        match (&self.active_form, self.state) {
+            (Some(a), TaskState::Active) => a,
+            _ => &self.subject,
+        }
+    }
+}
+
+/// Task ids show up as "task-001" in hook events and maybe bare elsewhere; compare loosely.
+fn same_task_id(a: &str, b: &str) -> bool {
+    let norm = |id: &str| {
+        let id = id.strip_prefix("task-").unwrap_or(id);
+        let t = id.trim_start_matches('0');
+        if t.is_empty() && !id.is_empty() { "0".to_string() } else { t.to_string() }
+    };
+    norm(a) == norm(b)
+}
+
+/// A tool call the auto mode classifier refused; Claude carries on without it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Denial {
+    /// The call, e.g. "Bash · rm -rf build".
+    pub what: String,
+    /// The classifier's verdict, brackets dropped.
+    pub reason: Option<String>,
+    pub at: u64,
+}
+
+/// Denials kept per turn.
+const DENIALS_MAX: usize = 20;
+
+/// Context compaction in progress.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Compaction {
+    /// `/compact` rather than automatic.
+    pub manual: bool,
+    /// Status, activity and seen flag to go back to, when compaction started outside a turn.
+    pub before: Option<(Status, String, bool)>,
+}
+
+/// Give up on a compaction that never reported back (blocked by another hook) after this long.
+const COMPACT_STALE_MS: u64 = 10 * 60_000;
+
 /// How long finished subagents stay listed.
 pub const SUBAGENT_LINGER_MS: u64 = 20_000;
 
@@ -155,6 +233,14 @@ pub struct Session {
     /// Turn failed on a rate limit but its reset time is not known yet (transcript lags).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_pending: bool,
+    /// The session's task list, kept across turns until every task is done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<Task>,
+    /// Tool calls auto mode refused this turn, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub denials: Vec<Denial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting: Option<Compaction>,
 }
 
 impl Session {
@@ -172,6 +258,115 @@ impl Session {
     /// The main turn ended and only background agents are left working.
     pub fn awaiting_background(&self) -> bool {
         self.status == Status::Working && self.running_subagents() > 0 && is_background_line(&self.activity)
+    }
+
+    /// (done, total) of the task list, when there is one.
+    pub fn task_progress(&self) -> Option<(usize, usize)> {
+        if self.tasks.is_empty() {
+            return None;
+        }
+        let done = self.tasks.iter().filter(|t| t.state == TaskState::Done).count();
+        Some((done, self.tasks.len()))
+    }
+
+    /// The task being worked on, else the next one up.
+    pub fn current_task(&self) -> Option<&Task> {
+        self.tasks
+            .iter()
+            .find(|t| t.state == TaskState::Active)
+            .or_else(|| self.tasks.iter().find(|t| t.state == TaskState::Pending))
+    }
+
+    fn task_mut(&mut self, id: Option<&str>, subject: Option<&str>) -> Option<&mut Task> {
+        let i = self
+            .tasks
+            .iter()
+            .position(|t| matches!((id, t.id.as_deref()), (Some(a), Some(b)) if same_task_id(a, b)))
+            .or_else(|| {
+                let subject = subject?;
+                self.tasks.iter().position(|t| t.subject == subject && (id.is_none() || t.id.is_none()))
+            })?;
+        self.tasks.get_mut(i)
+    }
+
+    /// Add a task, or fill in what a second report of the same one knows.
+    fn upsert_task(&mut self, id: Option<&str>, subject: Option<&str>, active_form: Option<&str>) {
+        let Some(subject) = subject.map(|t| one_line(t, 80)) else { return };
+        let task = match self.task_mut(id, Some(&subject)) {
+            Some(t) => t,
+            None => {
+                self.tasks.push(Task { subject: subject.clone(), ..Task::default() });
+                self.tasks.last_mut().unwrap()
+            }
+        };
+        if task.id.is_none() {
+            task.id = id.map(str::to_string);
+        }
+        if let Some(a) = active_form {
+            task.active_form = Some(one_line(a, 80));
+        }
+    }
+
+    /// Follow the task tools: TaskCreate/TaskUpdate one task at a time, TodoWrite the whole list.
+    fn track_task_tool(&mut self, p: &Value) {
+        let input = &p["tool_input"];
+        match s(p, "tool_name") {
+            Some("TaskCreate") => {
+                let id = p.pointer("/tool_response/task/id").and_then(id_str);
+                let subject = s(input, "subject").or_else(|| p.pointer("/tool_response/task/subject").and_then(Value::as_str));
+                let active = s(input, "activeForm").or_else(|| s(input, "active_form"));
+                self.upsert_task(id.as_deref(), subject, active);
+            }
+            Some("TaskUpdate") => {
+                let id = ["taskId", "id", "task_id"].iter().find_map(|k| input.get(*k).and_then(id_str));
+                let Some(id) = id else { return };
+                if s(input, "status") == Some("deleted") {
+                    self.tasks.retain(|t| !t.id.as_deref().is_some_and(|b| same_task_id(&id, b)));
+                    return;
+                }
+                let Some(task) = self.task_mut(Some(&id), None) else { return };
+                if let Some(state) = s(input, "status").and_then(TaskState::parse) {
+                    task.state = state;
+                }
+                if let Some(subject) = s(input, "subject") {
+                    task.subject = one_line(subject, 80);
+                }
+                if let Some(a) = s(input, "activeForm").or_else(|| s(input, "active_form")) {
+                    task.active_form = Some(one_line(a, 80));
+                }
+            }
+            Some("TodoWrite") => {
+                let Some(todos) = input.get("todos").and_then(Value::as_array) else { return };
+                self.tasks = todos
+                    .iter()
+                    .filter_map(|t| {
+                        Some(Task {
+                            id: t.get("id").and_then(id_str),
+                            subject: one_line(s(t, "content").or_else(|| s(t, "subject"))?, 80),
+                            active_form: s(t, "activeForm").map(|a| one_line(a, 80)),
+                            state: s(t, "status").and_then(TaskState::parse).unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+
+    /// Leave compaction: back to how things were if it ran outside a turn.
+    fn finish_compaction(&mut self, now: u64) {
+        let Some(c) = self.compacting.take() else { return };
+        match c.before {
+            Some((status, activity, seen)) => {
+                if self.status != status {
+                    self.since = now;
+                }
+                self.status = status;
+                self.activity = if c.manual { "Context compacted".into() } else { activity };
+                self.seen = seen || c.manual;
+            }
+            None => self.activity = "Thinking".into(),
+        }
     }
 
     fn clear_subagents(&mut self) {
@@ -206,6 +401,15 @@ fn is_background_line(s: &str) -> bool {
 /// Subagent id of an event. The docs show ids both bare and with an "agent-" prefix.
 fn agent_id(p: &Value) -> Option<String> {
     s(p, "agent_id").map(|id| id.strip_prefix("agent-").unwrap_or(id).to_string())
+}
+
+/// An id given as a string or a number.
+fn id_str(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 fn is_agent_tool(p: &Value) -> bool {
@@ -324,6 +528,9 @@ impl State {
             seen: false,
             limited: false,
             limit_pending: false,
+            tasks: Vec::new(),
+            denials: Vec::new(),
+            compacting: None,
         });
         sess.last_event = now;
         sess.prune_subagents(now);
@@ -356,19 +563,28 @@ impl State {
             sess.activity = activity;
             sess.limited = false;
             sess.limit_pending = false;
+            sess.compacting = None;
         };
 
         match event.as_str() {
             "SessionStart" => {
                 if s(p, "source") == Some("compact") {
-                    // Compaction happens mid turn; keep the current state.
+                    // Compaction is over (PostCompact may come first, or not at all).
+                    sess.finish_compaction(now);
+                    return None;
                 } else {
                     sess.clear_subagents();
+                    sess.tasks.clear();
+                    sess.denials.clear();
                     set(sess, Status::Idle, "Ready".into());
                 }
             }
             "UserPromptSubmit" => {
                 sess.clear_subagents();
+                sess.denials.clear();
+                if sess.task_progress().is_some_and(|(done, total)| done == total) {
+                    sess.tasks.clear();
+                }
                 let prompt = s(p, "prompt").map(|t| one_line(t, 80)).unwrap_or_default();
                 set(sess, Status::Working, format!("Thinking · {prompt}"));
             }
@@ -399,6 +615,9 @@ impl State {
                 }
             }
             "PostToolUse" | "PostToolUseFailure" => {
+                if event == "PostToolUse" {
+                    sess.track_task_tool(p);
+                }
                 if is_agent_tool(p) {
                     // The launch (background) or the result (foreground) names the agent; use
                     // it to fix a description guessed by type and order.
@@ -420,6 +639,37 @@ impl State {
             }
             "PermissionRequest" => {
                 set(sess, Status::NeedsInput, format!("Allow? {}", describe_tool(p)));
+            }
+            "PermissionDenied" => {
+                // Auto mode refused a call; Claude goes on without it, so the status stays.
+                let reason = s(p, "reason")
+                    .map(|r| one_line(r.trim().trim_start_matches('[').trim_end_matches(']'), 90))
+                    .filter(|r| !r.is_empty());
+                sess.denials.push(Denial { what: describe_tool(p), reason, at: now });
+                if sess.denials.len() > DENIALS_MAX {
+                    sess.denials.remove(0);
+                }
+            }
+            "PreCompact" | "PostCompact" if in_subagent => {}
+            "PreCompact" => {
+                let manual = s(p, "trigger") == Some("manual");
+                let before = (sess.status != Status::Working).then(|| (sess.status, sess.activity.clone(), sess.seen));
+                let what = if manual { "Compacting context" } else { "Compacting context · auto" };
+                set(sess, Status::Working, what.into());
+                sess.compacting = Some(Compaction { manual, before });
+            }
+            "PostCompact" => {
+                // No alert: going back to Done after compacting while idle is not news.
+                sess.finish_compaction(now);
+                return None;
+            }
+            "TaskCreated" => {
+                sess.upsert_task(s(p, "task_id"), s(p, "task_subject"), None);
+            }
+            "TaskCompleted" => {
+                if let Some(task) = sess.task_mut(s(p, "task_id"), s(p, "task_subject")) {
+                    task.state = TaskState::Done;
+                }
             }
             "Notification" => match s(p, "notification_type").unwrap_or("") {
                 "permission_prompt" => {
@@ -587,11 +837,17 @@ impl State {
             if sess.status != Status::Working || now.saturating_sub(sess.last_event) < 2500 {
                 continue;
             }
+            if sess.compacting.is_some() && now.saturating_sub(sess.last_event) > COMPACT_STALE_MS {
+                sess.finish_compaction(now);
+                changed = true;
+                continue;
+            }
             let Some(path) = &sess.transcript else { continue };
             if transcript_ends_interrupted(path) {
                 sess.status = Status::Idle;
                 sess.activity = "Interrupted".into();
                 sess.since = now;
+                sess.compacting = None;
                 sess.clear_subagents();
                 changed = true;
             }
@@ -893,6 +1149,116 @@ mod tests {
         let old = json!({"ancestors": [3, 2], "claude_pid": 2});
         let o: Origin = serde_json::from_value(old).unwrap();
         assert_eq!((o.agent_pid, o.agent), (Some(2), Agent::Claude));
+    }
+
+    #[test]
+    fn compaction_mid_turn_keeps_working() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "PreCompact", json!({"trigger": "auto"}), 2);
+        let s1 = &st.sessions["s1"];
+        assert!(s1.compacting.is_some() && s1.status == Status::Working);
+        assert_eq!(s1.activity, "Compacting context · auto");
+        assert_eq!(ev(&mut st, "PostCompact", json!({"trigger": "auto"}), 3), None);
+        let s1 = &st.sessions["s1"];
+        assert!(s1.compacting.is_none() && s1.status == Status::Working && s1.activity == "Thinking");
+        ev(&mut st, "SessionStart", json!({"source": "compact"}), 4);
+        assert_eq!(st.sessions["s1"].status, Status::Working);
+    }
+
+    #[test]
+    fn manual_compact_returns_to_done_without_alert() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "Stop", json!({"last_assistant_message": "ok"}), 2);
+        ev(&mut st, "PreCompact", json!({"trigger": "manual"}), 3);
+        assert_eq!(st.sessions["s1"].status, Status::Working);
+        // SessionStart(compact) may arrive before PostCompact; either one ends it.
+        assert_eq!(ev(&mut st, "SessionStart", json!({"source": "compact"}), 4), None);
+        assert_eq!(ev(&mut st, "PostCompact", json!({"trigger": "manual"}), 5), None);
+        let s1 = &st.sessions["s1"];
+        assert_eq!((s1.status, s1.activity.as_str(), s1.seen), (Status::Done, "Context compacted", true));
+        assert!(s1.compacting.is_none());
+    }
+
+    #[test]
+    fn stale_compaction_gives_up() {
+        let mut st = State::default();
+        ev(&mut st, "PreCompact", json!({"trigger": "auto"}), 1);
+        assert!(!st.check_interrupts(1 + COMPACT_STALE_MS / 2));
+        assert!(st.check_interrupts(2 + COMPACT_STALE_MS));
+        assert_eq!(st.sessions["s1"].status, Status::Idle);
+    }
+
+    #[test]
+    fn denials_collect_per_turn() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"}}), 2);
+        let a = ev(&mut st, "PermissionDenied", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"},
+            "reason": "[Irreversible Local Destruction]"}), 3);
+        assert_eq!(a, None);
+        let s1 = &st.sessions["s1"];
+        assert_eq!(s1.status, Status::Working);
+        assert_eq!((s1.denials[0].what.as_str(), s1.denials[0].reason.as_deref()),
+            ("Bash · rm -rf /x", Some("Irreversible Local Destruction")));
+        ev(&mut st, "Stop", json!({}), 4);
+        assert_eq!(st.sessions["s1"].denials.len(), 1);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 5);
+        assert!(st.sessions["s1"].denials.is_empty());
+    }
+
+    fn post(tool: &str, input: Value, response: Value) -> Value {
+        json!({"tool_name": tool, "tool_input": input, "tool_response": response})
+    }
+
+    #[test]
+    fn task_tools_track_progress() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        // The hook event and the tool result both report a new task; keep one.
+        ev(&mut st, "TaskCreated", json!({"task_id": "task-001", "task_subject": "Write tests"}), 2);
+        ev(&mut st, "PostToolUse", post("TaskCreate", json!({"subject": "Write tests", "activeForm": "Writing tests"}),
+            json!({"task": {"id": "1", "subject": "Write tests"}})), 2);
+        ev(&mut st, "PostToolUse", post("TaskCreate", json!({"subject": "Ship it"}),
+            json!({"task": {"id": "2", "subject": "Ship it"}})), 3);
+        let s1 = &st.sessions["s1"];
+        assert_eq!(s1.task_progress(), Some((0, 2)));
+        assert_eq!(s1.current_task().map(Task::label), Some("Write tests"));
+
+        ev(&mut st, "PostToolUse", post("TaskUpdate", json!({"taskId": "1", "status": "in_progress"}), json!({})), 4);
+        assert_eq!(st.sessions["s1"].current_task().map(Task::label), Some("Writing tests"));
+        ev(&mut st, "TaskCompleted", json!({"task_id": "task-001", "task_subject": "Write tests"}), 5);
+        assert_eq!(st.sessions["s1"].task_progress(), Some((1, 2)));
+        assert_eq!(st.sessions["s1"].current_task().map(Task::label), Some("Ship it"));
+
+        // Unfinished lists outlive the turn; a finished one goes with the next prompt.
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "more"}), 6);
+        assert_eq!(st.sessions["s1"].task_progress(), Some((1, 2)));
+        ev(&mut st, "PostToolUse", post("TaskUpdate", json!({"taskId": 2, "status": "completed"}), json!({})), 7);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "next"}), 8);
+        assert!(st.sessions["s1"].tasks.is_empty());
+    }
+
+    #[test]
+    fn deleted_task_drops_out() {
+        let mut st = State::default();
+        ev(&mut st, "TaskCreated", json!({"task_id": "7", "task_subject": "Oops"}), 1);
+        ev(&mut st, "PostToolUse", post("TaskUpdate", json!({"taskId": "7", "status": "deleted"}), json!({})), 2);
+        assert!(st.sessions["s1"].tasks.is_empty());
+    }
+
+    #[test]
+    fn todo_write_replaces_list() {
+        let mut st = State::default();
+        let todos = json!({"todos": [
+            {"content": "Read code", "status": "completed", "activeForm": "Reading code"},
+            {"content": "Fix bug", "status": "in_progress", "activeForm": "Fixing bug"},
+            {"content": "Test", "status": "pending", "activeForm": "Testing"}]});
+        ev(&mut st, "PostToolUse", post("TodoWrite", todos, json!({})), 1);
+        let s1 = &st.sessions["s1"];
+        assert_eq!(s1.task_progress(), Some((1, 3)));
+        assert_eq!(s1.current_task().map(Task::label), Some("Fixing bug"));
     }
 
     #[test]

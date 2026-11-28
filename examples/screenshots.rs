@@ -7,7 +7,7 @@ use glance::ipc::now_ms;
 use glance::limits::{Hit, Window};
 use glance::overlay::Core;
 use glance::render::{Fonts, Painter, Palette, Rgba};
-use glance::state::{Origin, Session, State, Status, Subagent};
+use glance::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
 use tiny_skia::{
@@ -43,6 +43,9 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         seen,
         limited: false,
         limit_pending: false,
+        tasks: Vec::new(),
+        denials: Vec::new(),
+        compacting: None,
     }
 }
 
@@ -56,6 +59,28 @@ fn agent(id: &str, kind: &str, task: &str, activity: &str, started_ago: u64, fin
         started: now - started_ago,
         finished: finished_ago.map(|f| now - f),
     }
+}
+
+/// A task list with the first `done` finished and the next one in progress.
+fn tasks(subjects: &[&str], done: usize) -> Vec<Task> {
+    subjects
+        .iter()
+        .enumerate()
+        .map(|(i, subj)| Task {
+            id: Some((i + 1).to_string()),
+            subject: subj.to_string(),
+            active_form: (i == done).then(|| format!("Working on: {}", subj.to_lowercase())),
+            state: match i.cmp(&done) {
+                std::cmp::Ordering::Less => TaskState::Done,
+                std::cmp::Ordering::Equal => TaskState::Active,
+                std::cmp::Ordering::Greater => TaskState::Pending,
+            },
+        })
+        .collect()
+}
+
+fn denial(what: &str, reason: &str, ago: u64) -> Denial {
+    Denial { what: what.into(), reason: Some(reason.into()), at: now_ms() - ago }
 }
 
 fn state(sessions: Vec<Session>, used: Option<f32>) -> State {
@@ -86,6 +111,7 @@ fn busy_at(stage: u8) -> State {
         agent("a1", "Explore", "Find auth middleware", "Grep · redirectTo", 74_000, None),
         agent("a2", "general-purpose", "Write regression tests", "Bash · npm test -- login", 41_000, None),
     ];
+    web.tasks = tasks(&["Reproduce the loop", "Find the redirect source", "Fix session check", "Add tests", "Update changelog"], 2);
     let api = match stage {
         0 | 1 => session("b", "api", "Add rate limiting", Status::Working, "Edit · limiter.rs", 50_000, false),
         _ => session(
@@ -110,7 +136,8 @@ fn busy_at(stage: u8) -> State {
             false,
         ),
     };
-    let infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
+    let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
+    infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
     state(vec![web, api, docs, infra], Some(63.0))
 }
 
@@ -368,6 +395,12 @@ fn states() {
         agent("x3", "Explore", "c", "", 1000, None),
     ];
     working.id = "w".into();
+    let mut compacting = base(Status::Working, "Compacting context", false);
+    compacting.compacting = Some(Compaction::default());
+    let mut tasked = base(Status::Working, "Edit · main.rs", false);
+    tasked.tasks = tasks(&["a", "b", "c", "d", "e"], 2);
+    let mut denied = base(Status::Working, "Edit · main.rs", false);
+    denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let cases: Vec<(&str, Session, f32)> = vec![
         ("working", working, 0.30),
         ("subagents", agents, 0.30),
@@ -375,9 +408,13 @@ fn states() {
         ("question", base(Status::NeedsInput, "Allow?", false), 0.22),
         ("failed", base(Status::Error, "Failed", false), 0.22),
         ("idle", base(Status::Idle, "Ready", false), 0.0),
+        ("compacting", compacting, 0.35),
+        ("task list 2/5", tasked, 0.30),
+        ("auto mode denied", denied, 0.30),
     ];
     let cell_w = 118.0;
-    let (w, h) = (cell_w * 3.0 + 16.0, 2.0 * 66.0 + 12.0);
+    let rows = cases.len().div_ceil(3) as f32;
+    let (w, h) = (cell_w * 3.0 + 16.0, rows * 66.0 + 12.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     for (i, (caption, s, t)) in cases.into_iter().enumerate() {

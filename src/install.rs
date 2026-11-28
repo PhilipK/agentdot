@@ -18,6 +18,11 @@ const EVENTS: &[&str] = &[
     "StopFailure",
     "SubagentStart",
     "SubagentStop",
+    "PreCompact",
+    "PostCompact",
+    "PermissionDenied",
+    "TaskCreated",
+    "TaskCompleted",
 ];
 
 /// Copilot CLI events, under their Claude style aliases so the payloads come in Claude's shape.

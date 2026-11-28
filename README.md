@@ -25,7 +25,7 @@ Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](
 ## What the dots mean
 
 <p align="center">
-  <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle" width="370">
+  <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied" width="370">
 </p>
 
 | Dot | Meaning |
@@ -35,6 +35,9 @@ Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](
 | pulsing orange, orange pill border, project name shown | permission prompt or question |
 | pulsing red | turn failed (API error, rate limit) |
 | hollow gray | idle / interrupted |
+| purple rings squeezing onto a core | compacting context (`/compact` or automatic) |
+| thin green bar under the dot | task list progress, filling as tasks get done |
+| small red corner badge | auto mode refused a tool call this turn |
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
@@ -47,6 +50,14 @@ status changes.
 Subagents show up too: in the pill, small dots orbit a session's dot, one per running subagent.
 In the panel each session lists its subagents (up to four, then "+N more") with their type or
 task, current tool and run time. Finished ones linger for 20 s.
+
+A session with a task list (Claude's TaskCreate/TaskUpdate tools, or TodoWrite) gets a line
+with a progress pie, `2/5`, and the task in progress, or the next one up. The list stays across
+turns until every task is done. When auto mode's classifier refuses a call, a red line names it
+and the verdict (`Denied 2× · Bash · terraform apply · Production Deploy`); Claude carries on
+without it, so the dot keeps its status and only gets the badge. Denials clear with the next
+prompt. Compacting shows its own dot and returns to the previous state afterwards, without a
+sound.
 
 ## Usage limits
 
@@ -77,7 +88,7 @@ panel line can be turned off with `show_session_limit`; the countdown always sho
 ## How it works
 
 * Claude Code hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
-  `Notification`, `Stop`, ...) run `glance hook`, which forwards the event JSON plus the terminal's
+  `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `glance hook`, which forwards the event JSON plus the terminal's
   process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/glance.sock` on Linux). It
   takes about 2 ms and exits silently when the daemon is down.
 * The daemon draws in software with tiny-skia and fontdue. On Linux it is a wlr layer shell

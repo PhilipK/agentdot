@@ -8,7 +8,7 @@ use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
 use crate::render::{Fonts, Painter, Palette, Rgba};
-use crate::state::{Agent, Alert, Session, State, Status, Subagent};
+use crate::state::{Agent, Alert, Denial, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -43,10 +43,16 @@ fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
     (v, more)
 }
 
-/// Panel height of a session including its subagent rows.
+/// Lines under a session's activity, before its subagents: task progress, then auto mode
+/// denials.
+fn info_lines(s: &Session) -> usize {
+    usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
+}
+
+/// Panel height of a session including its task, denial and subagent rows.
 fn session_h(s: &Session) -> f32 {
     let (rows, more) = sub_rows(s);
-    let lines = rows.len() + usize::from(more > 0);
+    let lines = info_lines(s) + rows.len() + usize::from(more > 0);
     if lines == 0 { ROW_H } else { SUB_TOP + lines as f32 * SUB_H + SUB_PAD }
 }
 
@@ -570,6 +576,15 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
     let r = DOT / 2.0;
     match s.status {
         Status::Idle => p.ring(cx, cy, r - 1.0, 1.3, c),
+        Status::Working if s.compacting.is_some() => {
+            // Compacting: rings that squeeze in onto a solid core.
+            for k in 0..2 {
+                let phase = (t * 0.9 + k as f32 * 0.5).fract();
+                let rr = r + 1.5 - phase * (r + 0.5);
+                p.ring(cx, cy, rr.max(1.5), 1.3, c.a(0.25 + 0.6 * phase));
+            }
+            p.circle(cx, cy, 1.8, c);
+        }
         Status::Working => {
             p.ring(cx, cy, r - 1.0, 1.8, c.a(0.22));
             let speed = if s.awaiting_background() { 0.6 } else { 1.0 };
@@ -589,6 +604,24 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
             }
             p.circle(cx, cy, r - 0.5, c);
         }
+    }
+}
+
+/// Marks on a session's dot in the pill: a red corner badge when auto mode refused a call this
+/// turn, and a thin bar underneath filling up as the task list gets done.
+fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, s: &Session) {
+    let r = DOT / 2.0;
+    if let Some((done, total)) = s.task_progress().filter(|(d, t)| d < t) {
+        let (x, y, w) = (cx - r, cy + r + 2.5, DOT);
+        p.rrect(x, y, w, 1.6, 0.8, Some(p.pal.text.a(0.16)), None);
+        if done > 0 {
+            p.rrect(x, y, (w * done as f32 / total as f32).max(1.6), 1.6, 0.8, Some(p.pal.done), None);
+        }
+    }
+    if !s.denials.is_empty() {
+        let (bx, by) = (cx + r * 0.8, cy - r * 0.8);
+        p.circle(bx, by, 2.4, p.pal.background);
+        p.circle(bx, by, 1.6, p.pal.error);
     }
 }
 
@@ -624,6 +657,52 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, now
     if rest > 30.0 && !a.activity.is_empty() {
         let act = p.fonts.fit(&format!("· {}", a.activity), 10.5, false, rest);
         p.text(&act, x + used + 4.0, cy + 3.5, 10.5, false, act_c);
+    }
+}
+
+/// Task list line: a progress pie, "done/total", and the task in progress (or next up).
+fn draw_tasks(p: &mut Painter, x: f32, cy: f32, right: f32, s: &Session) {
+    let Some((done, total)) = s.task_progress() else { return };
+    let dx = x - 8.0;
+    let frac = done as f32 / total as f32;
+    p.ring(dx, cy, 3.0, 1.2, p.pal.done.a(0.25));
+    if done > 0 {
+        p.arc(dx, cy, 3.0, -std::f32::consts::FRAC_PI_2, frac * std::f32::consts::TAU, 1.2, p.pal.done);
+    }
+    let count = format!("{done}/{total}");
+    let used = p.text(&count, x, cy + 3.5, 10.5, true, p.pal.done);
+    let line = match s.current_task() {
+        Some(t) => t.label().to_string(),
+        None => "All tasks done".into(),
+    };
+    let avail = right - x - used - 6.0;
+    if avail > 30.0 {
+        let line = p.fonts.fit(&line, 10.5, false, avail);
+        p.text(&line, x + used + 6.0, cy + 3.5, 10.5, false, p.pal.text.a(0.85));
+    }
+}
+
+/// Auto mode denial line: a no entry sign, the latest refused call and why.
+fn draw_denials(p: &mut Painter, x: f32, cy: f32, right: f32, denials: &[Denial], now: u64) {
+    let Some(last) = denials.last() else { return };
+    let dx = x - 8.0;
+    p.ring(dx, cy, 3.0, 1.1, p.pal.error);
+    p.rrect(dx - 1.9, cy - 0.55, 3.8, 1.1, 0.5, Some(p.pal.error), None);
+    let time = ago(now.saturating_sub(last.at));
+    let tw = p.fonts.measure(&time, 10.0, false);
+    p.text(&time, right - tw, cy + 3.5, 10.0, false, p.pal.faint);
+    let avail = right - tw - 8.0 - x;
+    let head = match denials.len() {
+        1 => format!("Denied · {}", last.what),
+        n => format!("Denied {n}× · {}", last.what),
+    };
+    // The call matters more than the verdict: the reason gets what is left.
+    let head = p.fonts.fit(&head, 10.5, false, if last.reason.is_some() { avail - 40.0 } else { avail });
+    let used = p.text(&head, x, cy + 3.5, 10.5, false, p.pal.error);
+    let rest = avail - used - 4.0;
+    if let Some(reason) = last.reason.as_deref().filter(|_| rest > 30.0) {
+        let reason = p.fonts.fit(&format!("· {reason}"), 10.5, false, rest);
+        p.text(&reason, x + used + 4.0, cy + 3.5, 10.5, false, p.pal.faint);
     }
 }
 
@@ -681,6 +760,7 @@ fn draw_pill(
     for s in sessions {
         draw_dot(p, x, h / 2.0, s, t);
         draw_satellites(p, x, h / 2.0, s.running_subagents(), t);
+        draw_dot_marks(p, x, h / 2.0, s);
         x += DOT + GAP;
     }
     let mut x0 = x - DOT / 2.0;
@@ -797,20 +877,29 @@ fn draw_panel(
         p.text(&act, x, l2, 11.5, false, act_color);
 
         let (subs, more) = sub_rows(s);
-        let lines = subs.len() + usize::from(more > 0);
+        let info = info_lines(s);
+        let lines = info + subs.len() + usize::from(more > 0);
+        let sx = x + 10.0;
+        let line_y = |j: usize| top + SUB_TOP + (j as f32 + 0.5) * SUB_H;
+        let mut j = 0;
+        if s.task_progress().is_some() {
+            draw_tasks(p, sx, line_y(j), right, s);
+            j += 1;
+        }
+        if !s.denials.is_empty() {
+            draw_denials(p, sx, line_y(j), right, &s.denials, now);
+        }
         if lines > 0 {
             // Faint guide from the session dot down to its last subagent row.
             let y0 = top + ROW_H / 2.0 + DOT / 2.0 + 3.0;
             let y1 = top + SUB_TOP + (lines as f32 - 0.5) * SUB_H;
             p.rrect(DOT_X - 0.5, y0, 1.0, y1 - y0, 0.5, Some(p.pal.text.a(0.10)), None);
         }
-        let sx = x + 10.0;
-        for (j, a) in subs.iter().enumerate() {
-            let cy = top + SUB_TOP + (j as f32 + 0.5) * SUB_H;
-            draw_subagent(p, sx, cy, right, a, now, t);
+        for (k, a) in subs.iter().enumerate() {
+            draw_subagent(p, sx, line_y(info + k), right, a, now, t);
         }
         if more > 0 {
-            let cy = top + SUB_TOP + (subs.len() as f32 + 0.5) * SUB_H;
+            let cy = line_y(info + subs.len());
             p.text(&format!("+{more} more"), sx, cy + 3.5, 10.0, false, p.pal.faint);
         }
     }
