@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
 
 impl Rgba {
@@ -15,6 +15,71 @@ impl Rgba {
     }
     fn color(self) -> Color {
         Color::from_rgba8(self.0, self.1, self.2, (self.3.clamp(0.0, 1.0) * 255.0) as u8)
+    }
+    /// `#rgb`, `#rrggbb` or `#rrggbbaa`, the `#` optional.
+    pub fn parse(s: &str) -> Option<Rgba> {
+        let h = s.trim().trim_start_matches('#');
+        if !h.is_ascii() {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+        match h.len() {
+            3 => {
+                let v = u32::from_str_radix(h, 16).ok()?;
+                let d = |n: u32| ((v >> n) & 0xf) as u8 * 17;
+                Some(Rgba(d(8), d(4), d(0), 1.0))
+            }
+            6 => Some(Rgba(byte(0)?, byte(2)?, byte(4)?, 1.0)),
+            8 => Some(Rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)? as f32 / 255.0)),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Rgba {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Rgba::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("bad color {s:?}, want #rrggbb")))
+    }
+}
+
+/// Colors the overlay draws with, by role. Defaults are Catppuccin Mocha.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct Palette {
+    /// Pill and panel background.
+    pub background: Rgba,
+    /// Main text, also faint borders and highlights.
+    pub text: Rgba,
+    /// Secondary text: session titles, current tool.
+    pub subtle: Rgba,
+    /// Times, idle dots, finished subagents.
+    pub faint: Rgba,
+    /// Working spinner and subagent satellites.
+    pub working: Rgba,
+    /// Finished turn; usage below 50%.
+    pub done: Rgba,
+    /// Usage from 50%.
+    pub warning: Rgba,
+    /// Permission prompt or question; usage from 80%.
+    pub attention: Rgba,
+    /// Failed turn, usage limit; usage from 95%.
+    pub error: Rgba,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Palette {
+            background: Rgba::hex(0x11111b),
+            text: Rgba::hex(0xcdd6f4),
+            subtle: Rgba::hex(0x9399b2),
+            faint: Rgba::hex(0x6c7086),
+            working: Rgba::hex(0xcba6f7),
+            done: Rgba::hex(0xa6e3a1),
+            warning: Rgba::hex(0xf9e2af),
+            attention: Rgba::hex(0xfab387),
+            error: Rgba::hex(0xf38ba8),
+        }
     }
 }
 
@@ -121,6 +186,7 @@ pub struct Painter<'a> {
     pub pix: &'a mut Pixmap,
     pub scale: f32,
     pub fonts: &'a mut Fonts,
+    pub pal: Palette,
 }
 
 fn paint(c: Rgba) -> Paint<'static> {
@@ -282,5 +348,29 @@ impl Painter<'_> {
             pen += m.advance_width;
         }
         pen / s - x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_hex_colors() {
+        assert_eq!(Rgba::parse("#ff8000"), Some(Rgba(255, 128, 0, 1.0)));
+        assert_eq!(Rgba::parse("ff8000"), Some(Rgba(255, 128, 0, 1.0)));
+        assert_eq!(Rgba::parse("#f80"), Some(Rgba(255, 136, 0, 1.0)));
+        assert_eq!(Rgba::parse("#00000080"), Some(Rgba(0, 0, 0, 128.0 / 255.0)));
+        assert_eq!(Rgba::parse("#ggg"), None);
+        assert_eq!(Rgba::parse("#12345"), None);
+        assert_eq!(Rgba::parse("#ü1234"), None);
+    }
+
+    #[test]
+    fn partial_palette_keeps_defaults() {
+        let pal: Palette = serde_json::from_str(r##"{"working": "#89b4fa"}"##).unwrap();
+        assert_eq!(pal.working, Rgba::hex(0x89b4fa));
+        assert_eq!(pal.done, Palette::default().done);
+        assert!(serde_json::from_str::<Palette>(r#"{"done": "green"}"#).is_err());
     }
 }

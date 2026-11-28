@@ -180,9 +180,28 @@ next to the socket/state file) and leaves the config flags as they are.
   "hide_when_empty": true,
   "auto_hide": false,
   "auto_hide_linger_secs": 25,
-  "show_session_limit": true
+  "show_session_limit": true,
+  "colors": {
+    "background": "#11111b",
+    "text": "#cdd6f4",
+    "subtle": "#9399b2",
+    "faint": "#6c7086",
+    "working": "#cba6f7",
+    "done": "#a6e3a1",
+    "warning": "#f9e2af",
+    "attention": "#fab387",
+    "error": "#f38ba8"
+  }
 }
 ```
+
+`colors` defaults to Catppuccin Mocha; set only the ones you want to change. Each is `#rrggbb`
+(also `#rgb`, or `#rrggbbaa` for extra transparency). `working`, `done`, `attention` and `error`
+color the session dots (purple, green, orange and red in the table above); `attention` also
+colors the question border and label, `error` the limit countdown. The usage ring and bar go
+`done`, then `warning` from 50%, `attention` from 80% and `error` from 95%. `text`, `subtle` and
+`faint` are the panel's text shades, `faint` also the idle dot. A malformed color makes the whole
+config fall back to defaults, with the reason in the daemon log.
 
 `corner` is one of `top-right`, `top-left`, `bottom-right`, `bottom-left`. On Windows and macOS
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.

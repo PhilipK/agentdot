@@ -1,3 +1,4 @@
+use crate::render::Palette;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -34,6 +35,8 @@ pub struct Config {
     pub auto_hide_linger_secs: u64,
     /// Trace 5 hour usage around the pill and list it in the panel.
     pub show_session_limit: bool,
+    /// Colors by role, each `#rrggbb`; unset ones keep the default.
+    pub colors: Palette,
 }
 
 impl Default for Config {
@@ -49,6 +52,7 @@ impl Default for Config {
             auto_hide: false,
             auto_hide_linger_secs: 25,
             show_session_limit: true,
+            colors: Palette::default(),
         }
     }
 }
