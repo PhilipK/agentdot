@@ -1,10 +1,31 @@
 # glance
 
-A tiny always on top overlay for Claude Code sessions. Built for KDE Plasma (Wayland); also runs
-on Windows and macOS (see [Platforms](#platforms)).
+**Know what every Claude Code session is doing without switching windows.**
 
-It sits in a screen corner as a small pill with one dot per running `claude` session, stays
-visible above fullscreen video and games, and changes color when a session needs you.
+<p align="center">
+  <img src="docs/hero.gif" alt="glance in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
+</p>
+
+glance is a tiny always on top overlay for Claude Code. One dot per running `claude` session
+sits in a screen corner, above fullscreen video and games, and lights up the moment a session
+finishes or needs you. Hover it for the details, click a row to jump straight to that terminal.
+
+* **See it at a glance:** working, done, asking, failed, idle, each with its own color and motion.
+* **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
+  play a sound.
+* **Subagents included:** small dots orbit a session while its subagents run.
+* **Plan usage built in:** the pill's border fills up as you spend your 5 hour limit, and a
+  countdown shows when you can resume after hitting it.
+* **Jump back in one click** (or one global shortcut) to the right terminal window and kitty tab.
+* **Stays out of the way:** auto hide mode keeps it invisible until something needs you.
+
+Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](#platforms)).
+
+## What the dots mean
+
+<p align="center">
+  <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle" width="370">
+</p>
 
 | Dot | Meaning |
 | --- | --- |
@@ -18,11 +39,19 @@ Hover the pill to expand it: project, session title, current tool or last answer
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes.
 
+<p align="center">
+  <img src="docs/panel.png" alt="expanded panel listing four sessions with subagents and plan usage" width="500">
+</p>
+
 Subagents show up too: in the pill, small dots orbit a session's dot, one per running subagent.
 In the panel each session lists its subagents (up to four, then "+N more") with their type or
 task, current tool and run time. Finished ones linger for 20 s.
 
 ## Usage limits
+
+<p align="center">
+  <img src="docs/limits.png" alt="usage ring at 32, 63 and 88 percent, and the limit countdown" width="430">
+</p>
 
 The pill's border traces your 5 hour ("session") plan usage: it starts at the top center and
 runs clockwise, a full lap at 100%. It is green below 50%, yellow from 50%, peach from 80% and
@@ -207,3 +236,8 @@ config fall back to defaults, with the reason in the daemon log.
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
 Restart the daemon after editing: `systemctl --user restart glance` on Linux, `glance quit` and
 log in again or rerun `glance install` elsewhere.
+
+## Screenshots
+
+The images in `docs/` are drawn by the real overlay code with made up sessions. After changing
+how the overlay looks, regenerate them with `cargo run --release --example screenshots`.
