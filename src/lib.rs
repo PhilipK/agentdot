@@ -7,6 +7,7 @@ pub mod limits;
 pub mod overlay;
 pub mod proc;
 pub mod render;
+pub mod shapes;
 pub mod sound;
 pub mod state;
 
