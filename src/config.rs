@@ -96,9 +96,9 @@ pub struct Config {
     pub show_session_limit: bool,
     /// Color the usage ring and bar by level (green, yellow, orange, red); off keeps them `usage`.
     pub session_limit_levels: bool,
-    /// Draw each session's dot as its own shape; off draws plain circles.
+    /// With critters off: draw each session's dot as its own shape rather than a plain circle.
     pub session_shapes: bool,
-    /// Draw sessions as small creatures with a mood and a belly.
+    /// Draw sessions as small creatures with a mood and a belly; off draws plain dots.
     pub critters: bool,
     /// Species picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
@@ -129,7 +129,7 @@ impl Default for Config {
             show_session_limit: true,
             session_limit_levels: true,
             session_shapes: false,
-            critters: false,
+            critters: true,
             repo_critters: Default::default(),
             menu_bar: true,
             stuck_after_mins: 10,
@@ -219,11 +219,11 @@ mod tests {
     }
 
     #[test]
-    fn critters_default_off() {
+    fn critters_default_on() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
-        assert!(!cfg.critters);
-        let cfg: Config = serde_json::from_str(r#"{"critters": true}"#).unwrap();
         assert!(cfg.critters);
+        let cfg: Config = serde_json::from_str(r#"{"critters": false}"#).unwrap();
+        assert!(!cfg.critters);
     }
 
     #[test]

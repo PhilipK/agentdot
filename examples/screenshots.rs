@@ -53,7 +53,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         shape: None,
         quiet_since: None,
         pet: Pet::default(),
-        critter: None,
+        critter: Some(critter(species_of(project), Accessory::Plain)),
     }
 }
 
@@ -124,6 +124,7 @@ fn busy_at(stage: u8) -> State {
         agent("a1", "Explore", "Find auth middleware", "Grep · redirectTo", 74_000, None),
         agent("a2", "general-purpose", "Write regression tests", "Bash · npm test -- login", 41_000, None),
     ];
+    web.pet.context = Some(64);
     web.tasks = tasks(&["Reproduce the loop", "Find the redirect source", "Fix session check", "Add tests", "Update changelog"], 2);
     let api = match stage {
         0 | 1 => session("b", "api", "Add rate limiting", Status::Working, "Edit · limiter.rs", 50_000, false),
@@ -290,7 +291,6 @@ fn save_png(pix: &Pixmap, name: &str) {
 fn hero() {
     let (w, h) = (500.0, 290.0);
     let bg = backdrop(w, h);
-    let mut cores: Vec<Core> = (0..3).map(|i| Core::demo(Config::default(), busy_at(i))).collect();
     let fps = 20.0;
     let (done_at, ask_at, move_at, open_at, close_at, end) = (1.2, 2.4, 3.6, 4.8, 7.8, 8.8);
     let path = Path::new("docs").join("hero.gif");
@@ -299,9 +299,9 @@ fn hero() {
     let mut prev: Option<Pixmap> = None;
     // Pointer path: from the lower left to the pill, down to the api row (right of its text),
     // then off the bottom.
-    let pill_w = cores[2].desired_size().0 as f32;
-    let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 13.0);
-    let row = (w - MARGIN - 34.0, MARGIN + 100.0);
+    let pill_w = Core::demo(Config::default(), busy()).desired_size().0 as f32;
+    let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
+    let row = (w - MARGIN - 34.0, MARGIN + 118.0);
     let away = (w - 150.0, h + 10.0);
     let start = (190.0, 240.0);
     let ease = |a: f32| {
@@ -322,7 +322,15 @@ fn hero() {
             Some(lerp(row, away, (t - close_at) / 0.8))
         };
         let stage = if t < done_at { 0 } else if t < ask_at { 1 } else { 2 };
-        let core = &mut cores[stage];
+        // Critters move by when things happened, so date each event back from this frame.
+        let mut st = busy_at(stage);
+        let at = |event: f32| now_ms() - ((t - event) * 1000.0) as u64;
+        for (id, from, event) in [("c", 1, done_at), ("b", 2, ask_at)] {
+            if stage >= from {
+                st.sessions.get_mut(id).unwrap().since = at(event);
+            }
+        }
+        let core = &mut Core::demo(Config::default(), st);
         let expanded = (open_at..close_at + 0.15).contains(&t);
         core.demo_pose(expanded, None, None, t);
         let size = core.desired_size();
@@ -382,20 +390,20 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
 
 /// The panel open over the busy sessions, pointer on the api row.
 fn panel() {
-    let (w, h) = (500.0, 290.0);
+    let (w, h) = (500.0, 300.0);
     let mut scene = backdrop(w, h);
     let mut core = Core::demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
-    let (px, py) = (w0 as f32 - 34.0, 100.0);
+    let (px, py) = (w0 as f32 - 34.0, 118.0);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
     let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px, y + py);
     save_png(&scene, "panel.png");
 }
 
-/// One pill per status, captioned, on a plain backdrop.
-fn states() {
+/// One pill per status, captioned, on a plain backdrop: critters, or the plain dots.
+fn states(critters: bool) {
     let base = |status: Status, activity: &str, seen: bool| session("s", "api", "Demo", status, activity, 20_000, seen);
     let mut working = base(Status::Working, "Edit · main.rs", false);
     let mut agents = base(Status::Working, "Edit · main.rs", false);
@@ -427,22 +435,23 @@ fn states() {
     ];
     let cell_w = 118.0;
     let rows = cases.len().div_ceil(3) as f32;
-    let (w, h) = (cell_w * 3.0 + 16.0, rows * 66.0 + 12.0);
+    let cell_h = if critters { 78.0 } else { 66.0 };
+    let (w, h) = (cell_w * 3.0 + 16.0, rows * cell_h + 12.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     for (i, (caption, s, t)) in cases.into_iter().enumerate() {
         let (col, rowi) = ((i % 3) as f32, (i / 3) as f32);
-        let mut core = Core::demo(Config::default(), state(vec![s], None));
+        let mut core = Core::demo(Config { critters, ..Config::default() }, state(vec![s], None));
         core.demo_pose(false, None, None, t);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + col * cell_w + cell_w / 2.0;
-        let top = 14.0 + rowi * 66.0;
+        let top = 14.0 + rowi * cell_h;
         place(&mut scene, &pix, cx - pw / 2.0, top);
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
         let tw = p.fonts.measure(caption, 11.0, false);
         p.text(caption, cx - tw / 2.0, top + ph + 20.0, 11.0, false, SUBTLE);
     }
-    save_png(&scene, "states.png");
+    save_png(&scene, if critters { "states.png" } else { "dots.png" });
 }
 
 /// Usage ring at three levels and the limit countdown.
@@ -470,7 +479,7 @@ fn limits() {
         ("limit hit, countdown", blocked),
     ];
     let cell_w = 104.0;
-    let (w, h) = (cell_w * 4.0 + 16.0, 68.0);
+    let (w, h) = (cell_w * 4.0 + 16.0, 80.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     for (i, (caption, st)) in cases.into_iter().enumerate() {
@@ -503,7 +512,7 @@ fn shapes_sheet() {
                 .enumerate()
                 .map(|(i, &sh)| shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh))
                 .collect();
-            let cfg = Config { session_shapes: true, ..Config::default() };
+            let cfg = Config { critters: false, session_shapes: true, ..Config::default() };
             Core::demo(cfg, state(sessions, None))
         })
         .collect();
@@ -537,30 +546,11 @@ fn shapes_sheet() {
     sheet.save_png("target/shapes-1x.png").unwrap();
 }
 
-/// Critters in the panel, and the pill in every state.
-fn critter_panel() {
-    let cfg = || Config { critters: true, ..Config::default() };
-    let species = ["alien", "fox", "heart", "hopper"];
-    let dress = |mut st: State| {
-        for (i, s) in st.sessions.values_mut().enumerate() {
-            s.critter = Some(critter(species[i % species.len()], Accessory::Plain));
-            s.pet.context = Some([62, 34, 88, 12][i % 4]);
-        }
-        st
-    };
-    let (w, h) = (520.0, 360.0);
-    let mut scene = backdrop(w, h);
-    let mut core = Core::demo(cfg(), dress(busy()));
-    core.demo_pose(true, None, None, 0.4);
-    let (pw, ph) = core.desired_size();
-    let (px, py) = (pw as f32 - 34.0, ph as f32 * 0.45);
-    core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
-    let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
-    cursor(&mut scene, x + px + 6.0, y + py + 6.0);
-    save_png(&scene, "critters.png");
-
+/// Close ups for checking critters by eye; nothing the README uses.
+fn critter_sheets() {
+    let cfg = Config::default;
     // A 22 px menu bar with critters, up close.
-    let mut core = Core::demo(cfg(), dress(busy()));
+    let mut core = Core::demo(cfg(), busy());
     core.demo_pose(false, None, None, 0.3);
     core.set_bar(true);
     let (sw, sh) = core.strip_size(22.0);
@@ -600,6 +590,16 @@ fn critter_panel() {
             sheet.draw_pixmap(4, y, pill.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         }
         sheet.save_png(format!("target/accessories-{scale}x.png")).unwrap();
+    }
+}
+
+/// The species the made up projects drew.
+fn species_of(project: &str) -> &'static str {
+    match project {
+        "webapp" => "alien",
+        "docs" => "heart",
+        "infra" => "hopper",
+        _ => "fox",
     }
 }
 
@@ -722,9 +722,10 @@ fn menubar() {
 fn main() {
     std::fs::create_dir_all("docs").unwrap();
     settings_window();
-    states();
+    states(true);
+    states(false);
     shapes_sheet();
-    critter_panel();
+    critter_sheets();
     cast();
     limits();
     panel();

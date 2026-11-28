@@ -8,101 +8,101 @@
   <img src="docs/hero.gif" alt="agentdot in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
-agentdot is a tiny always on top overlay for Claude Code and GitHub Copilot CLI. One dot per running
-`claude` or `copilot` session sits in a screen corner, above fullscreen video and games, and lights
-up the moment a session finishes or needs you. Hover it for the details, click a row to jump
-straight to that terminal.
+Every running `claude` or `copilot` session is an agentdot: a cute little dot with eyes, sitting in
+a screen corner above fullscreen video and games. It reads while it works, hops when it is done and
+knocks when it needs you. Hover it for the details, click a row to jump straight to that terminal.
 
-* **See it at a glance:** working, done, asking, failed, idle, each with its own color and motion.
+* **See it at a glance:** working, done, asking, failed, idle, each with its own color and pose.
+* **Know who it is:** each repository has its own creature, 32 in all.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
   play a sound.
-* **Subagents included:** small dots orbit a session while its subagents run.
+* **Subagents included:** small dots orbit a session while its subagents run, ducklings in the panel.
 * **Plan usage built in:** the pill's border fills up as you spend your 5 hour limit, and a
   countdown shows when you can resume after hitting it.
 * **Jump back in one click** (or one global shortcut) to the right terminal window and kitty tab.
-* **Stays out of the way:** auto hide mode keeps it invisible until something needs you.
+* **Stays out of the way:** auto hide mode keeps it invisible until something needs you. Not into
+  faces? [Plain dots](#plain-dots) are one switch away.
 
 Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](#platforms)).
 
-## What the dots mean
+## Meet the agentdots
 
 <p align="center">
-  <img src="docs/states.png" alt="pill states: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied" width="370">
+  <img src="docs/states.png" alt="an agentdot in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
 </p>
 
-Each session is one round dot. Its color and motion tell its status:
+Color and fill tell a session's status, and the pose goes with it:
 
-| Dot | Meaning |
+| Agentdot | Meaning |
 | --- | --- |
-| purple ring with a bright piece running around it | working |
-| filled green | turn finished, your move |
-| filled pulsing orange, orange pill border, project name shown | permission prompt or question |
-| filled pulsing red | turn failed (API error, rate limit) |
-| hollow gray ring | idle / interrupted |
-| purple ring squeezing onto a core | compacting context (`/compact` or automatic) |
-| thin green bar under the dot | task list progress, filling as tasks get done |
+| purple, hollow, a bright piece running around it, eyes reading | working |
+| green, hops and smiles | turn finished, your move |
+| orange, big eyes, knocks twice every few seconds; orange pill border, project name shown | permission prompt or question |
+| red, slumped, crossed eyes | turn failed (API error) |
+| red, asleep | stopped by the usage limit |
+| gray, hollow, asleep | idle / interrupted |
+| purple, squeezing with eyes tight shut, then a burp | compacting context (`/compact` or automatic) |
+| thin green bar underneath | task list progress, filling as tasks get done |
 | small red corner badge | auto mode refused a tool call this turn |
-| dim, slow purple ring, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
+| dim, slow purple, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
-### Optional: a shape per session
+When something happens to one, the others look at it. New sessions hatch from an egg. In the panel
+agentdots stand at the head of their row, larger, and follow the pointer with their eyes.
 
-Every session is a plain round dot by default. With several sessions open, agentdot can instead
-draw each one as its own shape (one of 15), so two sessions in the same repo are easy to tell
-apart. Turn it on in the [settings](#settings) window, or set `session_shapes` to `true` in the
-[config](#config). Colors and motion mean the same as above. A session gets a shape no other
-running session has when it starts, and a new one after `/clear`; resuming keeps it.
-
-<p align="center">
-  <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
-</p>
-
-### Optional: critters
-
-Set `critters` to `true` (or flip it in the [settings](#settings) window) and every session becomes
-a small creature in a larger pill and panel. Colors and fill mean the same as above; the
-rest is for company.
-
-<p align="center">
-  <img src="docs/critters.png" alt="panel with critters: one reading with two ducklings, one asking, one finished, one asleep" width="520">
-</p>
-
-* **One species per repository:** each repository gets one of 32 the first time a session runs there
-  and keeps it, worktrees included. Outside git the folder counts. It is fixed when the session
-  starts, so a later `cd` changes nothing. With more than 32 repositories some share.
-* **Siblings:** a second session of the same species wears a scarf, the third a bow, the fourth
-  glasses.
+### A species per repository
 
 <p align="center">
   <img src="docs/critter-cast.png" alt="all 32 species by name, and a cat plain, with a scarf, a bow and glasses" width="608">
 </p>
 
-To pick species yourself, name repositories by folder, by the name in their origin URL, or by full
-path (the rest keep choosing on their own):
+A repository gets a species the first time a session runs there and keeps it, worktrees included.
+Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
+With more than 32 repositories some share. A second running session of the same species wears a
+scarf, the third a bow, the fourth glasses.
+
+To pick species yourself, name repositories in the [config](#config) by folder, by the name in their
+origin URL, or by full path (the rest keep choosing on their own):
 
 ```json
 "repo_critters": { "agentdot": "ghost", "webapp": "cat" }
 ```
 
-* They hatch from an egg, read while working, hop when a turn finishes, knock twice when they have a
-  question, slump when a turn fails and sleep while idle. When something happens to one, the others
-  look at it.
-* In the panel they stand at the head of their row, larger and with something to say, and watch the
-  pointer. Running subagents are ducklings.
-* In the macOS menu bar they are smaller (13 px) to fit its height, and have no mouth there.
+### Belly and mood
+
 * **Belly:** it fills as the session's context window does, and empties with a burp when the context
-  is compacted. The number comes from the status line, so Copilot critters stay slim.
-* **Mood:** cheerful, content or grumpy. Finished turns, finished task lists and quick answers cheer
-  a critter up; failed turns and auto mode denials do the opposite. It drifts back to content within
-  a couple of hours, slow answers cost nothing, and running into the usage limit is not held against
-  anyone.
-* Species, and the moods of the last 200 sessions, are kept in `critters.json` next to the config, so
-  a resumed session gets its mood back. `/clear` hatches a fresh one of the same species.
+  is compacted. The number comes from the status line, so Copilot sessions stay slim.
+* **Mood:** cheerful, content or grumpy, shown in the mouth and, after a turn, the eyes. Finished
+  turns, finished task lists and quick answers cheer an agentdot up; failed turns and auto mode
+  denials do the opposite. It drifts back to content within a couple of hours, slow answers cost
+  nothing, and running into the usage limit is not held against anyone.
+
+Species, and the moods of the last 200 sessions, are kept in `critters.json` next to the config, so
+a resumed session gets its mood back. `/clear` hatches a fresh one of the same species.
+
+### Plain dots
+
+Turn off Critters in the [settings](#settings) window, or set `critters` to `false` in the
+[config](#config), for a smaller pill of plain round dots with the same colors.
+
+<p align="center">
+  <img src="docs/dots.png" alt="plain dots in each state" width="370">
+</p>
+
+With critters off, `session_shapes` draws each session as its own shape (one of 15), so two sessions
+in the same repository are easy to tell apart. A session gets a shape no other running session has
+when it starts, and a new one after `/clear`; resuming keeps it.
+
+<p align="center">
+  <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
+</p>
+
+## The panel
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
-Drag the pill (or the open panel) to put the dots anywhere on screen. The panel shuts while you
+Drag the pill (or the open panel) to put the agentdots anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
 it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
 puts it back into that corner.
@@ -111,16 +111,16 @@ puts it back into that corner.
   <img src="docs/panel.png" alt="expanded panel listing four sessions with subagents and plan usage" width="500">
 </p>
 
-Subagents show up too: in the pill, small dots orbit a session's dot, one per running subagent.
-In the panel each session lists its subagents (up to four, then "+N more") with their type or
-task, current tool and run time. Finished ones linger for 20 s.
+Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
+session lists its subagents as ducklings (up to four, then "+N more") with their type or task,
+current tool and run time. Finished ones linger for 20 s.
 
 A session with a task list (Claude's TaskCreate/TaskUpdate tools, or TodoWrite) gets a line
 with a progress pie, `2/5`, and the task in progress, or the next one up. The list stays across
 turns until every task is done. When auto mode's classifier refuses a call, a red line names it
 and the verdict (`Denied 2× · Bash · terraform apply · Production Deploy`); Claude carries on
-without it, so the dot keeps its status and only gets the badge. Denials clear with the next
-prompt, or when you click the finished session (or jump to it). Compacting shows its own dot
+without it, so the session keeps its status and only gets the badge. Denials clear with the next
+prompt, or when you click the finished session (or jump to it). Compacting has its own pose
 and returns to the previous state afterwards, without a sound.
 
 ## Usage limits
@@ -169,7 +169,7 @@ changing with the level.
 ## Quiet sessions
 
 A session that is working but shows no sign of life for `stuck_after_mins` minutes (default 10:
-no hook event, and no write to its transcript) gets a dim, slowed down spinner, and its panel row
+no hook event, and no write to its transcript) goes dim and stares at the wall, and its panel row
 says how long it has been quiet (`quiet 12m`). That catches a turn that hangs, a command waiting
 for input, or a Copilot interrupt agentdot could not see. It is only a hint: no sound, and auto
 hide stays hidden. A long build legitimately shows up too; the row's tool line says which. Any
@@ -188,7 +188,7 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
   hooked since Copilot fires it before deciding whether a prompt is needed.
 * Esc interrupts are not detected (agentdot only knows Claude's transcript format), so an
   interrupted session stays "working" until its next event.
-* Only errors Copilot cannot retry past (`recoverable: false`) turn the dot red.
+* Only errors Copilot cannot retry past (`recoverable: false`) turn a session red.
 
 `agentdot uninstall` removes the file again.
 
@@ -265,13 +265,14 @@ jump`), bound under its details, or skhd / Hammerspoon.
 #### Menu bar
 
 <p align="center">
-  <img src="docs/menubar.png" alt="the dots in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
+  <img src="docs/menubar.png" alt="agentdots in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
 </p>
 
-On macOS the dots live in the menu bar instead of a screen corner. They sit on the bare bar,
+On macOS the agentdots live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
+fit its height. They sit on the bare bar,
 with Catppuccin Latte colors on a light one (colors you set yourself stay as they are), and the
-5 hour usage becomes a small ring after them. Up to 8 dots show, then `+N`. Hovering the item
-opens the panel under it; clicking a dot jumps to that session, right clicking dismisses it.
+5 hour usage becomes a small ring after them. Up to 8 show, then `+N`. Hovering the item
+opens the panel under it; clicking one jumps to that session, right clicking dismisses it.
 Cmd-drag the item to move it; the spot is remembered.
 
 When the menu bar is out of sight (a fullscreen app, or "Automatically hide and show the menu
@@ -303,7 +304,7 @@ Meta+Shift+J jumps, Meta+Ctrl+Shift+J toggles auto hide, Meta+Alt+J mutes.
 
 In auto hide mode the overlay stays fully hidden (and click through) until a session has
 something for you: a finished turn, a permission prompt or question, or a failure. It then shows
-the normal pill with all dots. A finished turn hides again once you jump to it, dismiss it, or
+the normal pill with all sessions. A finished turn hides again once you jump to it, dismiss it, or
 after `auto_hide_linger_secs`; questions and failures stay until you look at them or they resolve.
 `agentdot toggle` still opens the panel while hidden.
 
@@ -324,8 +325,8 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
-option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), session shapes,
-critters and the usage ring. Changes apply right away, no restart. They are written to the config file
+option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
+session shapes and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
@@ -352,9 +353,9 @@ shows it and saves nothing until it is fixed.
   "auto_hide_linger_secs": 25,
   "show_session_limit": true,
   "session_limit_levels": true,
-  "session_shapes": false,
-  "critters": false,
+  "critters": true,
   "repo_critters": {},
+  "session_shapes": false,
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {
@@ -374,11 +375,11 @@ shows it and saves nothing until it is fixed.
 
 `colors` defaults to Catppuccin Mocha; set only the ones you want to change. Each is `#rrggbb`
 (also `#rgb`, or `#rrggbbaa` for extra transparency). `working`, `done`, `attention` and `error`
-color the session dots (purple, green, orange and red in the table above); `attention` also
+color the sessions (purple, green, orange and red in the table above); `attention` also
 colors the question border and label, `error` the limit countdown. The usage ring and bar go
 `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
 with `session_limit_levels` off. `text`, `subtle` and
-`faint` are the panel's text shades, `faint` also the idle dot. A malformed color or an unknown critter name makes the whole
+`faint` are the panel's text shades, `faint` also idle sessions. A malformed color or an unknown critter name makes the whole
 config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
 until the file is fixed, with the reason in the daemon log.
 

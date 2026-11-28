@@ -84,8 +84,8 @@ impl Item {
             Item::Opacity => "The collapsed pill",
             Item::Corner => "Pick one, or drag the pill anywhere",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
-            Item::Shapes => "Its own shape per session, not dots",
-            Item::Critters => "Small creatures, one kind per repository",
+            Item::Shapes => "With critters off, a shape per session",
+            Item::Critters => "Little creatures, one kind per repository",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }
@@ -106,7 +106,7 @@ impl Item {
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
     let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::Volume, Item::Mute];
     // Only macOS has the menu bar mode.
-    let look = [Item::MenuBar, Item::Corner, Item::Shapes, Item::Critters, Item::Limit, Item::LimitLevels];
+    let look = [Item::MenuBar, Item::Corner, Item::Critters, Item::Shapes, Item::Limit, Item::LimitLevels];
     vec![
         ("SOUNDS", sounds.into_iter().filter(|&i| !(cfg!(windows) && i == Item::Volume)).collect()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),

@@ -1633,7 +1633,7 @@ mod tests {
             let s = session(i);
             st.sessions.insert(s.id.clone(), s);
         }
-        let mut core = Core::demo(Config::default(), st);
+        let mut core = Core::demo(Config { critters: false, ..Config::default() }, st);
         core.set_bar(true);
         core
     }
