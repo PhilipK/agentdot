@@ -85,7 +85,7 @@ impl Item {
             Item::Corner => "Pick one, or drag the pill anywhere",
             Item::MenuBar => "Dots in the menu bar, the corner while it hides",
             Item::Shapes => "Its own shape per session, not dots",
-            Item::Critters => "Sessions as small creatures with a den",
+            Item::Critters => "Sessions as small creatures with moods",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }

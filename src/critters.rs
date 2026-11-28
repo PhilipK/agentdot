@@ -133,7 +133,7 @@ pub enum Mouth {
     Open,
 }
 
-/// What a critter in the den says above its head.
+/// What a critter in a panel row says above its head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Say {
     Zzz,
@@ -159,8 +159,8 @@ pub struct Pose {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
     pub pointer: Option<(f32, f32)>,
-    /// Where something just happened, and to which session (by index).
-    pub news: Option<(usize, f32)>,
+    /// Something just happened to this session (by index), here.
+    pub news: Option<(usize, f32, f32)>,
 }
 
 const EGG_SECS: f32 = 1.1;
@@ -287,13 +287,16 @@ pub fn pose(s: &Session, now: u64, t: f32) -> Pose {
 
 /// Look at the pointer, else at whoever just had something happen.
 fn look(pose: &mut Pose, i: usize, cx: f32, cy: f32, scene: &Scene, asking: bool) {
-    if let Some((x, y)) = scene.pointer {
+    let mut towards = |x: f32, y: f32| {
         let (dx, dy) = (x - cx, y - cy);
         let d = dx.hypot(dy).max(8.0);
         pose.gaze = (dx / d, dy / d);
-    } else if let Some((j, x)) = scene.news
+    };
+    if let Some((x, y)) = scene.pointer {
+        towards(x, y);
+    } else if let Some((j, x, y)) = scene.news
         && j != i && !asking {
-            pose.gaze = ((x - cx).signum(), -0.1);
+            towards(x, y);
         }
 }
 
@@ -551,7 +554,7 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     }
 }
 
-/// The bubble over a den critter's head, top center at (`x`, `y`).
+/// The bubble over a panel critter's head, top center at (`x`, `y`).
 pub fn draw_say(p: &mut Painter, x: f32, y: f32, s: &Session, now: u64, t: f32) {
     if secs(s.started, now) < EGG_SECS {
         return;
@@ -584,17 +587,16 @@ pub fn draw_say(p: &mut Painter, x: f32, y: f32, s: &Session, now: u64, t: f32) 
     }
 }
 
-/// Running subagents as ducklings in a row to the left of a den critter standing on `ground`.
-pub fn draw_ducklings(p: &mut Painter, x: f32, ground: f32, n: usize, t: f32) {
+/// A running subagent in its panel row: a hopping duckling around (`x`, `cy`).
+pub fn draw_duckling(p: &mut Painter, x: f32, cy: f32, t: f32) {
     let c = over(p.pal.background, p.pal.working, 0.8);
     let eye = p.pal.background;
-    for i in 0..n {
-        let hop = ((t * 1.6 - i as f32 * 0.22).fract() * PI).sin() * 1.6;
-        let (dx, dy) = (x - i as f32 * 7.0, ground - 2.6 - hop);
-        p.circle(dx, dy, 2.6, c);
-        p.circle(dx - 0.2, dy - 0.5, 0.5, eye);
-        p.circle(dx + 1.4, dy - 0.5, 0.5, eye);
-    }
+    // Neighbors hop one after the other.
+    let hop = ((t * 1.6 - cy * 0.02).fract() * PI).sin().abs() * 2.0;
+    let y = cy + 1.2 - hop;
+    p.circle(x, y, 3.4, c);
+    p.circle(x - 0.3, y - 0.7, 0.6, eye);
+    p.circle(x + 1.7, y - 0.7, 0.6, eye);
 }
 
 #[cfg(test)]

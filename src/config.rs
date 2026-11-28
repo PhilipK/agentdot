@@ -97,7 +97,7 @@ pub struct Config {
     pub session_limit_levels: bool,
     /// Draw each session's dot as its own shape; off draws plain circles.
     pub session_shapes: bool,
-    /// Draw sessions as small creatures with a mood, and a den for them in the panel.
+    /// Draw sessions as small creatures with a mood and a belly.
     pub critters: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).

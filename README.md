@@ -59,18 +59,19 @@ running session has when it starts, and a new one after `/clear`; resuming keeps
 ### Optional: critters
 
 Set `critters` to `true` (or flip it in the [settings](#settings) window) and every session becomes
-a small creature, one of 15, in a slightly larger pill. Colors and fill mean the same as above; the
+a small creature, one of 15, in a larger pill and panel. Colors and fill mean the same as above; the
 rest is for company.
 
 <p align="center">
-  <img src="docs/critters.png" alt="panel with critters: one reading with two ducklings, one asking, one full heart, one asleep" width="520">
+  <img src="docs/critters.png" alt="panel with critters: one reading with two ducklings, one asking, one finished, one asleep" width="520">
 </p>
 
 * They hatch from an egg, read while working, hop when a turn finishes, knock twice when they have a
   question, slump when a turn fails and sleep while idle. When something happens to one, the others
   look at it.
-* The panel gets a den where they stand larger, with subagents as ducklings. Point at one for its
-  mood and context use; click it to jump to the session, right click to dismiss it.
+* In the panel they stand at the head of their row, larger and with something to say, and watch the
+  pointer. Running subagents are ducklings.
+* In the macOS menu bar they are smaller (13 px) to fit its height, and have no mouth there.
 * **Belly:** it fills as the session's context window does, and empties with a burp when the context
   is compacted. The number comes from the status line, so Copilot critters stay slim.
 * **Mood:** cheerful, content or grumpy. Finished turns, finished task lists and quick answers cheer

@@ -45,44 +45,71 @@ const STRIP_LABEL_MAX: f32 = 100.0;
 const USAGE: f32 = 9.0;
 
 /// With critters on: the pill and its dots are larger, to leave room for faces and hops.
-const CRITTER_PILL_H: f32 = 30.0;
-const CRITTER_DOT: f32 = 15.0;
+const CRITTER_PILL_H: f32 = 34.0;
+const CRITTER_DOT: f32 = 18.0;
 const CRITTER_GAP: f32 = 8.0;
-/// The den at the bottom of the panel: its height, the ground critters stand on, their radius,
-/// and how many fit.
-const DEN_H: f32 = 58.0;
-const DEN_GROUND: f32 = 41.0;
-const DEN_R: f32 = 11.0;
-const DEN_MAX: usize = 6;
+/// Pill critters stand this far below the middle: ears and hops reach up.
+const CRITTER_LOW: f32 = 2.5;
+/// Critters in the macOS menu bar, small enough to hop inside a 22 px bar.
+const STRIP_CRITTER: f32 = 13.0;
+const STRIP_CRITTER_LOW: f32 = 1.0;
+/// Panel rows with critters on: row height, critter radius and center, and where text starts.
+const CRITTER_ROW_H: f32 = 46.0;
+const CRITTER_ROW_R: f32 = 11.5;
+const CRITTER_ROW_X: f32 = 20.0;
+const CRITTER_TEXT_X: f32 = 42.0;
 
-/// Sizes of the collapsed dots, and what drawing a dot needs to know besides its session.
+/// Sizes of the collapsed dots and the panel's rows, and what drawing a dot needs to know besides
+/// its session.
 #[derive(Clone, Copy)]
 struct Style {
     critters: bool,
     pill_h: f32,
     dot: f32,
     gap: f32,
+    /// How far dots sit below the middle of the pill or strip.
+    low: f32,
+    row_h: f32,
+    /// Center of a session's dot in the panel.
+    row_x: f32,
+    text_x: f32,
     now: u64,
     scene: Scene,
 }
 
 impl Style {
-    fn new(critters: bool) -> Style {
-        let (pill_h, dot, gap) =
-            if critters { (CRITTER_PILL_H, CRITTER_DOT, CRITTER_GAP) } else { (PILL_H, DOT, GAP) };
-        Style { critters, pill_h, dot, gap, now: 0, scene: Scene::default() }
+    fn new(critters: bool, strip: bool) -> Style {
+        let (dot, low) = match (critters, strip) {
+            (false, _) => (DOT, 0.0),
+            (true, false) => (CRITTER_DOT, CRITTER_LOW),
+            (true, true) => (STRIP_CRITTER, STRIP_CRITTER_LOW),
+        };
+        let (pill_h, gap) = if critters { (CRITTER_PILL_H, CRITTER_GAP) } else { (PILL_H, GAP) };
+        let (row_h, row_x, text_x) =
+            if critters { (CRITTER_ROW_H, CRITTER_ROW_X, CRITTER_TEXT_X) } else { (ROW_H, DOT_X, 30.0) };
+        Style { critters, pill_h, dot, gap, low, row_h, row_x, text_x, now: 0, scene: Scene::default() }
     }
-}
 
-/// Critters shown in the den and the width each gets.
-fn den_slots(n: usize) -> (usize, f32) {
-    let shown = n.clamp(1, DEN_MAX);
-    (shown, (PANEL_W - 2.0 * (PANEL_PAD + 6.0)) / shown as f32)
-}
+    /// Extra space above a row's text compared to plain rows.
+    fn lead(&self) -> f32 {
+        (self.row_h - ROW_H) / 2.0
+    }
 
-/// Center of the `i`th den slot.
-fn den_x(i: usize, slot: f32) -> f32 {
-    PANEL_PAD + 6.0 + (i as f32 + 0.5) * slot
+    fn sub_top(&self) -> f32 {
+        SUB_TOP + self.lead()
+    }
+
+    /// Middle of a session's dot below the top of its row.
+    fn row_y(&self) -> f32 {
+        self.row_h / 2.0 + if self.critters { 2.0 } else { 0.0 }
+    }
+
+    /// Panel height of a session including its task, denial and subagent rows.
+    fn session_h(&self, s: &Session) -> f32 {
+        let (rows, more) = sub_rows(s);
+        let lines = info_lines(s) + rows.len() + usize::from(more > 0);
+        if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD }
+    }
 }
 
 /// Subagents listed under a session, running first then most recently finished, capped,
@@ -99,13 +126,6 @@ fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
 /// denials.
 fn info_lines(s: &Session) -> usize {
     usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
-}
-
-/// Panel height of a session including its task, denial and subagent rows.
-fn session_h(s: &Session) -> f32 {
-    let (rows, more) = sub_rows(s);
-    let lines = info_lines(s) + rows.len() + usize::from(more > 0);
-    if lines == 0 { ROW_H } else { SUB_TOP + lines as f32 * SUB_H + SUB_PAD }
 }
 
 /// What the pointer is over.
@@ -406,12 +426,7 @@ impl Core {
     }
 
     fn style(&self) -> Style {
-        Style::new(self.cfg.critters)
-    }
-
-    /// Height of the den in the panel, none without critters.
-    fn den_h(&self, n: usize) -> f32 {
-        if self.cfg.critters && n > 0 { DEN_H } else { 0.0 }
+        Style::new(self.cfg.critters, self.bar)
     }
 
     /// Window size in logical px.
@@ -420,8 +435,9 @@ impl Core {
         let n = view.sessions.len();
         let lv = self.limit_view(ipc::now_ms());
         if self.expanded {
-            let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
-            let h = PANEL_PAD * 2.0 + rows + self.den_h(n) + FOOT_H;
+            let st = self.style();
+            let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| st.session_h(s)).sum() };
+            let h = PANEL_PAD * 2.0 + rows + FOOT_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if self.bar {
@@ -593,18 +609,11 @@ impl Core {
                 let cog = PANEL_W - COG_X;
                 return ((x - cog).abs() <= COG_HIT / 2.0).then_some(Target::Settings);
             }
-            let n = view.sessions.len();
-            let den = self.den_h(n);
-            if den > 0.0 && y >= foot - den {
-                let (shown, slot) = den_slots(n);
-                let i = ((x - PANEL_PAD - 6.0) / slot).floor();
-                return (i >= 0.0 && (i as usize) < shown)
-                    .then(|| Target::Session(view.sessions[i as usize].id.clone()));
-            }
             // Subagent rows belong to their session's block.
+            let st = self.style();
             let mut top = PANEL_PAD;
             for s in &view.sessions {
-                let h = session_h(s);
+                let h = st.session_h(s);
                 if y >= top && y < top + h {
                     return Some(Target::Session(s.id.clone()));
                 }
@@ -1001,15 +1010,15 @@ impl Core {
     }
 }
 
-fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &StripParts, t: f32, mut st: Style) {
+fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &StripParts, t: f32, mut st: Style) {
     if sessions.is_empty() && parts.countdown.is_none() {
-        p.ring(w / 2.0, cy, 2.5, 1.1, p.pal.faint.a(0.8));
+        p.ring(w / 2.0, mid, 2.5, 1.1, p.pal.faint.a(0.8));
         return;
     }
     let mut x = STRIP_PAD;
     let dot_x = |i: usize| STRIP_PAD + st.dot / 2.0 + i as f32 * (st.dot + st.gap);
-    let news = critters::news(&sessions[..parts.shown], st.now).map(|i| (i, dot_x(i)));
-    st.scene.news = news;
+    let cy = mid + st.low;
+    st.scene.news = critters::news(&sessions[..parts.shown], st.now).map(|i| (i, dot_x(i), cy));
     for (i, s) in sessions[..parts.shown].iter().enumerate() {
         let cx = x + st.dot / 2.0;
         draw_dot(p, cx, cy, i, s, t, &st);
@@ -1020,6 +1029,7 @@ fn draw_strip(p: &mut Painter, w: f32, cy: f32, sessions: &[Session], parts: &St
     if parts.shown > 0 {
         x += GAP - st.gap;
     }
+    let cy = mid;
     if parts.more > 0 {
         x += p.text(&format!("+{}", parts.more), x, cy + 4.0, LABEL_SIZE, true, p.pal.subtle) + GAP;
     }
@@ -1182,9 +1192,12 @@ fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) 
 }
 
 /// One compact subagent row centered on `cy`, text starting at `x`.
-fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, now: u64, t: f32) {
+fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: f32, st: &Style) {
+    let now = st.now;
     let dx = x - 8.0;
-    if a.running() {
+    if a.running() && st.critters {
+        critters::draw_duckling(p, dx, cy, t);
+    } else if a.running() {
         p.ring(dx, cy, 3.0, 1.2, p.pal.working.a(0.22));
         p.arc(dx, cy, 3.0, t * std::f32::consts::TAU * 0.8, 2.0, 1.2, p.pal.working);
     } else {
@@ -1305,9 +1318,8 @@ fn draw_pill(
         return;
     }
     let mut x = PAD + st.dot / 2.0;
-    st.scene.news = critters::news(sessions, st.now).map(|i| (i, x + i as f32 * (st.dot + st.gap)));
-    // Ears and feelers reach up, so critters stand a little low.
-    let cy = if st.critters { h / 2.0 + 1.0 } else { h / 2.0 };
+    let cy = h / 2.0 + st.low;
+    st.scene.news = critters::news(sessions, st.now).map(|i| (i, x + i as f32 * (st.dot + st.gap), cy));
     for (i, s) in sessions.iter().enumerate() {
         draw_dot(p, x, cy, i, s, t, &st);
         draw_satellites(p, x, cy, st.dot / 2.0, s.running_subagents(), t);
@@ -1380,9 +1392,11 @@ fn draw_panel(
     mut st: Style,
 ) {
     let now = st.now;
-    let pointer = st.scene.pointer;
-    // Row critters look straight ahead; the ones in the den follow the pointer.
-    st.scene = Scene::default();
+    let news = critters::news(sessions, now);
+    st.scene.news = news.map(|i| {
+        let above: f32 = sessions[..i].iter().map(|s| st.session_h(s)).sum();
+        (i, st.row_x, PANEL_PAD + above + st.row_y())
+    });
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(p.pal.background.a(0.95)), Some((p.pal.text.a(0.12), 1.0)));
     if sessions.is_empty() {
         p.text("No agent sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
@@ -1390,16 +1404,25 @@ fn draw_panel(
     let mut next = PANEL_PAD;
     for (i, s) in sessions.iter().enumerate() {
         let top = next;
-        let block = session_h(s);
+        let block = st.session_h(s);
         next += block;
         if hit == Some(&Target::Session(s.id.clone())) {
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
-        draw_dot(p, DOT_X, top + ROW_H / 2.0, i, s, t, &st);
+        let dot_y = top + st.row_y();
+        let mut dot_r = DOT / 2.0;
+        if st.critters {
+            dot_r = CRITTER_ROW_R;
+            let c = status_color(&p.pal, s.status);
+            critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
+            critters::draw_say(p, st.row_x + 2.0, dot_y - dot_r - 9.0, s, now, t);
+        } else {
+            draw_dot(p, st.row_x, dot_y, i, s, t, &st);
+        }
 
-        let x = 30.0;
+        let x = st.text_x;
         let right = w - 12.0;
-        let (l1, l2) = (top + 16.0, top + 30.5);
+        let (l1, l2) = (top + st.lead() + 16.0, top + st.lead() + 30.5);
         let time = ago(now.saturating_sub(s.since));
         let tw = p.fonts.measure(&time, 10.5, false);
         p.text(&time, right - tw, l1, 10.5, false, p.pal.faint);
@@ -1441,7 +1464,7 @@ fn draw_panel(
         let info = info_lines(s);
         let lines = info + subs.len() + usize::from(more > 0);
         let sx = x + 10.0;
-        let line_y = |j: usize| top + SUB_TOP + (j as f32 + 0.5) * SUB_H;
+        let line_y = |j: usize| top + st.sub_top() + (j as f32 + 0.5) * SUB_H;
         let mut j = 0;
         if s.task_progress().is_some() {
             draw_tasks(p, sx, line_y(j), right, s);
@@ -1452,12 +1475,12 @@ fn draw_panel(
         }
         if lines > 0 {
             // Faint guide from the session dot down to its last subagent row.
-            let y0 = top + ROW_H / 2.0 + st.dot / 2.0 + 3.0;
-            let y1 = top + SUB_TOP + (lines as f32 - 0.5) * SUB_H;
-            p.rrect(DOT_X - 0.5, y0, 1.0, y1 - y0, 0.5, Some(p.pal.text.a(0.10)), None);
+            let y0 = dot_y + dot_r + 3.0;
+            let y1 = top + st.sub_top() + (lines as f32 - 0.5) * SUB_H;
+            p.rrect(st.row_x - 0.5, y0, 1.0, y1 - y0, 0.5, Some(p.pal.text.a(0.10)), None);
         }
         for (k, a) in subs.iter().enumerate() {
-            draw_subagent(p, sx, line_y(info + k), right, a, now, t);
+            draw_subagent(p, sx, line_y(info + k), right, a, t, &st);
         }
         if more > 0 {
             let cy = line_y(info + subs.len());
@@ -1465,55 +1488,12 @@ fn draw_panel(
         }
     }
     let foot = h - PANEL_PAD - FOOT_H;
-    if st.critters && !sessions.is_empty() {
-        st.scene.pointer = pointer;
-        draw_den(p, w, foot - DEN_H, sessions, hit, t, st);
-    }
     p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
     draw_limit_row(p, w - COG_HIT, foot, lv);
     draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
 }
 
 /// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
-/// The critters at home: larger than in the pill, with a name below. The one under the pointer
-/// tells its mood and how full its context is.
-fn draw_den(p: &mut Painter, w: f32, top: f32, sessions: &[Session], hit: Option<&Target>, t: f32, mut st: Style) {
-    let (shown, slot) = den_slots(sessions.len());
-    let sessions = &sessions[..shown];
-    let ground = top + DEN_GROUND;
-    let x0 = PANEL_PAD + 6.0;
-    p.rrect(x0, top + 2.0, w - 2.0 * x0, DEN_H - 5.0, 7.0, Some(p.pal.text.a(0.045)), None);
-    p.rrect(x0 + 8.0, ground, w - 2.0 * x0 - 16.0, 1.0, 0.5, Some(p.pal.text.a(0.10)), None);
-    st.scene.news = critters::news(sessions, st.now).map(|i| (i, den_x(i, slot)));
-    let cy = ground - DEN_R;
-    for (i, s) in sessions.iter().enumerate() {
-        let cx = den_x(i, slot);
-        p.rrect(cx - 9.0, ground - 0.5, 18.0, 2.5, 1.25, Some(p.pal.background.a(0.6)), None);
-        let room = ((slot / 2.0 - DEN_R - 1.0) / 7.0).max(0.0) as usize;
-        critters::draw_ducklings(p, cx - DEN_R - 5.0, ground, s.running_subagents().min(room).min(3), t);
-        let c = status_color(&p.pal, s.status);
-        critters::draw(p, cx, cy, DEN_R, i, s, c, st.now, t, &st.scene);
-        critters::draw_say(p, cx + 2.0, cy - DEN_R - 9.0, s, st.now, t);
-    }
-    let base = ground + 11.5;
-    let told = sessions.iter().find(|s| st.scene.pointer.is_some_and(|(_, y)| y >= top) && hit == Some(&Target::Session(s.id.clone())));
-    if let Some(s) = told {
-        let mut line = format!("{} · {}", s.project(), s.pet.mood(st.now).label());
-        if let Some(c) = s.pet.context {
-            line += &format!(" · context {c}%");
-        }
-        let line = p.fonts.fit(&line, 10.0, false, w - 2.0 * x0 - 16.0);
-        let lw = p.fonts.measure(&line, 10.0, false);
-        p.text(&line, (w - lw) / 2.0, base, 10.0, false, p.pal.text);
-    } else {
-        for (i, s) in sessions.iter().enumerate() {
-            let name = p.fonts.fit(&s.project(), 9.5, false, slot - 6.0);
-            let nw = p.fonts.measure(&name, 9.5, false);
-            p.text(&name, den_x(i, slot) - nw / 2.0, base, 9.5, false, p.pal.faint);
-        }
-    }
-}
-
 fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
     if hover {
         p.circle(cx, cy, 9.5, p.pal.text.a(0.09));
@@ -1635,38 +1615,44 @@ mod tests {
     }
 
     #[test]
-    fn critters_grow_the_pill_and_panel() {
+    fn critters_grow_the_pill() {
         let mut core = pill_core(3);
         let plain = core.desired_size();
-        core.expanded = true;
-        let plain_panel = core.desired_size();
         core.cfg.critters = true;
-        assert_eq!(core.desired_size(), (plain_panel.0, plain_panel.1 + DEN_H as u32));
-        core.expanded = false;
         let (w, h) = core.desired_size();
         assert!(w > plain.0 && h == CRITTER_PILL_H as u32);
         // Each critter is hit at its own center.
         for i in 0..3 {
             let x = PAD + CRITTER_DOT / 2.0 + i as f32 * (CRITTER_DOT + CRITTER_GAP);
-            assert_eq!(hit_id(&core, x as f64, 15.0), Some(format!("s{i}")));
+            assert_eq!(hit_id(&core, x as f64, 17.0), Some(format!("s{i}")));
         }
     }
 
     #[test]
-    fn den_critters_are_hit_and_rows_still_are() {
-        let mut core = pill_core(8);
-        core.cfg.critters = true;
+    fn critter_rows_are_taller_and_hit_where_drawn() {
+        let mut core = pill_core(3);
         core.expanded = true;
-        let foot = core.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
-        let (shown, slot) = den_slots(8);
-        assert_eq!(shown, DEN_MAX);
-        for i in 0..shown {
-            assert_eq!(hit_id(&core, den_x(i, slot) as f64, (foot - 20.0) as f64), Some(format!("s{i}")));
+        let plain = core.desired_size().1;
+        core.cfg.critters = true;
+        assert_eq!(core.desired_size().1, plain + 3 * (CRITTER_ROW_H - ROW_H) as u32);
+        for i in 0..3 {
+            let y = PANEL_PAD + (i as f32 + 0.5) * CRITTER_ROW_H;
+            assert_eq!(hit_id(&core, CRITTER_ROW_X as f64, y as f64), Some(format!("s{i}")));
         }
-        assert_eq!(hit_id(&core, 2.0, (foot - 20.0) as f64), None);
-        assert_eq!(hit_id(&core, 50.0, (PANEL_PAD + 5.0) as f64), Some("s0".into()));
-        // The last row ends where the den starts.
-        assert_eq!(hit_id(&core, 50.0, (foot - DEN_H - 1.0) as f64), Some("s7".into()));
+    }
+
+    #[test]
+    fn strip_critters_fit_a_menu_bar() {
+        let mut core = bar_core(2);
+        core.cfg.critters = true;
+        for i in 0..2 {
+            let x = STRIP_PAD + STRIP_CRITTER / 2.0 + i as f32 * (STRIP_CRITTER + CRITTER_GAP);
+            assert_eq!(hit_id(&core, x as f64, 11.0), Some(format!("s{i}")));
+        }
+        // Feet and the task bar below them stay inside a 22 px bar.
+        let below = STRIP_CRITTER / 2.0 + 1.8 + 1.6;
+        assert!(11.0 + STRIP_CRITTER_LOW + below <= 22.0);
+        assert_eq!(core.strip_size(22.0).1, 22);
     }
 
     #[test]

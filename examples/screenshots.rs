@@ -535,7 +535,7 @@ fn shapes_sheet() {
     sheet.save_png("target/shapes-1x.png").unwrap();
 }
 
-/// Critters in the panel with their den, and the pill in every state.
+/// Critters in the panel, and the pill in every state.
 fn critters() {
     let cfg = || Config { critters: true, ..Config::default() };
     let shapes = [Shape::Circle, Shape::Triangle, Shape::Heart, Shape::Hourglass];
@@ -551,11 +551,18 @@ fn critters() {
     let mut core = Core::demo(cfg(), dress(busy()));
     core.demo_pose(true, None, None, 0.4);
     let (pw, ph) = core.desired_size();
-    let (px, py) = (pw as f32 * 0.65, ph as f32 - 66.0);
+    let (px, py) = (pw as f32 - 34.0, ph as f32 * 0.45);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
     let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px + 6.0, y + py + 6.0);
     save_png(&scene, "critters.png");
+
+    // A 22 px menu bar with critters, up close.
+    let mut core = Core::demo(cfg(), dress(busy()));
+    core.demo_pose(false, None, None, 0.3);
+    core.set_bar(true);
+    let (sw, sh) = core.strip_size(22.0);
+    core.render_strip(sw, sh, 6.0, false).unwrap().save_png("target/critters-bar.png").unwrap();
 
     // Every critter in every state, at 2x and 1x, for checking legibility.
     let rows = [

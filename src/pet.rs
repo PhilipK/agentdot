@@ -20,16 +20,6 @@ pub enum Mood {
     Grumpy,
 }
 
-impl Mood {
-    pub fn label(self) -> &'static str {
-        match self {
-            Mood::Cheerful => "cheerful",
-            Mood::Content => "content",
-            Mood::Grumpy => "grumpy",
-        }
-    }
-}
-
 /// Something that happened to a session, as its critter takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
