@@ -522,7 +522,7 @@ impl Core {
             .min_by_key(|s| (!s.status.is_urgent(), s.since))
             .map(|s| s.id.clone());
         if let Some(s) = pick.and_then(|id| self.state.sessions.get_mut(&id)) {
-            s.seen = true;
+            s.mark_seen();
             focus::focus(s.origin.clone());
             self.changed();
         }
@@ -566,7 +566,7 @@ impl Core {
         match button {
             Button::Left => {
                 if let Some(s) = self.state.sessions.get_mut(&id) {
-                    s.seen = true;
+                    s.mark_seen();
                     focus::focus(s.origin.clone());
                 }
             }

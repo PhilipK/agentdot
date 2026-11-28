@@ -72,8 +72,8 @@ with a progress pie, `2/5`, and the task in progress, or the next one up. The li
 turns until every task is done. When auto mode's classifier refuses a call, a red line names it
 and the verdict (`Denied 2× · Bash · terraform apply · Production Deploy`); Claude carries on
 without it, so the dot keeps its status and only gets the badge. Denials clear with the next
-prompt. Compacting shows its own dot and returns to the previous state afterwards, without a
-sound.
+prompt, or when you click the finished session (or jump to it). Compacting shows its own dot
+and returns to the previous state afterwards, without a sound.
 
 ## Usage limits
 

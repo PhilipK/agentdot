@@ -259,6 +259,14 @@ impl Session {
         self.shape.unwrap_or(Shape::Circle)
     }
 
+    /// The user opened this session. Once its turn is over, its denials have been looked at too.
+    pub fn mark_seen(&mut self) {
+        self.seen = true;
+        if self.status != Status::Working {
+            self.denials.clear();
+        }
+    }
+
     pub fn running_subagents(&self) -> usize {
         self.subagents.iter().filter(|a| a.running()).count()
     }
@@ -1237,6 +1245,20 @@ mod tests {
         assert_eq!(st.sessions["s1"].denials.len(), 1);
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 5);
         assert!(st.sessions["s1"].denials.is_empty());
+    }
+
+    #[test]
+    fn denials_clear_once_finished_turn_is_seen() {
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+        ev(&mut st, "PermissionDenied", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"}}), 2);
+        // Looking while the turn still runs keeps them: more may come.
+        st.sessions.get_mut("s1").unwrap().mark_seen();
+        assert_eq!(st.sessions["s1"].denials.len(), 1);
+        ev(&mut st, "Stop", json!({}), 3);
+        st.sessions.get_mut("s1").unwrap().mark_seen();
+        let s1 = &st.sessions["s1"];
+        assert!(s1.seen && s1.denials.is_empty());
     }
 
     fn post(tool: &str, input: Value, response: Value) -> Value {
