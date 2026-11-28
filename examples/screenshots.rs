@@ -495,7 +495,8 @@ fn shapes_sheet() {
                 .enumerate()
                 .map(|(i, &sh)| shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh))
                 .collect();
-            Core::demo(Config::default(), state(sessions, None))
+            let cfg = Config { session_shapes: true, ..Config::default() };
+            Core::demo(cfg, state(sessions, None))
         })
         .collect();
     let pill_w = cores[0].desired_size().0 as f32;

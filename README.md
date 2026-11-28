@@ -45,11 +45,11 @@ Each session is one round dot. Its color and motion tell its status:
 
 ### Optional: a shape per session
 
-With several sessions open, agentdot can draw each one as its own shape (one of 15) instead of a
-circle, so two sessions in the same repo are easy to tell apart. Colors and motion mean the same
-as above. A session gets a shape no other running session has when it starts, and a new one after
-`/clear`; resuming keeps it. Set `session_shapes` to `false` in the [config](#config) to keep
-every session a plain round dot.
+Every session is a plain round dot by default. With several sessions open, agentdot can instead
+draw each one as its own shape (one of 15), so two sessions in the same repo are easy to tell
+apart. Turn it on in the [settings](#settings) window, or set `session_shapes` to `true` in the
+[config](#config). Colors and motion mean the same as above. A session gets a shape no other
+running session has when it starts, and a new one after `/clear`; resuming keeps it.
 
 <p align="center">
   <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
@@ -290,7 +290,7 @@ shows it and saves nothing until it is fixed.
   "auto_hide_linger_secs": 25,
   "show_session_limit": true,
   "session_limit_levels": true,
-  "session_shapes": true,
+  "session_shapes": false,
   "menu_bar": true,
   "colors": {
     "background": "#11111b",

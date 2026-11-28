@@ -72,7 +72,7 @@ impl Default for Config {
             auto_hide_linger_secs: 25,
             show_session_limit: true,
             session_limit_levels: true,
-            session_shapes: true,
+            session_shapes: false,
             menu_bar: true,
             colors: Palette::default(),
         }
@@ -140,11 +140,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn session_shapes_default_on() {
+    fn session_shapes_default_off() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
-        assert!(cfg.session_shapes);
-        let cfg: Config = serde_json::from_str(r#"{"session_shapes": false}"#).unwrap();
         assert!(!cfg.session_shapes);
+        let cfg: Config = serde_json::from_str(r#"{"session_shapes": true}"#).unwrap();
+        assert!(cfg.session_shapes);
     }
 
     #[test]

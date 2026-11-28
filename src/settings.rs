@@ -452,8 +452,8 @@ mod tests {
         let mut m = model();
         assert_eq!(m.apply(Hit::Toggle(Item::SoundDone)), Some(Change::Config("sound_done", Value::Bool(true))));
         assert!(m.cfg.sound_done);
-        assert_eq!(m.apply(Hit::Toggle(Item::Shapes)), Some(Change::Config("session_shapes", Value::Bool(false))));
-        assert!(!m.cfg.session_shapes);
+        assert_eq!(m.apply(Hit::Toggle(Item::Shapes)), Some(Change::Config("session_shapes", Value::Bool(true))));
+        assert!(m.cfg.session_shapes);
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
         assert!(m.muted);
         assert_eq!(m.apply(Hit::Toggle(Item::AutoHide)), Some(Change::AutoHide(true)));
