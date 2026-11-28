@@ -60,19 +60,31 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    fn info(pid: u32) -> Option<(u32, String)> {
-        let mut bi: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let n = unsafe {
-            libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut bi as *mut libc::proc_bsdinfo).cast(), size)
-        };
-        if n != size {
-            return None;
-        }
-        // pbi_name holds the longer name; pbi_comm is cut at 16 bytes.
-        let field = if bi.pbi_name[0] != 0 { &bi.pbi_name[..] } else { &bi.pbi_comm[..] };
+    fn name(field: &[libc::c_char]) -> String {
         let bytes: Vec<u8> = field.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
-        Some((bi.pbi_ppid, String::from_utf8_lossy(&bytes).into_owned()))
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// One fixed size `proc_pidinfo` record.
+    fn pidinfo<T>(pid: u32, flavor: libc::c_int) -> Option<T> {
+        let mut rec = std::mem::MaybeUninit::<T>::zeroed();
+        let size = std::mem::size_of::<T>() as libc::c_int;
+        let n = unsafe { libc::proc_pidinfo(pid as libc::c_int, flavor, 0, rec.as_mut_ptr().cast(), size) };
+        // The callers only ask for plain C structs, for which any bytes are a valid value.
+        (n == size).then(|| unsafe { rec.assume_init() })
+    }
+
+    /// Parent pid and name.
+    pub(super) fn info(pid: u32) -> Option<(u32, String)> {
+        if let Some(bi) = pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) {
+            // pbi_name holds the longer name; pbi_comm is cut at 16 bytes.
+            let field = if bi.pbi_name[0] != 0 { &bi.pbi_name[..] } else { &bi.pbi_comm[..] };
+            return Some((bi.pbi_ppid, name(field)));
+        }
+        // The full record is refused for other users' processes, such as the root owned `login`
+        // between iTerm2 and its shells. The short one is open to everyone.
+        let bi = pidinfo::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO)?;
+        Some((bi.pbsi_ppid, name(&bi.pbsi_comm)))
     }
 
     pub fn ancestors(max: usize) -> Vec<(u32, String)> {
@@ -151,5 +163,14 @@ mod imp {
             CloseHandle(h);
             ok && code == STILL_ACTIVE as u32
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn reads_root_owned_process() {
+        let (ppid, name) = super::imp::info(1).unwrap();
+        assert_eq!((ppid, name.as_str()), (0, "launchd"));
     }
 }

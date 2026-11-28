@@ -319,36 +319,58 @@ mod imp {
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
 
     /// NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps.
     const ACTIVATE: usize = 1 | 2;
 
+    const ITERM_BUNDLE_ID: &str = "com.googlecode.iterm2";
+
     /// Activate the app (terminal, editor) that owns the nearest ancestor process. Picks the
-    /// app, not the exact window or tab; kitty remote control covers tabs.
+    /// app, not the exact window or tab; `select_tab` covers those where it can.
     pub fn activate(origin: &Origin) -> Result<(), String> {
         autoreleasepool(|_| {
-            for &pid in &origin.ancestors {
-                let app: Option<Retained<AnyObject>> = unsafe {
-                    msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32]
-                };
-                let Some(app) = app else { continue };
-                let ok: bool = unsafe { msg_send![&*app, activateWithOptions: ACTIVATE] };
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                let active: bool = unsafe { msg_send![&*app, isActive] };
-                if !active {
-                    // macOS 14+ may refuse activation from a background app; LaunchServices doesn't.
-                    let url: Option<Retained<AnyObject>> = unsafe { msg_send![&*app, bundleURL] };
-                    let path: Option<Retained<AnyObject>> = url.and_then(|u| unsafe { msg_send![&*u, path] });
-                    if let Some(path) = path {
-                        let c: *const std::ffi::c_char = unsafe { msg_send![&*path, UTF8String] };
-                        let path = unsafe { std::ffi::CStr::from_ptr(c) }.to_string_lossy().into_owned();
-                        let _ = std::process::Command::new("open").args(["-a", &path]).status();
-                    }
-                }
-                return if ok || active { Ok(()) } else { Err(format!("could not activate pid {pid}")) };
-            }
-            Err("no ancestor is an app".into())
+            let app = origin.ancestors.iter().find_map(|&pid| app_by_pid(pid));
+            // Only a fallback: an app started from an iTerm2 shell, such as an editor, hands
+            // ITERM_SESSION_ID on to the sessions in its own terminal.
+            let app = app.or_else(|| origin.iterm_session_id.as_ref().and_then(|_| app_by_bundle_id(ITERM_BUNDLE_ID)));
+            let app = app.ok_or("no ancestor is an app")?;
+            raise(&app)
         })
+    }
+
+    fn app_by_pid(pid: u32) -> Option<Retained<AnyObject>> {
+        unsafe { msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32] }
+    }
+
+    fn app_by_bundle_id(id: &str) -> Option<Retained<AnyObject>> {
+        let id = NSString::from_str(id);
+        unsafe {
+            let apps: Retained<AnyObject> =
+                msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+            msg_send![&*apps, firstObject]
+        }
+    }
+
+    fn raise(app: &AnyObject) -> Result<(), String> {
+        let ok: bool = unsafe { msg_send![app, activateWithOptions: ACTIVATE] };
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let active: bool = unsafe { msg_send![app, isActive] };
+        if !active {
+            // macOS 14+ may refuse activation from a background app; LaunchServices doesn't.
+            let url: Option<Retained<AnyObject>> = unsafe { msg_send![app, bundleURL] };
+            let path: Option<Retained<AnyObject>> = url.and_then(|u| unsafe { msg_send![&*u, path] });
+            if let Some(path) = path {
+                let c: *const std::ffi::c_char = unsafe { msg_send![&*path, UTF8String] };
+                let path = unsafe { std::ffi::CStr::from_ptr(c) }.to_string_lossy().into_owned();
+                let _ = std::process::Command::new("open").args(["-a", &path]).status();
+            }
+        }
+        if ok || active {
+            return Ok(());
+        }
+        let pid: i32 = unsafe { msg_send![app, processIdentifier] };
+        Err(format!("could not activate pid {pid}"))
     }
 }
 
