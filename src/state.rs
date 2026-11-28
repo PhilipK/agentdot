@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::critters::Critter;
 use crate::limits::{Hit, Limits};
 use crate::pet::{Book, Moment, Pet};
 use crate::shapes::{self, Shape};
@@ -262,6 +263,9 @@ pub struct Session {
     /// Its critter's mood and belly.
     #[serde(default)]
     pub pet: Pet,
+    /// Its species and accessory, once critters are on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critter: Option<Critter>,
 }
 
 impl Session {
@@ -588,6 +592,7 @@ impl State {
             shape: kept_shape,
             quiet_since: None,
             pet: kept.map(|k| k.pet).unwrap_or_default(),
+            critter: None,
         });
         // The new shape avoids the one it had.
         if new_job || self.sessions[&id].shape.is_none() {

@@ -4,12 +4,13 @@
 
 use crate::autohide;
 use crate::config::Config;
-use crate::critters::{self, Scene};
+use crate::critters::{self, Accessory, Critter, Scene, Species};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
 use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
+use crate::repo::Repo;
 use crate::shapes::{self, Shape};
 use crate::state::{Agent, Alert, Denial, Session, State, Status, Subagent};
 use std::collections::HashMap;
@@ -278,7 +279,7 @@ struct View<'a> {
 impl Core {
     pub fn new(cfg: Config) -> Core {
         let auto_hide = autohide::load(&autohide_path()).unwrap_or(cfg.auto_hide);
-        Core {
+        let mut core = Core {
             auto_hide,
             muted: crate::sound::load_muted(&mute_path()),
             flash: None,
@@ -302,7 +303,9 @@ impl Core {
             watch_config: true,
             config_mtime: config_mtime(),
             press: None,
-        }
+        };
+        core.adopt(true);
+        core
     }
 
     /// A core over a made up state that touches no files, for `examples/screenshots.rs`.
@@ -531,6 +534,7 @@ impl Core {
                 if let Some(alert) = self.state.apply(*hook) {
                     self.on_alert(alert);
                 }
+                self.adopt(false);
                 self.changed();
             }
             Request::Toggle => {
@@ -583,7 +587,45 @@ impl Core {
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
+        self.adopt(true);
         self.changed();
+    }
+
+    /// Give sessions without one their critter: the species of their repository, and an accessory
+    /// when another session already has that species. With `all`, check the others against the
+    /// config too, in case their repository's species changed.
+    fn adopt(&mut self, all: bool) {
+        if !self.cfg.critters {
+            return;
+        }
+        let todo: Vec<String> = self
+            .state
+            .ordered()
+            .into_iter()
+            .filter(|s| all || s.critter.is_none())
+            .map(|s| s.id.clone())
+            .collect();
+        let before = self.state.book.clone();
+        for id in todo {
+            let State { sessions, book, .. } = &mut self.state;
+            let others: Vec<Critter> =
+                sessions.values().filter(|o| o.id != id).filter_map(|o| o.critter.clone()).collect();
+            let Some(sess) = sessions.get_mut(&id) else { continue };
+            // Where it started counts, not where it went since.
+            let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
+            let repo = Repo::of(std::path::Path::new(dir));
+            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &s)| s);
+            let running: Vec<Species> = others.iter().map(|o| o.species).collect();
+            let species = picked.unwrap_or_else(|| book.species_for(&repo.key, &running, ipc::now_ms()));
+            if sess.critter.as_ref().is_some_and(|c| c.species == species) {
+                continue;
+            }
+            let worn: Vec<Accessory> = others.iter().filter(|o| o.species == species).map(|o| o.accessory).collect();
+            sess.critter = Some(Critter { repo: repo.key, species, accessory: Accessory::pick(&worn) });
+        }
+        if self.watch_config && self.state.book != before {
+            self.state.book.save();
+        }
     }
 
     fn changed(&mut self) {
@@ -1581,6 +1623,7 @@ mod tests {
             shape: None,
             quiet_since: None,
             pet: Default::default(),
+            critter: None,
         }
     }
 
@@ -1639,6 +1682,36 @@ mod tests {
             let y = PANEL_PAD + (i as f32 + 0.5) * CRITTER_ROW_H;
             assert_eq!(hit_id(&core, CRITTER_ROW_X as f64, y as f64), Some(format!("s{i}")));
         }
+    }
+
+    #[test]
+    fn sessions_of_a_repo_share_a_species() {
+        let mut core = pill_core(4);
+        core.cfg.critters = true;
+        for (id, cwd) in [("s0", "/nowhere/app"), ("s1", "/nowhere/app"), ("s2", "/nowhere/web"), ("s3", "/nowhere/app")] {
+            core.state.sessions.get_mut(id).unwrap().cwd = cwd.into();
+        }
+        core.adopt(false);
+        let of = |core: &Core, id: &str| core.state.sessions[id].critter.clone().unwrap();
+        assert_eq!(of(&core, "s0").species, of(&core, "s1").species);
+        assert_ne!(of(&core, "s0").species, of(&core, "s2").species);
+        let worn = ["s0", "s1", "s3"].map(|id| of(&core, id).accessory);
+        assert_eq!(worn, [Accessory::Plain, Accessory::Scarf, Accessory::Bow]);
+        assert_eq!(of(&core, "s2").accessory, Accessory::Plain);
+        // Moving elsewhere changes nothing.
+        let was = of(&core, "s0");
+        core.state.sessions.get_mut("s0").unwrap().cwd = "/nowhere/web".into();
+        core.adopt(true);
+        assert_eq!(of(&core, "s0"), was);
+        // The config wins, and dropping it again brings back the repository's own species.
+        let other = Species::all().find(|&s| s != was.species && s != of(&core, "s2").species).unwrap();
+        core.cfg.repo_critters.insert("App".into(), other);
+        core.adopt(true);
+        assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).species), [other; 3]);
+        assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).accessory), worn);
+        core.cfg.repo_critters.clear();
+        core.adopt(true);
+        assert_eq!(of(&core, "s1").species, was.species);
     }
 
     #[test]

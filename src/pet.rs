@@ -1,7 +1,9 @@
-//! What a session's critter remembers: its mood, and how full its belly is. Purely for show; the
-//! mood never changes what a status looks like, and drifts back to content on its own.
+//! What critters remember: each session's mood and how full its belly is, and which species each
+//! repository has. Purely for show; the mood never changes what a status looks like, and drifts
+//! back to content on its own.
 
-use crate::shapes::Shape;
+use crate::critters::Species;
+use crate::shapes::{self, Shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -105,13 +107,25 @@ pub struct Kept {
     pub saved: u64,
 }
 
-/// Critters by session id, so a resumed session gets its own back.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Book(BTreeMap<String, Kept>);
+/// A repository's species.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Home {
+    pub species: Species,
+    /// Unix millis a session last started there.
+    pub seen: u64,
+}
 
-/// Critters kept; the longest untouched ones go first.
+/// Critters by session id, so a resumed session gets its own back, and species by `Repo::key`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Book {
+    sessions: BTreeMap<String, Kept>,
+    repos: BTreeMap<String, Home>,
+}
+
+/// Critters and repositories kept; the longest untouched ones go first.
 const BOOK_MAX: usize = 200;
+const REPOS_MAX: usize = 500;
 
 impl Book {
     pub fn path() -> PathBuf {
@@ -136,7 +150,7 @@ impl Book {
     }
 
     pub fn get(&self, id: &str) -> Option<Kept> {
-        self.0.get(id).copied()
+        self.sessions.get(id).copied()
     }
 
     /// Write a critter down. Returns true when that changed anything worth saving.
@@ -144,15 +158,35 @@ impl Book {
         let same = |k: &Kept| {
             (k.shape, k.pet.cheer, k.pet.at, k.pet.context) == (shape, pet.cheer, pet.at, pet.context)
         };
-        if self.0.get(id).is_some_and(same) {
+        if self.sessions.get(id).is_some_and(same) {
             return false;
         }
-        self.0.insert(id.to_string(), Kept { shape, pet, saved: now });
-        while self.0.len() > BOOK_MAX {
-            let Some(oldest) = self.0.iter().min_by_key(|(_, k)| k.saved).map(|(id, _)| id.clone()) else { break };
-            self.0.remove(&oldest);
+        self.sessions.insert(id.to_string(), Kept { shape, pet, saved: now });
+        while self.sessions.len() > BOOK_MAX {
+            let Some(oldest) = self.sessions.iter().min_by_key(|(_, k)| k.saved).map(|(id, _)| id.clone()) else { break };
+            self.sessions.remove(&oldest);
         }
         true
+    }
+
+    /// The species of a repository. A new one gets a species that the fewest others have,
+    /// preferably none of the `running` ones, and keeps it.
+    pub fn species_for(&mut self, repo: &str, running: &[Species], now: u64) -> Species {
+        if let Some(home) = self.repos.get_mut(repo) {
+            home.seen = now;
+            return home.species;
+        }
+        let others = |s: Species| self.repos.values().filter(|h| h.species == s).count();
+        let rank = |s: Species| (others(s), running.contains(&s));
+        let best = Species::all().map(rank).min().unwrap_or_default();
+        let free: Vec<Species> = Species::all().filter(|&s| rank(s) == best).collect();
+        let species = free[(shapes::seed(repo, 0) % free.len() as u64) as usize];
+        self.repos.insert(repo.to_string(), Home { species, seen: now });
+        while self.repos.len() > REPOS_MAX {
+            let Some(oldest) = self.repos.iter().min_by_key(|(_, h)| h.seen).map(|(r, _)| r.clone()) else { break };
+            self.repos.remove(&oldest);
+        }
+        species
     }
 }
 
@@ -206,6 +240,35 @@ mod tests {
     }
 
     #[test]
+    fn repos_get_their_own_species_for_good() {
+        let mut b = Book::default();
+        let first = b.species_for("/src/a", &[], 1);
+        assert_eq!(b.species_for("/src/a", &[first], 2), first);
+        // All different until the cast runs out.
+        let n = Species::all().count();
+        let got: std::collections::HashSet<Species> =
+            (1..n).map(|i| b.species_for(&format!("/src/{i}"), &[], 3)).chain([first]).collect();
+        assert_eq!(got.len(), n);
+        // Then shared, but not with one that is running.
+        for i in 0..n - 1 {
+            assert_ne!(b.clone().species_for(&format!("/more/{i}"), &[first], 4), first);
+        }
+        let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back.clone().species_for("/src/a", &[], 5), first);
+    }
+
+    #[test]
+    fn repos_are_capped_by_last_use() {
+        let mut b = Book::default();
+        b.species_for("/old", &[], 1);
+        for i in 0..REPOS_MAX {
+            b.species_for(&format!("/r{i}"), &[], 2 + i as u64);
+        }
+        assert_eq!(b.repos.len(), REPOS_MAX);
+        assert!(!b.repos.contains_key("/old"));
+    }
+
+    #[test]
     fn book_keeps_changes_and_caps() {
         let mut b = Book::default();
         let pet = Pet::default();
@@ -215,7 +278,7 @@ mod tests {
         for i in 0..BOOK_MAX {
             b.keep(&format!("n{i}"), None, pet, 10 + i as u64);
         }
-        assert_eq!(b.0.len(), BOOK_MAX);
+        assert_eq!(b.sessions.len(), BOOK_MAX);
         assert_eq!(b.get("a"), None);
         let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
         assert_eq!(back, b);

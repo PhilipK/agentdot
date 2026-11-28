@@ -59,12 +59,29 @@ running session has when it starts, and a new one after `/clear`; resuming keeps
 ### Optional: critters
 
 Set `critters` to `true` (or flip it in the [settings](#settings) window) and every session becomes
-a small creature, one of 15, in a larger pill and panel. Colors and fill mean the same as above; the
+a small creature in a larger pill and panel. Colors and fill mean the same as above; the
 rest is for company.
 
 <p align="center">
   <img src="docs/critters.png" alt="panel with critters: one reading with two ducklings, one asking, one finished, one asleep" width="520">
 </p>
+
+* **One species per repository:** each repository gets one of 32 the first time a session runs there
+  and keeps it, worktrees included. Outside git the folder counts. It is fixed when the session
+  starts, so a later `cd` changes nothing. With more than 32 repositories some share.
+* **Siblings:** a second session of the same species wears a scarf, the third a bow, the fourth
+  glasses.
+
+<p align="center">
+  <img src="docs/critter-cast.png" alt="all 32 species by name, and a cat plain, with a scarf, a bow and glasses" width="608">
+</p>
+
+To pick species yourself, name repositories by folder, by the name in their origin URL, or by full
+path (the rest keep choosing on their own):
+
+```json
+"repo_critters": { "agentdot": "ghost", "webapp": "cat" }
+```
 
 * They hatch from an egg, read while working, hop when a turn finishes, knock twice when they have a
   question, slump when a turn fails and sleep while idle. When something happens to one, the others
@@ -78,8 +95,8 @@ rest is for company.
   a critter up; failed turns and auto mode denials do the opposite. It drifts back to content within
   a couple of hours, slow answers cost nothing, and running into the usage limit is not held against
   anyone.
-* Moods are kept in `critters.json` next to the config, for the last 200 sessions, so a resumed
-  session gets its own critter back. `/clear` hatches a new one.
+* Species, and the moods of the last 200 sessions, are kept in `critters.json` next to the config, so
+  a resumed session gets its mood back. `/clear` hatches a fresh one of the same species.
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
@@ -260,7 +277,8 @@ Cmd-drag the item to move it; the spot is remembered.
 When the menu bar is out of sight (a fullscreen app, or "Automatically hide and show the menu
 bar"), the corner pill takes over until it comes back, so fullscreen video and games still show
 it. On a notched MacBook, an item that does not fit next to the notch is hidden by macOS, and the
-corner pill should show instead. Set `menu_bar` to `false` to always use the corner.
+corner pill should show instead. Set `menu_bar` to `false` (or turn off Menu bar in the settings) to
+float the pill on screen as on Linux, at full size and draggable.
 
 ## Commands
 
@@ -336,6 +354,7 @@ shows it and saves nothing until it is fixed.
   "session_limit_levels": true,
   "session_shapes": false,
   "critters": false,
+  "repo_critters": {},
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {
@@ -359,7 +378,7 @@ color the session dots (purple, green, orange and red in the table above); `atte
 colors the question border and label, `error` the limit countdown. The usage ring and bar go
 `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
 with `session_limit_levels` off. `text`, `subtle` and
-`faint` are the panel's text shades, `faint` also the idle dot. A malformed color makes the whole
+`faint` are the panel's text shades, `faint` also the idle dot. A malformed color or an unknown critter name makes the whole
 config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
 until the file is fixed, with the reason in the daemon log.
 

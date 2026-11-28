@@ -1,10 +1,12 @@
-//! Sessions drawn as small creatures. Each session shape maps to its own body; status decides
-//! color, fill and pose, so the meaning reads the same as with plain dots.
+//! Sessions drawn as small creatures. The repository decides the species, an accessory tells
+//! sessions of one species apart, and status decides color, fill and pose, so the meaning reads
+//! the same as with plain dots.
 
 use crate::pet::Mood;
 use crate::render::{Painter, Rgba};
 use crate::shapes::{self, Shape};
 use crate::state::{Session, Status};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Path, PathBuilder, Rect};
 
@@ -29,25 +31,115 @@ enum Topper {
     Horns,
 }
 
-/// The creature a session shape turns into. Shapes that can hold a face stay what they are.
-fn body(shape: Shape) -> (Base, Topper) {
-    match shape {
-        Shape::Circle => (Base::Round, Topper::Bare),
-        Shape::Square => (Base::Square, Topper::Bare),
-        Shape::Diamond => (Base::Round, Topper::Ears),
-        Shape::Triangle => (Base::Square, Topper::Ears),
-        Shape::TriangleDown => (Base::Ghost, Topper::Horns),
-        Shape::Arrow => (Base::Round, Topper::Antenna),
-        Shape::Cross => (Base::Square, Topper::Antenna),
-        Shape::Star => (Base::Star, Topper::Bare),
-        Shape::Plus => (Base::Round, Topper::Sprout),
-        Shape::Heart => (Base::Heart, Topper::Bare),
-        Shape::Crescent => (Base::Ghost, Topper::Bare),
-        Shape::Teardrop => (Base::Drop, Topper::Bare),
-        Shape::Hourglass => (Base::Wide, Topper::Bunny),
-        Shape::Bolt => (Base::Wide, Topper::Antenna),
-        Shape::Capsule => (Base::Wide, Topper::Bare),
+/// Every species by the name `repo_critters` uses. Toppers only go on bodies that can carry them.
+const CAST: [(&str, Base, Topper); 32] = [
+    ("blob", Base::Round, Topper::Bare),
+    ("cat", Base::Round, Topper::Ears),
+    ("bunny", Base::Round, Topper::Bunny),
+    ("alien", Base::Round, Topper::Antenna),
+    ("sprout", Base::Round, Topper::Sprout),
+    ("imp", Base::Round, Topper::Horns),
+    ("block", Base::Square, Topper::Bare),
+    ("fox", Base::Square, Topper::Ears),
+    ("hare", Base::Square, Topper::Bunny),
+    ("robot", Base::Square, Topper::Antenna),
+    ("planter", Base::Square, Topper::Sprout),
+    ("bull", Base::Square, Topper::Horns),
+    ("bun", Base::Wide, Topper::Bare),
+    ("lynx", Base::Wide, Topper::Ears),
+    ("hopper", Base::Wide, Topper::Bunny),
+    ("bug", Base::Wide, Topper::Antenna),
+    ("radish", Base::Wide, Topper::Sprout),
+    ("ox", Base::Wide, Topper::Horns),
+    ("ghost", Base::Ghost, Topper::Bare),
+    ("bat", Base::Ghost, Topper::Ears),
+    ("phantom", Base::Ghost, Topper::Bunny),
+    ("jelly", Base::Ghost, Topper::Antenna),
+    ("spirit", Base::Ghost, Topper::Sprout),
+    ("demon", Base::Ghost, Topper::Horns),
+    ("heart", Base::Heart, Topper::Bare),
+    ("kitty", Base::Heart, Topper::Ears),
+    ("honey", Base::Heart, Topper::Bunny),
+    ("devil", Base::Heart, Topper::Horns),
+    ("star", Base::Star, Topper::Bare),
+    ("starfruit", Base::Star, Topper::Sprout),
+    ("drop", Base::Drop, Topper::Bare),
+    ("seed", Base::Drop, Topper::Sprout),
+];
+
+/// One of the cast; stored by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Species(u8);
+
+impl Species {
+    pub fn all() -> impl Iterator<Item = Species> {
+        (0..CAST.len() as u8).map(Species)
     }
+
+    pub fn by_name(name: &str) -> Option<Species> {
+        Species::all().find(|s| s.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    pub fn name(self) -> &'static str {
+        CAST[self.0 as usize].0
+    }
+
+    fn body(self) -> (Base, Topper) {
+        let (_, base, topper) = CAST[self.0 as usize];
+        (base, topper)
+    }
+}
+
+impl Serialize for Species {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for Species {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Species::by_name(&name).ok_or_else(|| {
+            let known: Vec<&str> = Species::all().map(Species::name).collect();
+            serde::de::Error::custom(format!("unknown critter \"{name}\", use one of: {}", known.join(", ")))
+        })
+    }
+}
+
+/// Tells sessions of the same species apart. The first one goes without.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Accessory {
+    #[default]
+    Plain,
+    Scarf,
+    Bow,
+    Glasses,
+}
+
+impl Accessory {
+    pub const ALL: [Accessory; 4] = [Accessory::Plain, Accessory::Scarf, Accessory::Bow, Accessory::Glasses];
+
+    /// The first of the least worn ones.
+    pub fn pick(worn: &[Accessory]) -> Accessory {
+        let count = |a: Accessory| worn.iter().filter(|&&w| w == a).count();
+        Accessory::ALL.into_iter().min_by_key(|&a| count(a)).unwrap_or_default()
+    }
+}
+
+/// The creature a session is, fixed when it starts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Critter {
+    /// `Repo::key` of the repository it started in.
+    pub repo: String,
+    pub species: Species,
+    #[serde(default)]
+    pub accessory: Accessory,
+}
+
+/// Stand in until a session has its critter: one by its shape.
+fn stand_in(shape: Shape) -> Species {
+    let i = shapes::ALL.iter().position(|&s| s == shape).unwrap_or(0);
+    Species((i * 2) as u8)
 }
 
 /// Outline in unit space, y down.
@@ -371,7 +463,7 @@ fn draw_topper(p: &mut Painter, pl: &Place, topper: Topper, c: Rgba) {
                 fill(p, pl.poly(&horn, true), c);
             }
             Topper::Sprout => {
-                stroke(p, pl.poly(&[(0.0, -0.85), (0.0, -1.1)], false), w, c);
+                stroke(p, pl.poly(&[(0.0, -0.7), (0.0, -1.1)], false), w, c);
                 fill(p, pl.oval(0.24 * d, -1.22, 0.24, 0.14), c);
             }
             Topper::Antenna if d > 0.0 => {
@@ -488,7 +580,9 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
         look(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
     }
-    let (base, topper) = body(s.shape());
+    let critter = s.critter.as_ref();
+    let (base, topper) = critter.map_or_else(|| stand_in(s.shape()), |c| c.species).body();
+    let accessory = critter.map(|c| c.accessory).unwrap_or_default();
     let pl = Place {
         cx: cx + pose.dx * r,
         cy: cy + pose.dy * r,
@@ -548,9 +642,61 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     // A full belly pushes the face up, where there is head left above it.
     let push = if matches!(base, Base::Heart | Base::Ghost | Base::Star) { 0.06 } else { 0.2 };
     let (fx, fy) = pl.at(0.0, fy - push * full);
+    if accessory == Accessory::Scarf {
+        draw_scarf(p, &pl, base, solid);
+    }
     draw_eyes(p, fx, fy, r, gap, &pose, ink);
     if r >= 9.0 {
         draw_mouth(p, fx, fy + r * 0.38, r, pose.mouth, ink);
+    }
+    match accessory {
+        Accessory::Bow => draw_bow(p, &pl, base, solid),
+        Accessory::Glasses => draw_glasses(p, fx, fy, r, gap, ink),
+        Accessory::Plain | Accessory::Scarf => {}
+    }
+}
+
+/// Blue means no status. Deep on filled bodies, light on hollow ones.
+fn cloth(solid: bool) -> Rgba {
+    if solid { Rgba::hex(0x1e66f5) } else { Rgba::hex(0x89b4fa) }
+}
+
+fn draw_scarf(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+    // Height on the body, and half the body's width there.
+    let (y, w) = match base {
+        Base::Round => (0.6, 0.68),
+        Base::Square => (0.58, 0.84),
+        Base::Heart => (0.42, 0.54),
+        Base::Drop => (0.78, 0.6),
+        Base::Star => (0.58, 0.56),
+        Base::Ghost => (0.5, 0.86),
+        Base::Wide => (0.52, 0.8),
+    };
+    let c = cloth(solid);
+    let band: Vec<(f32, f32)> = (-4..=4).map(|i| i as f32 / 4.0).map(|u| (u * w, y + 0.08 * (1.0 - u * u))).collect();
+    stroke(p, pl.poly(&band, false), pl.r * 0.2, c);
+    stroke(p, pl.poly(&[(w * 0.55, y + 0.05), (w * 0.72, y + 0.36)], false), pl.r * 0.2, c);
+}
+
+fn draw_bow(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+    let (x, y) = match base {
+        Base::Star => (0.68, -0.36),
+        Base::Drop => (0.32, -0.42),
+        Base::Wide => (0.56, -0.62),
+        _ => (0.54, -0.68),
+    };
+    let c = cloth(solid);
+    for d in [-1.0f32, 1.0] {
+        fill(p, pl.poly(&[(x, y), (x + 0.42 * d, y - 0.3), (x + 0.42 * d, y + 0.3)], true), c);
+    }
+    fill(p, pl.oval(x, y, 0.15, 0.15), c);
+}
+
+fn draw_glasses(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, c: Rgba) {
+    let w = (r * 0.1).max(0.8);
+    let rim = r * (gap - 0.04).min(0.32);
+    for d in [-1.0, 1.0] {
+        p.ring(x + d * r * gap, y, rim, w, c);
     }
 }
 
@@ -604,15 +750,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_shape_has_its_own_body() {
-        let set: std::collections::HashSet<_> = shapes::ALL.iter().map(|&s| body(s)).collect();
-        assert_eq!(set.len(), shapes::ALL.len());
+    fn the_cast_has_distinct_names_and_bodies() {
+        let names: std::collections::HashSet<_> = Species::all().map(Species::name).collect();
+        let bodies: std::collections::HashSet<_> = Species::all().map(Species::body).collect();
+        assert_eq!((names.len(), bodies.len()), (CAST.len(), CAST.len()));
+        assert!(shapes::ALL.iter().all(|&s| (stand_in(s).0 as usize) < CAST.len()));
+    }
+
+    #[test]
+    fn species_go_by_name() {
+        let ghost = Species::by_name(" Ghost").unwrap();
+        assert_eq!(serde_json::to_string(&ghost).unwrap(), "\"ghost\"");
+        assert_eq!(serde_json::from_str::<Species>("\"ghost\"").unwrap(), ghost);
+        let err = serde_json::from_str::<Species>("\"gohst\"").unwrap_err().to_string();
+        assert!(err.contains("gohst") && err.contains("starfruit"), "{err}");
+    }
+
+    #[test]
+    fn accessories_go_round() {
+        use Accessory::*;
+        assert_eq!(Accessory::pick(&[]), Plain);
+        assert_eq!(Accessory::pick(&[Plain]), Scarf);
+        assert_eq!(Accessory::pick(&[Plain, Bow]), Scarf);
+        assert_eq!(Accessory::pick(&[Scarf]), Plain);
+        assert_eq!(Accessory::pick(&Accessory::ALL), Plain);
     }
 
     #[test]
     fn outlines_fit_a_dot() {
-        for s in shapes::ALL {
-            for (x, y) in outline(body(s).0) {
+        for s in Species::all() {
+            for (x, y) in outline(s.body().0) {
                 assert!(x.abs() <= 1.1 && y.abs() <= 1.1, "{s:?} {x} {y}");
             }
         }

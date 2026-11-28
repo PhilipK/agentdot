@@ -83,9 +83,9 @@ impl Item {
             Item::HideWhenEmpty => "No pill at all while idle",
             Item::Opacity => "The collapsed pill",
             Item::Corner => "Pick one, or drag the pill anywhere",
-            Item::MenuBar => "Dots in the menu bar, the corner while it hides",
+            Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Shapes => "Its own shape per session, not dots",
-            Item::Critters => "Sessions as small creatures with moods",
+            Item::Critters => "Small creatures, one kind per repository",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }

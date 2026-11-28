@@ -1,3 +1,4 @@
+use crate::critters::Species;
 use crate::render::Palette;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,6 +100,9 @@ pub struct Config {
     pub session_shapes: bool,
     /// Draw sessions as small creatures with a mood and a belly.
     pub critters: bool,
+    /// Species picked for repositories, by folder name, origin name or full path. The rest get
+    /// one on their own.
+    pub repo_critters: std::collections::BTreeMap<String, Species>,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
     pub menu_bar: bool,
@@ -126,6 +130,7 @@ impl Default for Config {
             session_limit_levels: true,
             session_shapes: false,
             critters: false,
+            repo_critters: Default::default(),
             menu_bar: true,
             stuck_after_mins: 10,
             colors: Palette::default(),
@@ -219,6 +224,13 @@ mod tests {
         assert!(!cfg.critters);
         let cfg: Config = serde_json::from_str(r#"{"critters": true}"#).unwrap();
         assert!(cfg.critters);
+    }
+
+    #[test]
+    fn repo_critters_by_name() {
+        let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"agentdot": "ghost"}}"#).unwrap();
+        assert_eq!(cfg.repo_critters["agentdot"].name(), "ghost");
+        assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"agentdot": "gohst"}}"#).is_err());
     }
 
     #[test]

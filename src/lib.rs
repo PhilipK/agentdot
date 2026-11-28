@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod pet;
 pub mod proc;
 pub mod render;
+pub mod repo;
 pub mod settings;
 mod settings_window;
 pub mod shapes;

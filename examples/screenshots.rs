@@ -3,6 +3,7 @@
 //!     cargo run --release --example screenshots
 
 use agentdot::config::Config;
+use agentdot::critters::{self, Accessory, Critter, Scene, Species};
 use agentdot::ipc::now_ms;
 use agentdot::limits::{Hit, Window};
 use agentdot::overlay::Core;
@@ -52,6 +53,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         shape: None,
         quiet_since: None,
         pet: Pet::default(),
+        critter: None,
     }
 }
 
@@ -536,12 +538,12 @@ fn shapes_sheet() {
 }
 
 /// Critters in the panel, and the pill in every state.
-fn critters() {
+fn critter_panel() {
     let cfg = || Config { critters: true, ..Config::default() };
-    let shapes = [Shape::Circle, Shape::Triangle, Shape::Heart, Shape::Hourglass];
+    let species = ["alien", "fox", "heart", "hopper"];
     let dress = |mut st: State| {
         for (i, s) in st.sessions.values_mut().enumerate() {
-            s.shape = Some(shapes[i % shapes.len()]);
+            s.critter = Some(critter(species[i % species.len()], Accessory::Plain));
             s.pet.context = Some([62, 34, 88, 12][i % 4]);
         }
         st
@@ -564,21 +566,23 @@ fn critters() {
     let (sw, sh) = core.strip_size(22.0);
     core.render_strip(sw, sh, 6.0, false).unwrap().save_png("target/critters-bar.png").unwrap();
 
-    // Every critter in every state, at 2x and 1x, for checking legibility.
+    // Every body with every accessory in every state, for checking legibility.
     let rows = [
-        (Status::Idle, true), (Status::Working, true), (Status::Done, false), (Status::Done, true),
-        (Status::NeedsInput, true), (Status::Error, true),
+        (Status::Idle, true), (Status::Working, true), (Status::Done, false), (Status::NeedsInput, true), (Status::Error, true),
     ];
-    for scale in [1.0f32, 2.0, 5.0] {
+    let bodies = ["cat", "robot", "bug", "ghost", "devil", "starfruit", "seed"];
+    for scale in [1.0f32, 4.0] {
         let pills: Vec<Pixmap> = rows
             .iter()
             .map(|&(status, seen)| {
-                let sessions = ALL
+                let sessions = bodies
                     .iter()
+                    .flat_map(|b| Accessory::ALL[1..].iter().map(move |&a| (b, a)))
                     .enumerate()
-                    .map(|(i, &sh)| {
-                        let mut s = shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh);
-                        s.pet.context = Some((i * 7) as u8);
+                    .map(|(i, (b, a))| {
+                        let mut s = session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen);
+                        s.critter = Some(critter(b, a));
+                        s.pet.context = Some((i * 4) as u8);
                         s
                     })
                     .collect();
@@ -595,8 +599,44 @@ fn critters() {
             let y = 4 + i as i32 * step as i32;
             sheet.draw_pixmap(4, y, pill.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         }
-        sheet.save_png(format!("target/critters-{scale}x.png")).unwrap();
+        sheet.save_png(format!("target/accessories-{scale}x.png")).unwrap();
     }
+}
+
+fn critter(species: &str, accessory: Accessory) -> Critter {
+    Critter { repo: String::new(), species: Species::by_name(species).unwrap(), accessory }
+}
+
+/// Every species with its name, and the accessories that tell siblings apart.
+fn cast() {
+    let (cols, cell_w, cell_h) = (8, 74.0, 66.0);
+    let all: Vec<(String, Critter)> =
+        Species::all().map(|sp| (sp.name().to_string(), critter(sp.name(), Accessory::Plain))).collect();
+    let siblings = [(Accessory::Plain, "first"), (Accessory::Scarf, "second"), (Accessory::Bow, "third"), (Accessory::Glasses, "fourth")];
+    let rows = all.len().div_ceil(cols);
+    let (w, h) = (cols as f32 * cell_w + 16.0, (rows + 1) as f32 * cell_h + 30.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    let pal = Palette::default();
+    let looks = [(Status::Done, pal.done), (Status::Working, pal.working), (Status::NeedsInput, pal.attention), (Status::Done, pal.done)];
+    let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal };
+    let mut put = |x: f32, y: f32, caption: &str, crit: &Critter, look: (Status, Rgba)| {
+        let mut s = session("cast", "p", "Demo", look.0, "x", 20_000, true);
+        s.critter = Some(crit.clone());
+        s.seen = look.0 != Status::Done;
+        critters::draw(&mut p, x, y, 13.0, 0, &s, look.1, now_ms(), 0.4, &Scene::default());
+        let tw = p.fonts.measure(caption, 11.0, false);
+        p.text(caption, x - tw / 2.0, y + 32.0, 11.0, false, SUBTLE);
+    };
+    for (i, (name, crit)) in all.iter().enumerate() {
+        let (col, row) = (i % cols, i / cols);
+        put(8.0 + (col as f32 + 0.5) * cell_w, 34.0 + row as f32 * cell_h, name, crit, looks[0]);
+    }
+    let y = 34.0 + rows as f32 * cell_h + 14.0;
+    for (k, &(a, caption)) in siblings.iter().enumerate() {
+        put(8.0 + (k as f32 * 2.0 + 1.0) * cell_w, y, caption, &critter("cat", a), looks[k]);
+    }
+    save_png(&scene, "critter-cast.png");
 }
 
 fn backdrop_plain(w: f32, h: f32) -> Pixmap {
@@ -684,7 +724,8 @@ fn main() {
     settings_window();
     states();
     shapes_sheet();
-    critters();
+    critter_panel();
+    cast();
     limits();
     panel();
     menubar();
