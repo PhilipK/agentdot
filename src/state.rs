@@ -437,7 +437,14 @@ pub struct State {
     /// Plan usage, shared by all sessions of the account.
     #[serde(default)]
     pub limits: Limits,
+    /// Shapes of sessions that just ended, with when. `/clear` ends a session and starts one
+    /// under a new id, which should not get the old shape back.
+    #[serde(skip)]
+    released: Vec<(Shape, u64)>,
 }
+
+/// How long an ended session's shape stays off limits for a new one.
+const RELEASE_MS: u64 = 10_000;
 
 /// How long after a rate limit failure to keep looking for its reset time.
 const LIMIT_CHECK_MS: u64 = 30_000;
@@ -516,7 +523,9 @@ impl State {
         let now = msg.ts;
 
         if event == "SessionEnd" {
-            self.sessions.remove(&id);
+            if let Some(shape) = self.sessions.remove(&id).and_then(|s| s.shape) {
+                self.released.push((shape, now));
+            }
             return None;
         }
 
@@ -544,11 +553,13 @@ impl State {
         // A new job (startup, /clear) gets a new shape, avoiding the one it had.
         let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
         if new_job || self.sessions[&id].shape.is_none() {
+            self.released.retain(|&(_, at)| now.saturating_sub(at) < RELEASE_MS);
             let in_use: Vec<Shape> = self
                 .sessions
                 .values()
                 .filter(|o| o.id != id || new_job)
                 .filter_map(|o| o.shape)
+                .chain(self.released.iter().filter(|_| new_job).map(|&(shape, _)| shape))
                 .collect();
             let shape = shapes::pick(&in_use, shapes::seed(&id, now));
             self.sessions.get_mut(&id).expect("just inserted").shape = Some(shape);
@@ -1316,6 +1327,19 @@ mod tests {
         ev(&mut st, "SessionStart", json!({"source": "clear"}), 4);
         let after = st.sessions["s1"].shape;
         assert!(after.is_some() && after != first);
+    }
+
+    #[test]
+    fn clear_with_new_session_id_avoids_old_shape() {
+        // /clear ends the old session and starts one with a new id.
+        for i in 0..60u64 {
+            let mut st = State::default();
+            ev_in(&mut st, "old", "SessionStart", json!({"source": "startup"}), i);
+            let old = st.sessions["old"].shape;
+            ev_in(&mut st, "old", "SessionEnd", json!({"reason": "clear"}), 1_000 + i);
+            ev_in(&mut st, &format!("new{i}"), "SessionStart", json!({"source": "clear"}), 1_100 + i);
+            assert_ne!(st.sessions[&format!("new{i}")].shape, old, "run {i}");
+        }
     }
 
     #[test]

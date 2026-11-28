@@ -11,8 +11,8 @@ pub enum Shape {
     Diamond,
     Triangle,
     TriangleDown,
-    Pentagon,
-    Hexagon,
+    Arrow,
+    Cross,
     Star,
     Plus,
     Heart,
@@ -29,8 +29,8 @@ pub const ALL: [Shape; 15] = [
     Shape::Diamond,
     Shape::Triangle,
     Shape::TriangleDown,
-    Shape::Pentagon,
-    Shape::Hexagon,
+    Shape::Arrow,
+    Shape::Cross,
     Shape::Star,
     Shape::Plus,
     Shape::Heart,
@@ -123,12 +123,25 @@ pub fn path(shape: Shape, cx: f32, cy: f32, r: f32) -> Path {
     let up = -FRAC_PI_2;
     match shape {
         Shape::Circle => unreachable!(),
-        Shape::Square => u.polygon(4, 0.8 * 2f32.sqrt(), PI / 4.0),
+        Shape::Square => u.polygon(4, 0.86 * 2f32.sqrt(), PI / 4.0),
         Shape::Diamond => u.polygon(4, 1.0, up),
         Shape::Triangle => u.points(&[(0.0, -0.95), (0.98, 0.75), (-0.98, 0.75)]),
         Shape::TriangleDown => u.points(&[(0.0, 0.95), (-0.98, -0.75), (0.98, -0.75)]),
-        Shape::Pentagon => u.polygon(5, 0.98, up),
-        Shape::Hexagon => u.polygon(6, 0.95, up),
+        Shape::Arrow => u.points(&[
+            (0.0, -0.95), (0.95, 0.0), (0.34, 0.0), (0.34, 0.92), (-0.34, 0.92), (-0.34, 0.0), (-0.95, 0.0),
+        ]),
+        Shape::Cross => {
+            // The plus turned 45 degrees.
+            let (w, e) = (0.3f32, 0.95f32);
+            let pts = [
+                (-w, -e), (w, -e), (w, -w), (e, -w), (e, w), (w, w),
+                (w, e), (-w, e), (-w, w), (-e, w), (-e, -w), (-w, -w),
+            ];
+            let k = std::f32::consts::FRAC_1_SQRT_2;
+            for (x, y) in pts {
+                u.point((x - y) * k, (x + y) * k);
+            }
+        }
         Shape::Star => {
             for i in 0..10 {
                 let a = up + PI * i as f32 / 5.0;
@@ -180,13 +193,48 @@ pub fn path(shape: Shape, cx: f32, cy: f32, r: f32) -> Path {
     u.finish()
 }
 
-/// Length of an outline, counting curves by their control polygon (a little long, which is
-/// fine for spacing a dash).
+/// Length of an outline, curves measured by sampling.
 pub fn outline_len(path: &Path) -> f32 {
-    let pts = path.points();
-    let mut len: f32 = pts.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt()).sum();
-    if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
-        len += ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt();
+    use tiny_skia::PathSegment;
+    use tiny_skia::Point;
+    let dist = |a: Point, b: Point| ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+    let sampled = |from: Point, at: &dyn Fn(f32) -> Point| {
+        let mut prev = from;
+        (1..=16).fold(0.0, |acc, i| {
+            let p = at(i as f32 / 16.0);
+            let d = dist(prev, p);
+            prev = p;
+            acc + d
+        })
+    };
+    let (mut len, mut cur, mut start) = (0.0, Point::zero(), Point::zero());
+    for seg in path.segments() {
+        match seg {
+            PathSegment::MoveTo(p) => (cur, start) = (p, p),
+            PathSegment::LineTo(p) => {
+                len += dist(cur, p);
+                cur = p;
+            }
+            PathSegment::QuadTo(c, p) => {
+                len += sampled(cur, &|t| {
+                    let u = 1.0 - t;
+                    Point::from_xy(u * u * cur.x + 2.0 * u * t * c.x + t * t * p.x, u * u * cur.y + 2.0 * u * t * c.y + t * t * p.y)
+                });
+                cur = p;
+            }
+            PathSegment::CubicTo(c1, c2, p) => {
+                len += sampled(cur, &|t| {
+                    let u = 1.0 - t;
+                    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    Point::from_xy(a * cur.x + b * c1.x + c * c2.x + d * p.x, a * cur.y + b * c1.y + c * c2.y + d * p.y)
+                });
+                cur = p;
+            }
+            PathSegment::Close => {
+                len += dist(cur, start);
+                cur = start;
+            }
+        }
     }
     len
 }
@@ -228,7 +276,43 @@ mod tests {
     #[test]
     fn square_outline_len() {
         let len = outline_len(&path(Shape::Square, 0.0, 0.0, 5.0));
-        assert!((len - 32.0).abs() < 0.01, "{len}");
+        assert!((len - 34.4).abs() < 0.01, "{len}");
+    }
+
+    #[test]
+    fn curved_outline_len() {
+        let len = outline_len(&path(Shape::Circle, 0.0, 0.0, 5.0));
+        let true_len = std::f32::consts::TAU * 4.5;
+        assert!((len / true_len - 1.0).abs() < 0.01, "{len} vs {true_len}");
+    }
+
+    /// Pairs above 0.86 overlap read as the same blob at 1x (circle vs hexagon was 0.91);
+    /// circle vs square or diamond sit near 0.82 and still read apart by their corners.
+    /// Alpha mask of a filled shape drawn at 1x as the pill draws it (11px dot).
+    fn mask(shape: Shape) -> Vec<f32> {
+        let mut pix = tiny_skia::Pixmap::new(16, 16).unwrap();
+        let paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+        let p = path(shape, 8.0, 8.0, 5.2);
+        pix.fill_path(&p, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+        pix.data().chunks(4).map(|px| px[3] as f32 / 255.0).collect()
+    }
+
+    #[test]
+    fn filled_shapes_differ_at_1x() {
+        let masks: Vec<(Shape, Vec<f32>)> = ALL.iter().map(|&s| (s, mask(s))).collect();
+        let mut worst = (0.0, Shape::Circle, Shape::Circle);
+        for (i, (a, ma)) in masks.iter().enumerate() {
+            for (b, mb) in &masks[i + 1..] {
+                let inter: f32 = ma.iter().zip(mb).map(|(x, y)| x.min(*y)).sum();
+                let union: f32 = ma.iter().zip(mb).map(|(x, y)| x.max(*y)).sum();
+                let iou = inter / union;
+                if iou > worst.0 {
+                    worst = (iou, *a, *b);
+                }
+            }
+        }
+        eprintln!("most alike: {worst:?}");
+        assert!(worst.0 < 0.86, "{worst:?}");
     }
 
     #[test]

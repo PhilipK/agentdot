@@ -146,7 +146,7 @@ fn busy_at(stage: u8) -> State {
     let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
     infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
     let web = shaped(web, Shape::Triangle);
-    let (api, docs, infra) = (shaped(api, Shape::Diamond), shaped(docs, Shape::Star), shaped(infra, Shape::Hexagon));
+    let (api, docs, infra) = (shaped(api, Shape::Diamond), shaped(docs, Shape::Star), shaped(infra, Shape::Cross));
     state(vec![web, api, docs, infra], Some(63.0))
 }
 
@@ -412,12 +412,12 @@ fn states() {
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let cases: Vec<(&str, Session, f32)> = vec![
         ("working", shaped(working, Shape::Triangle), 0.30),
-        ("subagents", shaped(agents, Shape::Hexagon), 0.30),
+        ("subagents", shaped(agents, Shape::Cross), 0.30),
         ("your move", shaped(base(Status::Done, "Done", false), Shape::Star), 0.0),
         ("question", shaped(base(Status::NeedsInput, "Allow?", false), Shape::Diamond), 0.22),
         ("failed", shaped(base(Status::Error, "Failed", false), Shape::Heart), 0.22),
         ("idle", shaped(base(Status::Idle, "Ready", false), Shape::Square), 0.0),
-        ("compacting", shaped(compacting, Shape::Pentagon), 0.35),
+        ("compacting", shaped(compacting, Shape::Arrow), 0.35),
         ("task list 2/5", shaped(tasked, Shape::Bolt), 0.30),
         ("auto mode denied", shaped(denied, Shape::Plus), 0.30),
     ];
@@ -515,6 +515,21 @@ fn shapes_sheet() {
         p.text(caption, 12.0, top + 15.0, 11.0, false, SUBTLE);
     }
     save_png(&scene, "shapes.png");
+    // The same pills at 1x, stacked, for checking legibility at the size most desktops use.
+    let pills: Vec<Pixmap> = cores
+        .iter_mut()
+        .map(|core| {
+            let (w, h) = core.desired_size();
+            core.render(w, h, 1.0).unwrap()
+        })
+        .collect();
+    let mut sheet = Pixmap::new(pills[0].width() + 8, pills.len() as u32 * 26 + 4).unwrap();
+    sheet.fill(c(0x1e1e2e, 1.0));
+    for (i, pill) in pills.iter().enumerate() {
+        let paint = tiny_skia::PixmapPaint::default();
+        sheet.draw_pixmap(4, 4 + i as i32 * 26, pill.as_ref(), &paint, Transform::identity(), None);
+    }
+    sheet.save_png("target/shapes-1x.png").unwrap();
 }
 
 fn backdrop_plain(w: f32, h: f32) -> Pixmap {
