@@ -7,6 +7,7 @@ use glance::ipc::now_ms;
 use glance::limits::{Hit, Window};
 use glance::overlay::Core;
 use glance::render::{Fonts, Painter, Palette, Rgba};
+use glance::settings::{self, Model};
 use glance::shapes::{Shape, ALL};
 use glance::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
@@ -548,8 +549,38 @@ fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     pix
 }
 
+/// The settings window in a plain frame, as `glance settings` or the panel's cog opens it.
+fn settings_window() {
+    let (ww, wh) = (settings::W, settings::height());
+    let bar = 30.0;
+    let (w, h) = (ww + 40.0, wh + bar + 40.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    let pal = Palette::default();
+    {
+        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal };
+        // Window frame and title bar.
+        p.rrect(19.0, 19.0, ww + 2.0, wh + bar + 2.0, 9.0, Some(Rgba::hex(0x181825)), Some((TEXT.a(0.12), 1.0)));
+        let title = "glance settings";
+        let tw = p.fonts.measure(title, 12.0, true);
+        p.text(title, 20.0 + (ww - tw) / 2.0, 20.0 + bar / 2.0 + 4.0, 12.0, true, SUBTLE);
+        for (i, hex) in [0xf38ba8, 0xf9e2af, 0xa6e3a1].into_iter().enumerate() {
+            p.circle(36.0 + i as f32 * 18.0, 20.0 + bar / 2.0, 5.5, Rgba::hex(hex).a(0.8));
+        }
+    }
+    let mut cfg = Config::default();
+    cfg.sound_done = true;
+    let model = Model { cfg, auto_hide: false, muted: false, error: None };
+    let mut win = Pixmap::new((ww * SCALE) as u32, (wh * SCALE) as u32).unwrap();
+    let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal };
+    settings::draw(&mut p, &model, None, ww, wh);
+    place(&mut scene, &win, 20.0, 20.0 + bar);
+    save_png(&scene, "settings.png");
+}
+
 fn main() {
     std::fs::create_dir_all("docs").unwrap();
+    settings_window();
     states();
     shapes_sheet();
     limits();

@@ -59,11 +59,30 @@ pub struct App {
     /// Size we last asked for.
     requested: (u32, u32),
     scale: i32,
+    /// Corner and margin the surface is anchored with, to follow config reloads.
+    placed: (Corner, i32),
+}
+
+fn place(layer: &LayerSurface, corner: Corner, m: i32) {
+    let anchor = match corner {
+        Corner::TopRight => Anchor::TOP | Anchor::RIGHT,
+        Corner::TopLeft => Anchor::TOP | Anchor::LEFT,
+        Corner::BottomRight => Anchor::BOTTOM | Anchor::RIGHT,
+        Corner::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
+    };
+    layer.set_anchor(anchor);
+    layer.set_margin(m, m, m, m);
 }
 
 impl App {
     /// Ask for a new size when the content changed shape, then paint if needed.
     fn update(&mut self) {
+        let placed = (self.core.cfg.corner, self.core.cfg.margin);
+        if placed != self.placed {
+            self.placed = placed;
+            place(&self.layer, placed.0, placed.1);
+            self.layer.commit();
+        }
         let want = self.core.desired_size();
         if want != self.requested {
             self.requested = want;
@@ -122,15 +141,8 @@ pub fn run() -> Result<(), String> {
 
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("glance"), None);
-    let m = cfg.margin;
-    let anchor = match cfg.corner {
-        Corner::TopRight => Anchor::TOP | Anchor::RIGHT,
-        Corner::TopLeft => Anchor::TOP | Anchor::LEFT,
-        Corner::BottomRight => Anchor::BOTTOM | Anchor::RIGHT,
-        Corner::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
-    };
-    layer.set_anchor(anchor);
-    layer.set_margin(m, m, m, m);
+    let placed = (cfg.corner, cfg.margin);
+    place(&layer, placed.0, placed.1);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
     layer.set_exclusive_zone(-1);
 
@@ -150,6 +162,7 @@ pub fn run() -> Result<(), String> {
         size: (0, 0),
         requested: (0, 0),
         scale: 1,
+        placed,
     };
     app.update();
 

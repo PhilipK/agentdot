@@ -23,6 +23,8 @@ pub enum Request {
     Mute,
     /// Plan usage from `glance statusline`.
     Limits(crate::limits::Update),
+    /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
+    Reload,
     /// Stop the daemon.
     Quit,
 }

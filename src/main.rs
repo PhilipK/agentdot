@@ -11,6 +11,7 @@ usage:
   glance jump       focus the terminal of the session that most needs you
   glance autohide   toggle auto hide: show only when a session needs you
   glance mute       mute or unmute all sounds
+  glance settings   open the settings window (also the cog in the panel)
   glance quit       stop the overlay
   glance install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
   glance uninstall  remove both again";
@@ -35,6 +36,7 @@ fn main() {
         }
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
+        "settings" => glance::run_settings(),
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),

@@ -55,7 +55,7 @@ every session a plain round dot.
 
 Hover the pill to expand it: project, session title, current tool or last answer, and time in
 that state. Left click a row to jump to its terminal window; right click to dismiss it until its
-status changes.
+status changes. The cog at the bottom right opens the [settings](#settings) window.
 
 <p align="center">
   <img src="docs/panel.png" alt="expanded panel listing four sessions with subagents and plan usage" width="500">
@@ -208,6 +208,7 @@ glance toggle     # expand/collapse the panel; bind to a global shortcut
 glance jump       # focus the session that most needs you; bind to a global shortcut
 glance autohide   # toggle auto hide mode; bind to a global shortcut
 glance mute       # mute or unmute all sounds; bind to a global shortcut
+glance settings   # open the settings window (same as the cog in the panel)
 glance quit       # stop the daemon
 ```
 
@@ -238,6 +239,20 @@ Set either to `false` in the config to drop it; `volume` sets the loudness.
 `glance mute` silences all sounds at runtime and flashes "sound off"; run it again for
 "sound on" plus a sample sound. Muting survives daemon restarts (kept in `glance-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
+
+## Settings
+
+Click the cog in the expanded panel (or run `glance settings`) for a settings window with every
+option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, session shapes
+and the usage ring. Changes apply right away, no restart. They are written to the config file
+below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
+`glance mute` and `glance autohide`. Colors and the margin are only in the file; "Open
+config.json" opens it in your default editor. While the file has a syntax error the window
+shows it and saves nothing until it is fixed.
+
+<p align="center">
+  <img src="docs/settings.png" alt="settings window with toggles for sounds, visibility and look" width="420">
+</p>
 
 ## Config
 
@@ -283,8 +298,9 @@ config fall back to defaults, with the reason in the daemon log.
 
 `corner` is one of `top-right`, `top-left`, `bottom-right`, `bottom-left`. On Windows and macOS
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
-Restart the daemon after editing: `systemctl --user restart glance` on Linux, `glance quit` and
-log in again or rerun `glance install` elsewhere.
+Changes made in the settings window apply at once. After editing the file by hand, restart the
+daemon: `systemctl --user restart glance` on Linux, `glance quit` and log in again or rerun
+`glance install` elsewhere.
 
 ## Screenshots
 

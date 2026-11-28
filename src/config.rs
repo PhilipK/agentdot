@@ -1,6 +1,7 @@
 use crate::render::Palette;
 use serde::Deserialize;
-use std::path::PathBuf;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -11,6 +12,17 @@ pub enum Corner {
     BottomLeft,
 }
 
+impl Corner {
+    /// The name `corner` takes in config.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Corner::TopRight => "top-right",
+            Corner::TopLeft => "top-left",
+            Corner::BottomRight => "bottom-right",
+            Corner::BottomLeft => "bottom-left",
+        }
+    }
+}
 
 /// `~/.config/glance/config.json`; every field optional.
 #[derive(Clone, Debug, Deserialize)]
@@ -81,14 +93,42 @@ pub fn path() -> PathBuf {
     base.unwrap_or_else(|| home().join(".config")).join("glance").join("config.json")
 }
 
-pub fn load() -> Config {
+/// The config, or why config.json could not be read. A missing file is all defaults.
+pub fn try_load() -> Result<Config, String> {
     match std::fs::read_to_string(path()) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("glance: bad config, using defaults: {e}");
-            Config::default()
-        }),
-        Err(_) => Config::default(),
+        Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e.to_string()),
     }
+}
+
+pub fn load() -> Config {
+    try_load().unwrap_or_else(|e| {
+        eprintln!("glance: bad config, using defaults: {e}");
+        Config::default()
+    })
+}
+
+/// Set one top level field of config.json, keeping every other field and their order.
+pub fn set(key: &str, value: Value) -> Result<(), String> {
+    set_in(&path(), key, value)
+}
+
+fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
+    let mut root = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("config.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Object(Default::default()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let obj = root.as_object_mut().ok_or("config.json is not a JSON object")?;
+    obj.insert(key.to_string(), value);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())? + "\n";
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -109,5 +149,32 @@ mod tests {
         assert!(cfg.session_limit_levels);
         let cfg: Config = serde_json::from_str(r#"{"session_limit_levels": false}"#).unwrap();
         assert!(!cfg.session_limit_levels);
+    }
+
+    #[test]
+    fn set_keeps_other_fields_in_order() {
+        let dir = std::env::temp_dir().join(format!("glance-cfg-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Missing file and directory: created with just the one field.
+        set_in(&path, "sound_done", Value::Bool(true)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"sound_done\": true\n}\n");
+
+        std::fs::write(&path, r##"{"volume": 0.3, "colors": {"working": "#89b4fa"}, "margin": 20}"##).unwrap();
+        set_in(&path, "corner", Value::from(Corner::BottomLeft.name())).unwrap();
+        set_in(&path, "volume", Value::from(0.75)).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["volume", "colors", "margin", "corner"]);
+        assert_eq!(v["volume"], 0.75);
+        assert_eq!(v["colors"]["working"], "#89b4fa");
+        let cfg: Config = serde_json::from_value(v).unwrap();
+        assert_eq!(cfg.corner, Corner::BottomLeft);
+
+        // A broken file is left alone rather than overwritten.
+        std::fs::write(&path, "{ nope").unwrap();
+        assert!(set_in(&path, "volume", Value::from(1.0)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ nope");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

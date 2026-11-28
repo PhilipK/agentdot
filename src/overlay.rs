@@ -21,8 +21,11 @@ const GAP: f32 = 6.0;
 pub const PANEL_W: f32 = 300.0;
 const ROW_H: f32 = 38.0;
 const PANEL_PAD: f32 = 4.0;
-/// Usage limit line at the bottom of the panel.
-const LIMIT_H: f32 = 22.0;
+/// Footer at the bottom of the panel: the usage limit line and the settings cog.
+const FOOT_H: f32 = 22.0;
+/// Settings cog: its center's distance from the panel's right edge, and the click target size.
+const COG_X: f32 = 17.0;
+const COG_HIT: f32 = 24.0;
 /// Clock icon in front of the countdown.
 const CLOCK: f32 = 9.0;
 const LABEL_SIZE: f32 = 11.5;
@@ -55,6 +58,15 @@ fn session_h(s: &Session) -> f32 {
     let (rows, more) = sub_rows(s);
     let lines = info_lines(s) + rows.len() + usize::from(more > 0);
     if lines == 0 { ROW_H } else { SUB_TOP + lines as f32 * SUB_H + SUB_PAD }
+}
+
+/// What the pointer is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    /// A session by id: its dot in the pill, its block in the panel.
+    Session(String),
+    /// The cog in the panel footer.
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +161,8 @@ pub struct Core {
     ring_key: Option<u32>,
     last_reap: Instant,
     dirty: bool,
+    /// The settings window started from the cog, so a second click does not open another.
+    settings: Option<std::process::Child>,
 }
 
 /// What the current frame shows; computed from state, drives size and hit testing.
@@ -177,6 +191,7 @@ impl Core {
             dismissed: HashMap::new(),
             last_reap: Instant::now(),
             dirty: true,
+            settings: None,
         }
     }
 
@@ -201,6 +216,7 @@ impl Core {
             dismissed: HashMap::new(),
             last_reap: Instant::now(),
             dirty: true,
+            settings: None,
         }
     }
 
@@ -276,8 +292,7 @@ impl Core {
         let lv = self.limit_view(ipc::now_ms());
         if self.expanded {
             let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
-            let limit_row = if lv.session.is_some() || lv.blocked.is_some() { LIMIT_H } else { 0.0 };
-            let h = PANEL_PAD * 2.0 + rows + limit_row;
+            let h = PANEL_PAD * 2.0 + rows + FOOT_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if let Some((_, text)) = self.flash {
@@ -376,6 +391,12 @@ impl Core {
                     self.changed();
                 }
             }
+            Request::Reload => {
+                self.cfg = crate::config::load();
+                self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
+                self.muted = crate::sound::load_muted(&mute_path());
+                self.changed();
+            }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
@@ -386,16 +407,22 @@ impl Core {
         save_state(&self.state);
     }
 
-    /// Session under the pointer, if any.
-    fn hit(&self, x: f64, y: f64) -> Option<String> {
+    /// What is under the pointer, if anything.
+    fn hit(&self, x: f64, y: f64) -> Option<Target> {
         let view = self.view();
         if self.expanded {
+            let (x, y) = (x as f32, y as f32);
+            let foot = self.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
+            if y >= foot {
+                let cog = PANEL_W - COG_X;
+                return ((x - cog).abs() <= COG_HIT / 2.0).then_some(Target::Settings);
+            }
             // Subagent rows belong to their session's block.
-            let (y, mut top) = (y as f32, PANEL_PAD);
+            let mut top = PANEL_PAD;
             for s in &view.sessions {
                 let h = session_h(s);
                 if y >= top && y < top + h {
-                    return Some(s.id.clone());
+                    return Some(Target::Session(s.id.clone()));
                 }
                 top += h;
             }
@@ -405,7 +432,31 @@ impl Core {
         if i < 0.0 {
             return None;
         }
-        view.sessions.get(i as usize).map(|s| s.id.clone())
+        view.sessions.get(i as usize).map(|s| Target::Session(s.id.clone()))
+    }
+
+    /// Start the settings window as its own process, unless the one started last is still open.
+    fn open_settings(&mut self) {
+        if let Some(child) = &mut self.settings {
+            if matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("settings")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as glance.exe.
+            cmd.creation_flags(0x0800_0000);
+        }
+        match cmd.spawn() {
+            Ok(child) => self.settings = Some(child),
+            Err(e) => eprintln!("glance: could not open settings: {e}"),
+        }
     }
 
     /// Focus the session that most needs the user: questions first, then finished turns.
@@ -450,7 +501,16 @@ impl Core {
 
     pub fn click(&mut self, button: Button) {
         let Some((x, y)) = self.hover else { return };
-        let Some(id) = self.hit(x, y) else { return };
+        let id = match self.hit(x, y) {
+            Some(Target::Session(id)) => id,
+            Some(Target::Settings) => {
+                if button == Button::Left {
+                    self.open_settings();
+                }
+                return;
+            }
+            None => return,
+        };
         match button {
             Button::Left => {
                 if let Some(s) = self.state.sessions.get_mut(&id) {
@@ -496,6 +556,10 @@ impl Core {
             self.last_reap = now;
             let reaped = self.state.reap();
             let interrupted = self.state.check_interrupts(ipc::now_ms()) | self.state.check_limits(ipc::now_ms());
+            // Reap a closed settings window.
+            if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+                self.settings = None;
+            }
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
             if reaped || interrupted {
@@ -562,7 +626,7 @@ impl Core {
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
         p.clear();
         if expanded {
-            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t, &lv);
+            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_ref(), now_ms, t, &lv);
         } else if let Some(text) = flash {
             draw_flash(&mut p, w as f32, text, opacity);
         } else if !hidden {
@@ -838,10 +902,10 @@ fn draw_pill(
 }
 
 /// Usage line at the bottom of the panel: 5 hour usage with a bar, or the countdown while limited.
+/// `w` is where the line has to end, left of the cog.
 fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
-    let (x, right) = (14.0, w - 12.0);
+    let (x, right) = (14.0, w - 4.0);
     let base = top + 14.5;
-    p.rrect(PANEL_PAD + 6.0, top, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
     if let Some((hit, left)) = lv.blocked {
         let what = if hit.weekly { "Weekly limit" } else { "Usage limit" };
         p.text(what, x, base, 11.0, true, p.pal.error);
@@ -886,7 +950,7 @@ fn draw_panel(
     w: f32,
     h: f32,
     sessions: &[Session],
-    hit: Option<&str>,
+    hit: Option<&Target>,
     now: u64,
     t: f32,
     lv: &LimitView,
@@ -900,7 +964,7 @@ fn draw_panel(
         let top = next;
         let block = session_h(s);
         next += block;
-        if hit == Some(s.id.as_str()) {
+        if hit == Some(&Target::Session(s.id.clone())) {
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
         draw_dot(p, DOT_X, top + ROW_H / 2.0, s, t);
@@ -965,9 +1029,35 @@ fn draw_panel(
             p.text(&format!("+{more} more"), sx, cy + 3.5, 10.0, false, p.pal.faint);
         }
     }
-    if lv.session.is_some() || lv.blocked.is_some() {
-        draw_limit_row(p, w, h - PANEL_PAD - LIMIT_H, lv);
+    let foot = h - PANEL_PAD - FOOT_H;
+    p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
+    draw_limit_row(p, w - COG_HIT, foot, lv);
+    draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
+}
+
+/// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
+fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
+    if hover {
+        p.circle(cx, cy, 9.5, p.pal.text.a(0.09));
     }
+    let c = if hover { p.pal.text } else { p.pal.faint };
+    let (outer, inner, teeth) = (6.2, 4.6, 8);
+    let mut pb = tiny_skia::PathBuilder::new();
+    let step = std::f32::consts::TAU / teeth as f32;
+    for k in 0..teeth {
+        let a = k as f32 * step;
+        // Each tooth: a flat top over its middle 40%, sloping down to the body between teeth.
+        let pts = [(a - step * 0.30, inner), (a - step * 0.16, outer), (a + step * 0.16, outer), (a + step * 0.30, inner)];
+        for (i, (ang, r)) in pts.into_iter().enumerate() {
+            let (x, y) = (cx + ang.cos() * r, cy + ang.sin() * r);
+            if k == 0 && i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+        }
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        p.fill_shape(&path, c);
+    }
+    p.circle(cx, cy, 2.1, p.pal.background);
 }
 
 fn state_path() -> std::path::PathBuf {
@@ -975,12 +1065,12 @@ fn state_path() -> std::path::PathBuf {
 }
 
 /// Runtime `glance autohide` choice, kept next to the state file so it survives restarts.
-fn autohide_path() -> std::path::PathBuf {
+pub fn autohide_path() -> std::path::PathBuf {
     state_path().with_file_name("glance-autohide.json")
 }
 
 /// Runtime `glance mute` choice, kept next to the state file so it survives restarts.
-fn mute_path() -> std::path::PathBuf {
+pub fn mute_path() -> std::path::PathBuf {
     state_path().with_file_name("glance-mute.json")
 }
 

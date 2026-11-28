@@ -7,6 +7,8 @@ pub mod limits;
 pub mod overlay;
 pub mod proc;
 pub mod render;
+pub mod settings;
+mod settings_window;
 pub mod shapes;
 pub mod sound;
 pub mod state;
@@ -17,6 +19,11 @@ mod ui_wayland;
 mod ui_macos;
 #[cfg(windows)]
 mod ui_windows;
+
+/// Open the settings window (`glance settings`).
+pub fn run_settings() -> Result<(), String> {
+    settings_window::run()
+}
 
 /// Run the overlay on this platform's backend.
 pub fn run_daemon() -> Result<(), String> {
