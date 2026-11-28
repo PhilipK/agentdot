@@ -40,16 +40,16 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          name="glance-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="agentdot-${GITHUB_REF_NAME}-${{ matrix.target }}"
           dir="target/${{ matrix.target }}/release"
           mkdir "$name"
           cp README.md LICENSE "$name/"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "$dir/glance.exe" "$dir/glanced.exe" "$name/"
+            cp "$dir/agentdot.exe" "$dir/agentdotd.exe" "$name/"
             7z a "$name.zip" "$name"
             echo "ASSET=$name.zip" >> "$GITHUB_ENV"
           else
-            cp "$dir/glance" "$name/"
+            cp "$dir/agentdot" "$name/"
             tar czf "$name.tar.gz" "$name"
             echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
@@ -68,4 +68,4 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes glance-*
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes agentdot-*

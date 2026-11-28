@@ -1,4 +1,4 @@
-//! Local socket protocol between `glance hook` / `glance status` and the daemon: a unix socket
+//! Local socket protocol between `agentdot hook` / `agentdot status` and the daemon: a unix socket
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
 use crate::state::{Agent, HookMsg, Origin};
@@ -21,7 +21,7 @@ pub enum Request {
     AutoHide,
     /// Mute or unmute all sounds (for a global shortcut).
     Mute,
-    /// Plan usage from `glance statusline`.
+    /// Plan usage from `agentdot statusline`.
     Limits(crate::limits::Update),
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
@@ -37,10 +37,10 @@ pub fn runtime_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
     // launchd agents and terminals can see different TMPDIRs, so use a fixed path.
     #[cfg(target_os = "macos")]
-    let dir = crate::config::home().join("Library/Caches/glance");
+    let dir = crate::config::home().join("Library/Caches/agentdot");
     #[cfg(windows)]
     let dir = std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("glance"))
+        .map(|d| PathBuf::from(d).join("agentdot"))
         .unwrap_or_else(std::env::temp_dir);
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -119,7 +119,7 @@ pub fn allow_foreground() {
     }
 }
 
-/// `glance hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
+/// `agentdot hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
 /// a missing daemon must not disturb the agent.
 pub fn run_hook() {
     let mut input = String::new();
@@ -143,7 +143,7 @@ pub fn send(req: &Request) -> Result<Conn, String> {
     Ok(stream)
 }
 
-/// `glance status`: print the daemon's session table.
+/// `agentdot status`: print the daemon's session table.
 pub fn run_status() -> Result<(), String> {
     let stream = send(&Request::Status)?;
     let mut out = String::new();
@@ -199,7 +199,7 @@ mod imp {
     use std::time::Duration;
 
     fn socket_path() -> PathBuf {
-        super::runtime_dir().join("glance.sock")
+        super::runtime_dir().join("agentdot.sock")
     }
 
     pub fn connect() -> std::io::Result<Conn> {
@@ -214,7 +214,7 @@ mod imp {
     pub fn listen() -> Result<UnixListener, String> {
         let path = socket_path();
         if UnixStream::connect(&path).is_ok() {
-            return Err("glance is already running".into());
+            return Err("agentdot is already running".into());
         }
         let _ = std::fs::remove_file(&path);
         UnixListener::bind(&path).map_err(|e| format!("bind {}: {e}", path.display()))
@@ -244,7 +244,7 @@ mod imp {
 
     fn pipe_name() -> String {
         let user = std::env::var("USERNAME").unwrap_or_default();
-        format!(r"\\.\pipe\glance-{user}")
+        format!(r"\\.\pipe\agentdot-{user}")
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -291,7 +291,7 @@ mod imp {
         let name = wide(&pipe_name());
         match instance(&name, true) {
             Ok(h) => Ok(Listener { name, first: Some(h) }),
-            Err(ERROR_ACCESS_DENIED) => Err("glance is already running".into()),
+            Err(ERROR_ACCESS_DENIED) => Err("agentdot is already running".into()),
             Err(e) => Err(format!("create pipe: error {e}")),
         }
     }

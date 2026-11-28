@@ -1,20 +1,20 @@
-use glance::{install, ipc};
+use agentdot::{install, ipc};
 
-const USAGE: &str = "glance: tiny always on top overlay for Claude Code and Copilot CLI sessions
+const USAGE: &str = "agentdot: tiny always on top overlay for Claude Code and Copilot CLI sessions
 
 usage:
-  glance            run the overlay (same as `glance daemon`)
-  glance hook       forward a Claude Code or Copilot CLI hook event on stdin to the overlay
-  glance statusline forward usage limits from the status line, then run the wrapped one
-  glance status     print the sessions the overlay knows about
-  glance toggle     expand or collapse the panel (bind to a global shortcut)
-  glance jump       focus the terminal of the session that most needs you
-  glance autohide   toggle auto hide: show only when a session needs you
-  glance mute       mute or unmute all sounds
-  glance settings   open the settings window (also the cog in the panel)
-  glance quit       stop the overlay
-  glance install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
-  glance uninstall  remove both again";
+  agentdot            run the overlay (same as `agentdot daemon`)
+  agentdot hook       forward a Claude Code or Copilot CLI hook event on stdin to the overlay
+  agentdot statusline forward usage limits from the status line, then run the wrapped one
+  agentdot status     print the sessions the overlay knows about
+  agentdot toggle     expand or collapse the panel (bind to a global shortcut)
+  agentdot jump       focus the terminal of the session that most needs you
+  agentdot autohide   toggle auto hide: show only when a session needs you
+  agentdot mute       mute or unmute all sounds
+  agentdot settings   open the settings window (also the cog in the panel)
+  agentdot quit       stop the overlay
+  agentdot install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
+  agentdot uninstall  remove both again";
 
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
@@ -24,10 +24,10 @@ fn main() {
             Ok(())
         }
         "statusline" => {
-            glance::limits::run_statusline();
+            agentdot::limits::run_statusline();
             Ok(())
         }
-        "daemon" => glance::run_daemon(),
+        "daemon" => agentdot::run_daemon(),
         "status" => ipc::run_status(),
         "toggle" => ipc::send(&ipc::Request::Toggle).map(drop),
         "jump" => {
@@ -36,7 +36,7 @@ fn main() {
         }
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
-        "settings" => glance::run_settings(),
+        "settings" => agentdot::run_settings(),
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),
@@ -46,7 +46,7 @@ fn main() {
         }
     };
     if let Err(e) = result {
-        eprintln!("glance: {e}");
+        eprintln!("agentdot: {e}");
         std::process::exit(1);
     }
 }

@@ -61,7 +61,7 @@ static WAKE: OnceLock<Mutex<EventLoopProxy<()>>> = OnceLock::new();
 define_class!(
     // SAFETY: NSObject has no subclassing requirements and StatusTarget does not implement Drop.
     #[unsafe(super(NSObject))]
-    #[name = "GlanceStatusTarget"]
+    #[name = "AgentdotStatusTarget"]
     struct StatusTarget;
 
     impl StatusTarget {
@@ -121,7 +121,7 @@ impl Bar {
             let status_bar: Retained<AnyObject> = msg_send![class!(NSStatusBar), systemStatusBar];
             let item: Retained<AnyObject> = msg_send![&*status_bar, statusItemWithLength: VARIABLE_LENGTH];
             // Remembers the spot the user cmd-drags it to.
-            let name = NSString::from_str("glance");
+            let name = NSString::from_str("agentdot");
             let _: () = msg_send![&*item, setAutosaveName: &*name];
             let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
             let button = button.ok_or("status item has no button")?;
@@ -271,7 +271,7 @@ struct Mac {
 impl Mac {
     fn create(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let attrs = Window::default_attributes()
-            .with_title("glance")
+            .with_title("agentdot")
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
@@ -345,7 +345,7 @@ impl Mac {
             (None, true) if !self.bar_failed => match unsafe { Bar::create() } {
                 Ok(bar) => self.bar = Some(bar),
                 Err(e) => {
-                    eprintln!("glance: no menu bar item, using the corner: {e}");
+                    eprintln!("agentdot: no menu bar item, using the corner: {e}");
                     self.bar_failed = true;
                 }
             },
@@ -518,7 +518,7 @@ impl ApplicationHandler for Mac {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.surface.is_none() {
             if let Err(e) = self.create(el) {
-                eprintln!("glance: {e}");
+                eprintln!("agentdot: {e}");
                 el.exit();
                 return;
             }

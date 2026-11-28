@@ -9,11 +9,11 @@ directly; it belongs to `main` and is shared. The main checkout is the first ent
 Before making any change, create your own worktree as a sibling directory on a new branch:
 
 ```sh
-git -C <main> worktree add ../glance-<task> -b <task>
-cd ../glance-<task>
+git -C <main> worktree add ../agentdot-<task> -b <task>
+cd ../agentdot-<task>
 ```
 
-Use a short kebab-case `<task>` name (for example `glance-mute-shortcut`). Do all edits, builds and tests inside that worktree. Check `git worktree list` first so you don't reuse a name another agent is using.
+Use a short kebab-case `<task>` name (for example `agentdot-mute-shortcut`). Do all edits, builds and tests inside that worktree. Check `git worktree list` first so you don't reuse a name another agent is using.
 
 When the work is done and verified:
 
@@ -25,7 +25,7 @@ When the work is done and verified:
    git -C <main> push
    ```
    If the fast forward fails because main moved, rebase again and retry.
-4. Clean up: `git worktree remove ../glance-<task>` and `git branch -d <task>`.
+4. Clean up: `git worktree remove ../agentdot-<task>` and `git branch -d <task>`.
 
 Never resolve another agent's merge conflicts or uncommitted changes in the main checkout. If main is dirty or mid merge, leave it alone and tell the user.
 

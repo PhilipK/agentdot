@@ -3,7 +3,7 @@
 use crate::state::Alert;
 use std::path::Path;
 
-/// Runtime choice from `glance mute`. Muted silences every sound; false when never toggled.
+/// Runtime choice from `agentdot mute`. Muted silences every sound; false when never toggled.
 pub fn load_muted(path: &Path) -> bool {
     std::fs::read_to_string(path)
         .ok()
@@ -64,9 +64,9 @@ mod tests {
 
     #[test]
     fn mute_round_trips() {
-        let dir = std::env::temp_dir().join(format!("glance-mute-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentdot-mute-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("glance-mute.json");
+        let path = dir.join("agentdot-mute.json");
         let _ = std::fs::remove_file(&path);
         assert!(!load_muted(&path));
         save_muted(&path, true);

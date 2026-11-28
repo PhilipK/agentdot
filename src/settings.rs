@@ -1,6 +1,6 @@
 //! The settings window's content: every option the overlay picks up live, as toggles and
 //! choice buttons, drawn with the overlay's painter. Platform neutral; `settings_window` puts
-//! it in a normal desktop window (`glance settings`).
+//! it in a normal desktop window (`agentdot settings`).
 
 use crate::autohide;
 use crate::config::{self, Config, Corner};
@@ -75,7 +75,7 @@ impl Item {
             Item::SoundNeedsInput => "Permission prompts, questions, failed turns",
             Item::SoundDone => "A session hands the turn back to you",
             Item::Volume => "Loudness of both sounds",
-            Item::Mute => "Silences everything, like glance mute",
+            Item::Mute => "Silences everything, like agentdot mute",
             Item::AutoHide => "Stay hidden until a session needs you",
             Item::Linger => "In auto hide, until you look",
             Item::HideWhenEmpty => "No pill at all while idle",
@@ -156,7 +156,7 @@ pub enum Change {
 /// The settings as the window shows them.
 pub struct Model {
     pub cfg: Config,
-    /// Runtime auto hide (`glance autohide`), which overrides the config.
+    /// Runtime auto hide (`agentdot autohide`), which overrides the config.
     pub auto_hide: bool,
     pub muted: bool,
     /// Why config.json could not be read; config changes are refused until it is fixed.

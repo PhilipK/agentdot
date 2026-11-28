@@ -1,4 +1,4 @@
-//! Wire glance into Claude Code (settings.json hooks) and Copilot CLI (a hooks file), and start
+//! Wire agentdot into Claude Code (settings.json hooks) and Copilot CLI (a hooks file), and start
 //! the overlay at login:
 //! a systemd user service on Linux, a LaunchAgent on macOS, a Run registry value on Windows.
 
@@ -51,7 +51,7 @@ fn copilot_home() -> Option<PathBuf> {
 }
 
 fn copilot_hooks_path(home: &Path) -> PathBuf {
-    home.join("hooks").join("glance.json")
+    home.join("hooks").join("agentdot.json")
 }
 
 /// Copilot CLI hooks file. Copilot runs `bash` on Linux and macOS and `powershell` on Windows.
@@ -86,7 +86,7 @@ fn settings_path() -> PathBuf {
     crate::config::home().join(".claude").join("settings.json")
 }
 
-/// A `glance <sub>` command line. Claude Code on Windows runs hooks through Git Bash, which eats
+/// A `agentdot <sub>` command line. Claude Code on Windows runs hooks through Git Bash, which eats
 /// backslashes, so use forward slashes there; quote paths with spaces.
 fn command(exe: &Path, sub: &str) -> String {
     let mut path = exe.to_string_lossy().into_owned();
@@ -100,10 +100,10 @@ fn command(exe: &Path, sub: &str) -> String {
 }
 
 fn is_ours_statusline(v: &Value) -> bool {
-    v["command"].as_str().is_some_and(|c| c.ends_with(" statusline") && c.contains("glance"))
+    v["command"].as_str().is_some_and(|c| c.ends_with(" statusline") && c.contains("agentdot"))
 }
 
-/// Put `glance statusline` in front of the user's status line (it only receives the usage
+/// Put `agentdot statusline` in front of the user's status line (it only receives the usage
 /// limits), keeping the original to run after it. Other fields like `padding` stay.
 fn wrap_statusline(settings: &mut Value, ours: &str) -> Result<(), String> {
     let obj = settings.as_object_mut().ok_or("settings.json is not an object")?;
@@ -144,7 +144,7 @@ fn unwrap_statusline(settings: &mut Value) {
 fn is_ours(entry: &Value) -> bool {
     entry["hooks"]
         .as_array()
-        .map(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(" hook") && c.contains("glance"))))
+        .map(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(" hook") && c.contains("agentdot"))))
         .unwrap_or(false)
 }
 
@@ -171,7 +171,7 @@ fn read_settings() -> Result<Value, String> {
 fn write_settings(v: &Value) -> Result<(), String> {
     let path = settings_path();
     if path.exists() {
-        std::fs::copy(&path, path.with_extension("json.glance-backup")).map_err(|e| e.to_string())?;
+        std::fs::copy(&path, path.with_extension("json.agentdot-backup")).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n";
     std::fs::write(&path, text).map_err(|e| e.to_string())
@@ -211,7 +211,7 @@ pub fn uninstall() -> Result<(), String> {
     write_settings(&settings)?;
     uninstall_copilot();
     autostart::uninstall();
-    println!("glance hooks and autostart removed");
+    println!("agentdot hooks and autostart removed");
     Ok(())
 }
 
@@ -221,13 +221,13 @@ mod autostart {
     use std::process::Command;
 
     fn unit_path() -> PathBuf {
-        crate::config::home().join(".config/systemd/user/glance.service")
+        crate::config::home().join(".config/systemd/user/agentdot.service")
     }
 
     pub fn install(exe: &Path) -> Result<(), String> {
         let unit = format!(
             "[Unit]
-Description=glance: Claude Code session overlay
+Description=agentdot: Claude Code session overlay
 PartOf=graphical-session.target
 After=graphical-session.target
 
@@ -246,19 +246,19 @@ WantedBy=graphical-session.target
         std::fs::write(&path, unit).map_err(|e| e.to_string())?;
         let ok = Command::new("systemctl").args(["--user", "daemon-reload"]).status().is_ok_and(|s| s.success())
             && Command::new("systemctl")
-                .args(["--user", "enable", "--now", "glance.service"])
+                .args(["--user", "enable", "--now", "agentdot.service"])
                 .status()
                 .is_ok_and(|s| s.success());
         if !ok {
             return Err("systemctl enable failed".into());
         }
-        let _ = Command::new("systemctl").args(["--user", "restart", "glance.service"]).status();
+        let _ = Command::new("systemctl").args(["--user", "restart", "agentdot.service"]).status();
         println!("service enabled: {}", path.display());
         Ok(())
     }
 
     pub fn uninstall() {
-        let _ = Command::new("systemctl").args(["--user", "disable", "--now", "glance.service"]).status();
+        let _ = Command::new("systemctl").args(["--user", "disable", "--now", "agentdot.service"]).status();
         let _ = std::fs::remove_file(unit_path());
         let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
     }
@@ -269,7 +269,7 @@ mod autostart {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    const LABEL: &str = "net.local.glance";
+    const LABEL: &str = "net.local.agentdot";
 
     fn plist_path() -> PathBuf {
         crate::config::home().join(format!("Library/LaunchAgents/{LABEL}.plist"))
@@ -284,7 +284,7 @@ mod autostart {
     }
 
     pub fn install(exe: &Path) -> Result<(), String> {
-        let log = crate::ipc::runtime_dir().join("glance.log");
+        let log = crate::ipc::runtime_dir().join("agentdot.log");
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -341,10 +341,10 @@ mod autostart {
         s.encode_utf16().chain(Some(0)).collect()
     }
 
-    /// `glanced.exe` next to `glance.exe`: same daemon, but no console window.
+    /// `agentdotd.exe` next to `agentdot.exe`: same daemon, but no console window.
     fn daemon_exe(exe: &Path) -> Result<PathBuf, String> {
-        let d = exe.with_file_name("glanced.exe");
-        if d.exists() { Ok(d) } else { Err(format!("{} not found; copy it next to glance.exe", d.display())) }
+        let d = exe.with_file_name("agentdotd.exe");
+        if d.exists() { Ok(d) } else { Err(format!("{} not found; copy it next to agentdot.exe", d.display())) }
     }
 
     fn stop_running() {
@@ -360,7 +360,7 @@ mod autostart {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 wide(RUN).as_ptr(),
-                wide("glance").as_ptr(),
+                wide("agentdot").as_ptr(),
                 REG_SZ,
                 value.as_ptr().cast(),
                 (value.len() * 2) as u32,
@@ -374,12 +374,12 @@ mod autostart {
             .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("start {}: {e}", daemon.display()))?;
-        println!("starts at login (HKCU\\{RUN}\\glance) and is running now");
+        println!("starts at login (HKCU\\{RUN}\\agentdot) and is running now");
         Ok(())
     }
 
     pub fn uninstall() {
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("glance").as_ptr()) };
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("agentdot").as_ptr()) };
         stop_running();
     }
 }
@@ -388,11 +388,11 @@ mod autostart {
 mod tests {
     #[test]
     fn copilot_hooks_quote_the_path() {
-        let v = super::copilot_hooks(std::path::Path::new("/home/a b/it's/glance"));
+        let v = super::copilot_hooks(std::path::Path::new("/home/a b/it's/agentdot"));
         assert_eq!(v["version"], 1);
         let e = &v["hooks"]["PreToolUse"][0];
-        assert_eq!(e["bash"], r"'/home/a b/it'\''s/glance' hook");
-        assert_eq!(e["powershell"], "& '/home/a b/it''s/glance' hook");
+        assert_eq!(e["bash"], r"'/home/a b/it'\''s/agentdot' hook");
+        assert_eq!(e["powershell"], "& '/home/a b/it''s/agentdot' hook");
         assert!(v["hooks"].get("PermissionRequest").is_none());
     }
 }

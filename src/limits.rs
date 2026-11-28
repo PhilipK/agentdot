@@ -1,5 +1,5 @@
 //! Plan usage limits. Claude Code hands the 5 hour ("session") and 7 day usage to its status
-//! line command, not to hooks, so `glance statusline` sits in front of the user's status line,
+//! line command, not to hooks, so `agentdot statusline` sits in front of the user's status line,
 //! forwards `rate_limits` to the daemon and then runs the original command. A turn refused for
 //! usage shows up as a `StopFailure`; the transcript entry it leaves says when the limit lifts.
 
@@ -188,19 +188,19 @@ pub fn short(ms: u64) -> String {
     }
 }
 
-/// Where `glance install` keeps the status line it wrapped.
+/// Where `agentdot install` keeps the status line it wrapped.
 pub fn wrapped_path() -> PathBuf {
     crate::config::path().with_file_name("statusline.json")
 }
 
-/// The original status line command glance runs after forwarding the limits.
+/// The original status line command agentdot runs after forwarding the limits.
 fn wrapped_command() -> Option<String> {
     let text = std::fs::read_to_string(wrapped_path()).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     v.get("command").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_string)
 }
 
-/// `glance statusline`: forward `rate_limits` to the daemon, then print the wrapped status line.
+/// `agentdot statusline`: forward `rate_limits` to the daemon, then print the wrapped status line.
 /// Never fails loudly: the status line must keep working without the daemon.
 pub fn run_statusline() {
     let mut input = Vec::new();
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn transcript_last_assistant_entry_decides() {
-        let dir = std::env::temp_dir().join(format!("glance-limits-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentdot-limits-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         let refused = json!({"type": "assistant", "quotaLimits": {"status": "rejected", "resetsAt": 2000, "rateLimitType": "five_hour"}});

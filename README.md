@@ -1,14 +1,14 @@
-# glance
+# agentdot
 
-[![CI](https://github.com/PhilipK/glance/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/glance/actions/workflows/ci.yml)
+[![CI](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml)
 
 **Know what every Claude Code and Copilot CLI session is doing without switching windows.**
 
 <p align="center">
-  <img src="docs/hero.gif" alt="glance in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
+  <img src="docs/hero.gif" alt="agentdot in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
-glance is a tiny always on top overlay for Claude Code and GitHub Copilot CLI. One dot per running
+agentdot is a tiny always on top overlay for Claude Code and GitHub Copilot CLI. One dot per running
 `claude` or `copilot` session sits in a screen corner, above fullscreen video and games, and lights
 up the moment a session finishes or needs you. Hover it for the details, click a row to jump
 straight to that terminal.
@@ -45,7 +45,7 @@ Each session is one round dot. Its color and motion tell its status:
 
 ### Optional: a shape per session
 
-With several sessions open, glance can draw each one as its own shape (one of 15) instead of a
+With several sessions open, agentdot can draw each one as its own shape (one of 15) instead of a
 circle, so two sessions in the same repo are easy to tell apart. Colors and motion mean the same
 as above. A session gets a shape no other running session has when it starts, and a new one after
 `/clear`; resuming keeps it. Set `session_shapes` to `false` in the [config](#config) to keep
@@ -93,11 +93,11 @@ countdown to when you can resume (`1:23:45`), the session's row says `Usage limi
 in auto hide mode. When the limit lifts it flashes "limit reset" (with the done sound if
 `sound_done` is on).
 
-Claude Code only hands usage to status line commands, not to hooks, so `glance install` puts
-`glance statusline` in front of your status line: it forwards `rate_limits` to the daemon and
-then runs your original command (kept in `~/.config/glance/statusline.json`) with the same
+Claude Code only hands usage to status line commands, not to hooks, so `agentdot install` puts
+`agentdot statusline` in front of your status line: it forwards `rate_limits` to the daemon and
+then runs your original command (kept in `~/.config/agentdot/statusline.json`) with the same
 input, so the status line looks the same. Without a status line of your own it prints nothing.
-`glance uninstall` restores the original. Usage needs a Claude subscription (API key sessions
+`agentdot uninstall` restores the original. Usage needs a Claude subscription (API key sessions
 have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
 panel line can be turned off with `show_session_limit`; the countdown always shows. Set
 `session_limit_levels` to `false` to keep the ring and bar one steady color (`usage`) instead of
@@ -106,8 +106,8 @@ changing with the level.
 ## How it works
 
 * Claude Code hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
-  `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `glance hook`, which forwards the event JSON plus the terminal's
-  process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/glance.sock` on Linux). It
+  `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `agentdot hook`, which forwards the event JSON plus the terminal's
+  process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/agentdot.sock` on Linux). It
   takes about 2 ms and exits silently when the daemon is down.
 * The daemon draws in software with tiny-skia and fontdue. On Linux it is a wlr layer shell
   surface on the overlay layer, so it draws above fullscreen windows.
@@ -118,7 +118,7 @@ changing with the level.
 
 ## Copilot CLI
 
-`glance install` also writes `~/.copilot/hooks/glance.json` (or `$COPILOT_HOME/hooks/`) when that
+`agentdot install` also writes `~/.copilot/hooks/agentdot.json` (or `$COPILOT_HOME/hooks/`) when that
 directory exists; run it again after installing Copilot CLI. Copilot sessions show in the same
 pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event names
 (`PreToolUse`, `Stop`, ...), which make it send Claude shaped payloads. Differences from Claude Code:
@@ -127,21 +127,21 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
 * Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
 * Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
   hooked since Copilot fires it before deciding whether a prompt is needed.
-* Esc interrupts are not detected (glance only knows Claude's transcript format), so an
+* Esc interrupts are not detected (agentdot only knows Claude's transcript format), so an
   interrupted session stays "working" until its next event.
 * Only errors Copilot cannot retry past (`recoverable: false`) turn the dot red.
 
-`glance uninstall` removes the file again.
+`agentdot uninstall` removes the file again.
 
 ## Install (Linux)
 
 ```sh
 cargo build --release
-install -Dm755 target/release/glance ~/.local/bin/glance
-~/.local/bin/glance install     # hooks + status line wrapper in ~/.claude/settings.json, systemd user service
+install -Dm755 target/release/agentdot ~/.local/bin/agentdot
+~/.local/bin/agentdot install     # hooks + status line wrapper in ~/.claude/settings.json, systemd user service
 ```
 
-`glance uninstall` removes them again. Running sessions pick up the hooks without a restart.
+`agentdot uninstall` removes them again. Running sessions pick up the hooks without a restart.
 
 Optional, for tab switching in kitty, add to `kitty.conf` and restart kitty:
 
@@ -152,7 +152,7 @@ listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}
 
 ## Platforms
 
-The same binary builds on all three; `glance install` sets up hooks and login autostart for each.
+The same binary builds on all three; `agentdot install` sets up hooks and login autostart for each.
 
 | | Linux (KDE Wayland) | Windows 10/11 | macOS |
 | --- | --- | --- | --- |
@@ -160,15 +160,15 @@ The same binary builds on all three; `glance install` sets up hooks and login au
 | Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces (as the corner pill) |
 | Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab |
 | kitty tab switching | yes | n/a | yes |
-| Autostart | systemd user service | `HKCU\…\Run` value starting `glanced.exe` | LaunchAgent `net.local.glance` |
-| Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\glance-<user>`, state in `%LOCALAPPDATA%\glance` | `~/Library/Caches/glance` |
-| Config | `~/.config/glance/config.json` | `%APPDATA%\glance\config.json` | `~/.config/glance/config.json` |
+| Autostart | systemd user service | `HKCU\…\Run` value starting `agentdotd.exe` | LaunchAgent `net.local.agentdot` |
+| Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentdot-<user>`, state in `%LOCALAPPDATA%\agentdot` | `~/Library/Caches/agentdot` |
+| Config | `~/.config/agentdot/config.json` | `%APPDATA%\agentdot\config.json` | `~/.config/agentdot/config.json` |
 | Sounds | `pw-play`, freedesktop sounds | Windows Media sounds, `volume` ignored | `afplay`, system sounds |
 
 Other catches: Windows and macOS builds are compile checked but less tested than Linux. On
 macOS, hover is polled from the mouse position (AppKit sends no mouse moves to an inactive app),
 so expanding can lag by up to 80 ms, and on macOS 14+ activating another app from the background
-can be refused, in which case glance falls back to `open -a`. Sessions only get reaped when the
+can be refused, in which case agentdot falls back to `open -a`. Sessions only get reaped when the
 `claude` or `copilot` process is found in the hook's process chain, which needs a native binary
 (`claude`, `copilot`, or their `.exe`), not an npm install running under `node`.
 
@@ -177,28 +177,28 @@ can be refused, in which case glance falls back to `open -a`. Sessions only get 
 ```powershell
 cargo build --release
 mkdir $HOME\.local\bin -Force
-copy target\release\glance.exe, target\release\glanced.exe $HOME\.local\bin\
-& $HOME\.local\bin\glance.exe install
+copy target\release\agentdot.exe, target\release\agentdotd.exe $HOME\.local\bin\
+& $HOME\.local\bin\agentdot.exe install
 ```
 
-`glanced.exe` is the same daemon built as a GUI program, so starting it at login opens no
-console window; keep it next to `glance.exe`. Hooks are written with forward slashes since
-Claude Code runs them through Git Bash. `glance quit` stops the daemon, `glance uninstall`
+`agentdotd.exe` is the same daemon built as a GUI program, so starting it at login opens no
+console window; keep it next to `agentdot.exe`. Hooks are written with forward slashes since
+Claude Code runs them through Git Bash. `agentdot quit` stops the daemon, `agentdot uninstall`
 removes hooks and autostart.
 
 Global shortcuts: Windows has none built in for running commands; PowerToys Keyboard Manager
-("Remap a shortcut" → Run program) can bind Win+J etc. to `glance.exe toggle`, `jump` and
+("Remap a shortcut" → Run program) can bind Win+J etc. to `agentdot.exe toggle`, `jump` and
 `autohide`.
 
 ### macOS
 
 ```sh
 cargo build --release
-install -m755 target/release/glance ~/.local/bin/glance
-~/.local/bin/glance install     # hooks + LaunchAgent
+install -m755 target/release/agentdot ~/.local/bin/agentdot
+~/.local/bin/agentdot install     # hooks + LaunchAgent
 ```
 
-Global shortcuts: a Shortcuts.app shortcut with a "Run Shell Script" action (`~/.local/bin/glance
+Global shortcuts: a Shortcuts.app shortcut with a "Run Shell Script" action (`~/.local/bin/agentdot
 jump`), bound under its details, or skhd / Hammerspoon.
 
 #### Menu bar
@@ -221,20 +221,20 @@ corner pill should show instead. Set `menu_bar` to `false` to always use the cor
 ## Commands
 
 ```
-glance status     # sessions the daemon knows, as JSON
-glance statusline # status line wrapper set up by install: forwards usage limits
-glance toggle     # expand/collapse the panel; bind to a global shortcut
-glance jump       # focus the session that most needs you; bind to a global shortcut
-glance autohide   # toggle auto hide mode; bind to a global shortcut
-glance mute       # mute or unmute all sounds; bind to a global shortcut
-glance settings   # open the settings window (same as the cog in the panel)
-glance quit       # stop the daemon
+agentdot status     # sessions the daemon knows, as JSON
+agentdot statusline # status line wrapper set up by install: forwards usage limits
+agentdot toggle     # expand/collapse the panel; bind to a global shortcut
+agentdot jump       # focus the session that most needs you; bind to a global shortcut
+agentdot autohide   # toggle auto hide mode; bind to a global shortcut
+agentdot mute       # mute or unmute all sounds; bind to a global shortcut
+agentdot settings   # open the settings window (same as the cog in the panel)
+agentdot quit       # stop the daemon
 ```
 
-KDE global shortcuts: put a `net.local.glance-jump.desktop` (Exec `glance jump`,
+KDE global shortcuts: put a `net.local.agentdot-jump.desktop` (Exec `agentdot jump`,
 `X-KDE-GlobalAccel-CommandShortcut=true`) in `~/.local/share/applications`, then bind it in
 System Settings → Shortcuts. Make one such file per command, e.g.
-`net.local.glance-autohide.desktop` with Exec `glance autohide`. Here: Meta+J toggles the list,
+`net.local.agentdot-autohide.desktop` with Exec `agentdot autohide`. Here: Meta+J toggles the list,
 Meta+Shift+J jumps, Meta+Ctrl+Shift+J toggles auto hide, Meta+Alt+J mutes.
 
 ## Auto hide
@@ -243,11 +243,11 @@ In auto hide mode the overlay stays fully hidden (and click through) until a ses
 something for you: a finished turn, a permission prompt or question, or a failure. It then shows
 the normal pill with all dots. A finished turn hides again once you jump to it, dismiss it, or
 after `auto_hide_linger_secs`; questions and failures stay until you look at them or they resolve.
-`glance toggle` still opens the panel while hidden.
+`agentdot toggle` still opens the panel while hidden.
 
-`glance autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
+`agentdot autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
 pill. That choice overrides `auto_hide` in the config and survives daemon restarts (it is kept in
-`glance-autohide.json` next to the socket/state file; delete it to fall back to the config).
+`agentdot-autohide.json` next to the socket/state file; delete it to fall back to the config).
 
 ## Sounds
 
@@ -255,17 +255,17 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
-`glance mute` silences all sounds at runtime and flashes "sound off"; run it again for
-"sound on" plus a sample sound. Muting survives daemon restarts (kept in `glance-mute.json`
+`agentdot mute` silences all sounds at runtime and flashes "sound off"; run it again for
+"sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentdot-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
 
 ## Settings
 
-Click the cog in the expanded panel (or run `glance settings`) for a settings window with every
+Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
 option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), session shapes
 and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
-`glance mute` and `glance autohide`. Colors and the margin are only in the file; "Open
+`agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
 shows it and saves nothing until it is fixed.
 
@@ -275,7 +275,7 @@ shows it and saves nothing until it is fixed.
 
 ## Config
 
-`~/.config/glance/config.json` (`%APPDATA%\glance\config.json` on Windows), all fields optional:
+`~/.config/agentdot/config.json` (`%APPDATA%\agentdot\config.json` on Windows), all fields optional:
 
 ```json
 {
@@ -319,8 +319,8 @@ config fall back to defaults, with the reason in the daemon log.
 `corner` is one of `top-right`, `top-left`, `bottom-right`, `bottom-left`. On Windows and macOS
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
 Changes made in the settings window apply at once. After editing the file by hand, restart the
-daemon: `systemctl --user restart glance` on Linux, `glance quit` and log in again or rerun
-`glance install` elsewhere.
+daemon: `systemctl --user restart agentdot` on Linux, `agentdot quit` and log in again or rerun
+`agentdot install` elsewhere.
 
 ## Screenshots
 

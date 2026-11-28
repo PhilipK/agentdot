@@ -2,14 +2,14 @@
 //!
 //!     cargo run --release --example screenshots
 
-use glance::config::Config;
-use glance::ipc::now_ms;
-use glance::limits::{Hit, Window};
-use glance::overlay::Core;
-use glance::render::{Fonts, Painter, Palette, Rgba};
-use glance::settings::{self, Model};
-use glance::shapes::{Shape, ALL};
-use glance::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
+use agentdot::config::Config;
+use agentdot::ipc::now_ms;
+use agentdot::limits::{Hit, Window};
+use agentdot::overlay::Core;
+use agentdot::render::{Fonts, Painter, Palette, Rgba};
+use agentdot::settings::{self, Model};
+use agentdot::shapes::{Shape, ALL};
+use agentdot::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
 use tiny_skia::{
@@ -546,7 +546,7 @@ fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     pix
 }
 
-/// The settings window in a plain frame, as `glance settings` or the panel's cog opens it.
+/// The settings window in a plain frame, as `agentdot settings` or the panel's cog opens it.
 fn settings_window() {
     let (ww, wh) = (settings::W, settings::height());
     let bar = 30.0;
@@ -558,7 +558,7 @@ fn settings_window() {
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal };
         // Window frame and title bar.
         p.rrect(19.0, 19.0, ww + 2.0, wh + bar + 2.0, 9.0, Some(Rgba::hex(0x181825)), Some((TEXT.a(0.12), 1.0)));
-        let title = "glance settings";
+        let title = "agentdot settings";
         let tw = p.fonts.measure(title, 12.0, true);
         p.text(title, 20.0 + (ww - tw) / 2.0, 20.0 + bar / 2.0 + 4.0, 12.0, true, SUBTLE);
         for (i, hex) in [0xf38ba8, 0xf9e2af, 0xa6e3a1].into_iter().enumerate() {

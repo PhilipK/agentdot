@@ -143,7 +143,7 @@ fn load_font(candidates: &[FontFile]) -> fontdue::Font {
             }
         }
     }
-    panic!("glance: no usable font found in {candidates:?}");
+    panic!("agentdot: no usable font found in {candidates:?}");
 }
 
 #[cfg(target_os = "linux")]

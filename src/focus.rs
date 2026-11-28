@@ -10,7 +10,7 @@ pub fn focus(origin: Origin) {
         #[cfg(unix)]
         kitty_focus(&origin);
         if let Err(e) = imp::activate(&origin) {
-            eprintln!("glance: focus failed: {e}");
+            eprintln!("agentdot: focus failed: {e}");
         }
     });
 }
@@ -71,7 +71,7 @@ if (best) {{
 }}
 "#
         );
-        let name = format!("glance-focus-{}", std::process::id());
+        let name = format!("agentdot-focus-{}", std::process::id());
         let path = std::env::temp_dir().join(format!("{name}.js"));
         std::fs::write(&path, script).map_err(|e| e.to_string())?;
         let qdbus = |args: &[&str]| {

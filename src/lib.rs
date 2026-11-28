@@ -20,7 +20,7 @@ mod ui_macos;
 #[cfg(windows)]
 mod ui_windows;
 
-/// Open the settings window (`glance settings`).
+/// Open the settings window (`agentdot settings`).
 pub fn run_settings() -> Result<(), String> {
     settings_window::run()
 }

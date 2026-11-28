@@ -25,6 +25,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agentdot"
+version = "0.1.0"
+dependencies = [
+ "core-graphics 0.24.0",
+ "fontdue",
+ "foreign-types",
+ "gif",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit 0.21.1",
+ "softbuffer",
+ "tiny-skia 0.12.0",
+ "wayland-client",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -531,27 +552,6 @@ checksum = "4ae047235e33e2829703574b54fdec96bfbad892062d97fed2f76022287de61b"
 dependencies = [
  "color_quant",
  "weezl",
-]
-
-[[package]]
-name = "glance"
-version = "0.1.0"
-dependencies = [
- "core-graphics 0.24.0",
- "fontdue",
- "foreign-types",
- "gif",
- "libc",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "serde",
- "serde_json",
- "smithay-client-toolkit 0.21.1",
- "softbuffer",
- "tiny-skia 0.12.0",
- "wayland-client",
- "windows-sys 0.61.2",
- "winit",
 ]
 
 [[package]]

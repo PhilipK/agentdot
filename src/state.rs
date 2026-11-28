@@ -70,7 +70,7 @@ pub struct Origin {
     pub console_window: Option<u64>,
 }
 
-/// One message from `glance hook` to the daemon.
+/// One message from `agentdot hook` to the daemon.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HookMsg {
     pub origin: Origin,
@@ -1090,7 +1090,7 @@ mod tests {
     }
 
     fn transcript(name: &str, lines: &[Value]) -> String {
-        let dir = std::env::temp_dir().join(format!("glance-state-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentdot-state-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();

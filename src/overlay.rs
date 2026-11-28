@@ -150,15 +150,15 @@ pub struct Core {
     hover_since: Option<Instant>,
     left_at: Option<Instant>,
     expanded: bool,
-    /// Expanded by `glance toggle`; stays open until toggled or hovered and left.
+    /// Expanded by `agentdot toggle`; stays open until toggled or hovered and left.
     pinned: bool,
     /// Sessions the user dismissed, hidden until their status changes.
     dismissed: HashMap<String, u64>,
     /// Auto hide mode: stay hidden until a session needs the user.
     auto_hide: bool,
-    /// `glance mute`: silence every sound regardless of the config.
+    /// `agentdot mute`: silence every sound regardless of the config.
     muted: bool,
-    /// Brief text pill confirming a `glance autohide` or `glance mute` toggle.
+    /// Brief text pill confirming a `agentdot autohide` or `agentdot mute` toggle.
     flash: Option<(Instant, &'static str)>,
     /// Seconds left on the drawn limit countdown, to redraw as it ticks.
     countdown_key: Option<u64>,
@@ -502,12 +502,12 @@ impl Core {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as glance.exe.
+            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentdot.exe.
             cmd.creation_flags(0x0800_0000);
         }
         match cmd.spawn() {
             Ok(child) => self.settings = Some(child),
-            Err(e) => eprintln!("glance: could not open settings: {e}"),
+            Err(e) => eprintln!("agentdot: could not open settings: {e}"),
         }
     }
 
@@ -1224,17 +1224,17 @@ fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
 }
 
 fn state_path() -> std::path::PathBuf {
-    ipc::runtime_dir().join("glance-state.json")
+    ipc::runtime_dir().join("agentdot-state.json")
 }
 
-/// Runtime `glance autohide` choice, kept next to the state file so it survives restarts.
+/// Runtime `agentdot autohide` choice, kept next to the state file so it survives restarts.
 pub fn autohide_path() -> std::path::PathBuf {
-    state_path().with_file_name("glance-autohide.json")
+    state_path().with_file_name("agentdot-autohide.json")
 }
 
-/// Runtime `glance mute` choice, kept next to the state file so it survives restarts.
+/// Runtime `agentdot mute` choice, kept next to the state file so it survives restarts.
 pub fn mute_path() -> std::path::PathBuf {
-    state_path().with_file_name("glance-mute.json")
+    state_path().with_file_name("agentdot-mute.json")
 }
 
 fn save_state(state: &State) {
