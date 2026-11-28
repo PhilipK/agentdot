@@ -22,6 +22,27 @@ Subagents show up too: in the pill, small dots orbit a session's dot, one per ru
 In the panel each session lists its subagents (up to four, then "+N more") with their type or
 task, current tool and run time. Finished ones linger for 20 s.
 
+## Usage limits
+
+A thin ring just inside the pill's border traces your 5 hour ("session") plan usage: it starts
+at the top center and runs clockwise, a full lap at 100%. It is green below 50%, yellow from
+50%, peach from 80% and red from 95%, and drops back once the window resets. The panel lists it
+too: `Session 63%` with a bar, time until the window resets, and weekly usage.
+
+When a turn is refused because a limit was reached, the pill shows a clock and a ticking
+countdown to when you can resume (`1:23:45`), the session's row says `Usage limit · resumes in
+…`, and the panel shows the limit in red. The pill stays visible while the countdown runs, even
+in auto hide mode. When the limit lifts it flashes "limit reset" (with the done sound if
+`sound_done` is on).
+
+Claude Code only hands usage to status line commands, not to hooks, so `glance install` puts
+`glance statusline` in front of your status line: it forwards `rate_limits` to the daemon and
+then runs your original command (kept in `~/.config/glance/statusline.json`) with the same
+input, so the status line looks the same. Without a status line of your own it prints nothing.
+`glance uninstall` restores the original. Usage needs a Claude subscription (API key sessions
+have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
+panel line can be turned off with `show_session_limit`; the countdown always shows.
+
 ## How it works
 
 * Claude Code hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
@@ -40,10 +61,10 @@ task, current tool and run time. Finished ones linger for 20 s.
 ```sh
 cargo build --release
 install -Dm755 target/release/glance ~/.local/bin/glance
-~/.local/bin/glance install     # hooks in ~/.claude/settings.json + systemd user service
+~/.local/bin/glance install     # hooks + status line wrapper in ~/.claude/settings.json, systemd user service
 ```
 
-`glance uninstall` removes both. Running sessions pick up the hooks without a restart.
+`glance uninstall` removes them again. Running sessions pick up the hooks without a restart.
 
 Optional, for tab switching in kitty, add to `kitty.conf` and restart kitty:
 
@@ -106,11 +127,12 @@ jump`), bound under its details, or skhd / Hammerspoon.
 ## Commands
 
 ```
-glance status   # sessions the daemon knows, as JSON
-glance toggle   # expand/collapse the panel; bind to a global shortcut
-glance jump     # focus the session that most needs you; bind to a global shortcut
-glance autohide # toggle auto hide mode; bind to a global shortcut
-glance quit     # stop the daemon
+glance status     # sessions the daemon knows, as JSON
+glance statusline # status line wrapper set up by install: forwards usage limits
+glance toggle     # expand/collapse the panel; bind to a global shortcut
+glance jump       # focus the session that most needs you; bind to a global shortcut
+glance autohide   # toggle auto hide mode; bind to a global shortcut
+glance quit       # stop the daemon
 ```
 
 KDE global shortcuts: put a `net.local.glance-jump.desktop` (Exec `glance jump`,
@@ -145,7 +167,8 @@ pill. That choice overrides `auto_hide` in the config and survives daemon restar
   "opacity": 0.9,
   "hide_when_empty": true,
   "auto_hide": false,
-  "auto_hide_linger_secs": 25
+  "auto_hide_linger_secs": 25,
+  "show_session_limit": true
 }
 ```
 

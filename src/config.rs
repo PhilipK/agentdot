@@ -32,6 +32,8 @@ pub struct Config {
     pub auto_hide: bool,
     /// In auto hide mode, how long an unseen finished turn keeps the pill shown.
     pub auto_hide_linger_secs: u64,
+    /// Trace 5 hour usage around the pill and list it in the panel.
+    pub show_session_limit: bool,
 }
 
 impl Default for Config {
@@ -46,6 +48,7 @@ impl Default for Config {
             hide_when_empty: true,
             auto_hide: false,
             auto_hide_linger_secs: 25,
+            show_session_limit: true,
         }
     }
 }

@@ -3,6 +3,7 @@ pub mod config;
 pub mod focus;
 pub mod install;
 pub mod ipc;
+pub mod limits;
 pub mod overlay;
 pub mod proc;
 pub mod render;

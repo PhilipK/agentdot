@@ -6,6 +6,7 @@ use crate::autohide;
 use crate::config::Config;
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
+use crate::limits::{self, Hit};
 use crate::render::{Fonts, Painter, Rgba};
 use crate::state::{Alert, Session, State, Status, Subagent};
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ const MAUVE: Rgba = Rgba::hex(0xcba6f7);
 const GREEN: Rgba = Rgba::hex(0xa6e3a1);
 const PEACH: Rgba = Rgba::hex(0xfab387);
 const RED: Rgba = Rgba::hex(0xf38ba8);
+const YELLOW: Rgba = Rgba::hex(0xf9e2af);
 
 pub const PILL_H: f32 = 30.0;
 const PAD: f32 = 11.0;
@@ -30,6 +32,11 @@ pub const PANEL_W: f32 = 380.0;
 const ROW_H: f32 = 48.0;
 const PANEL_PAD: f32 = 6.0;
 const FOOTER_H: f32 = 22.0;
+/// Usage limit line above the footer.
+const LIMIT_H: f32 = 24.0;
+/// Clock icon in front of the countdown.
+const CLOCK: f32 = 11.0;
+const LABEL_SIZE: f32 = 12.5;
 /// Subagent rows under a session: where they start within its row, their height, and the cap.
 const SUB_TOP: f32 = 44.0;
 const SUB_H: f32 = 19.0;
@@ -70,6 +77,40 @@ fn status_color(st: Status) -> Rgba {
     }
 }
 
+/// Usage level: green, then yellow from 50%, peach from 80%, red from 95%.
+fn level_color(pct: f32) -> Rgba {
+    match pct {
+        p if p >= 95.0 => RED,
+        p if p >= 80.0 => PEACH,
+        p if p >= 50.0 => YELLOW,
+        _ => GREEN,
+    }
+}
+
+/// Width of a ticking text, measured with all digits as 0 so the pill does not jitter.
+fn stable_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
+    let zeros: String = text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    fonts.measure(&zeros, size, true).max(fonts.measure(text, size, true))
+}
+
+/// Usage limit data one frame needs.
+#[derive(Clone, Copy, Default)]
+struct LimitView {
+    /// 5 hour usage percent, when known and enabled.
+    session: Option<f32>,
+    week: Option<f32>,
+    /// Millis until the 5 hour window resets.
+    resets_in: Option<u64>,
+    /// Active limit hit and millis until it lifts.
+    blocked: Option<(Hit, u64)>,
+}
+
+impl LimitView {
+    fn countdown(&self) -> Option<String> {
+        self.blocked.map(|(_, left)| limits::countdown(left))
+    }
+}
+
 fn ago(ms: u64) -> String {
     let s = ms / 1000;
     match s {
@@ -97,6 +138,10 @@ pub struct Core {
     auto_hide: bool,
     /// Brief text pill confirming a `glance autohide` toggle.
     flash: Option<(Instant, &'static str)>,
+    /// Seconds left on the drawn limit countdown, to redraw as it ticks.
+    countdown_key: Option<u64>,
+    /// Drawn 5 hour usage, to redraw when the window resets.
+    ring_key: Option<u32>,
     last_reap: Instant,
     dirty: bool,
 }
@@ -112,6 +157,8 @@ impl Core {
         Core {
             auto_hide,
             flash: None,
+            countdown_key: None,
+            ring_key: None,
             cfg,
             state: load_state(),
             fonts: Fonts::load(),
@@ -137,11 +184,25 @@ impl Core {
         View { sessions }
     }
 
-    /// The most urgent unseen session, named in the collapsed pill.
+    fn limit_view(&self, now: u64) -> LimitView {
+        let l = &self.state.limits;
+        let show = self.cfg.show_session_limit;
+        LimitView {
+            session: l.session_used(now).filter(|_| show),
+            week: l.seven_day.map(|w| w.used_at(now)).filter(|_| show),
+            resets_in: l.five_hour.map(|w| w.resets_at).filter(|&r| r > now).map(|r| r - now),
+            blocked: l.blocked(now).map(|h| (h, h.until - now)),
+        }
+    }
+
+    /// The most urgent unseen session, named in the collapsed pill. A session stopped by the
+    /// usage limit is left out while the countdown stands in for it.
     fn urgent_label(&self, view: &View) -> Option<String> {
+        let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
         view.sessions
             .iter()
             .filter(|s| s.status.is_urgent() && !s.seen)
+            .filter(|s| !(blocked && s.limited))
             .max_by_key(|s| (s.status, s.since))
             .map(|s| s.project())
     }
@@ -155,6 +216,10 @@ impl Core {
         if self.expanded || self.flash.is_some() {
             return false;
         }
+        // Waiting out a usage limit: keep the countdown in view.
+        if self.state.limits.blocked(ipc::now_ms()).is_some() {
+            return false;
+        }
         if view.sessions.is_empty() {
             return self.cfg.hide_when_empty || self.auto_hide;
         }
@@ -166,9 +231,11 @@ impl Core {
     pub fn desired_size(&self) -> (u32, u32) {
         let view = self.view();
         let n = view.sessions.len();
+        let lv = self.limit_view(ipc::now_ms());
         if self.expanded {
             let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| session_h(s)).sum() };
-            let h = PANEL_PAD * 2.0 + rows + FOOTER_H;
+            let limit_row = if lv.session.is_some() || lv.blocked.is_some() { LIMIT_H } else { 0.0 };
+            let h = PANEL_PAD * 2.0 + rows + limit_row + FOOTER_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if let Some((_, text)) = self.flash {
@@ -178,12 +245,19 @@ impl Core {
         if self.hidden_in(&view) {
             return (1, 1);
         }
+        let countdown = lv.countdown().map(|c| CLOCK + 5.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
         if n == 0 {
-            return (PILL_H as u32, PILL_H as u32);
+            return match countdown {
+                Some(cw) => ((PAD * 2.0 + cw).ceil() as u32, PILL_H as u32),
+                None => (PILL_H as u32, PILL_H as u32),
+            };
         }
         let mut w = PAD * 2.0 + n as f32 * DOT + (n as f32 - 1.0) * GAP;
         if let Some(label) = self.urgent_label(&view) {
-            w += GAP + self.fonts.measure(&label, 12.5, true).min(160.0);
+            w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(160.0);
+        }
+        if let Some(cw) = countdown {
+            w += GAP + cw;
         }
         (w.ceil() as u32, PILL_H as u32)
     }
@@ -244,6 +318,11 @@ impl Core {
                 let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
                 self.flash = Some((Instant::now(), text));
                 self.changed();
+            }
+            Request::Limits(update) => {
+                if self.state.limits.update(update, ipc::now_ms()) {
+                    self.changed();
+                }
             }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
@@ -360,10 +439,11 @@ impl Core {
                 self.changed();
             }
         }
+        self.tick_limits();
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.state.reap();
-            let interrupted = self.state.check_interrupts(ipc::now_ms());
+            let interrupted = self.state.check_interrupts(ipc::now_ms()) | self.state.check_limits(ipc::now_ms());
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
             if reaped || interrupted {
@@ -373,6 +453,35 @@ impl Core {
             if self.expanded {
                 self.dirty = true;
             }
+        }
+    }
+
+    /// Tick the limit countdown, announce when the limit lifts, follow the window reset.
+    fn tick_limits(&mut self) {
+        let now = ipc::now_ms();
+        match self.state.limits.blocked(now) {
+            Some(hit) => {
+                let key = (hit.until - now).div_ceil(1000);
+                if self.countdown_key != Some(key) {
+                    self.countdown_key = Some(key);
+                    self.dirty = true;
+                }
+            }
+            None => {
+                if self.state.limits.hit.take().is_some() {
+                    if self.countdown_key.is_some() {
+                        self.flash = Some((Instant::now(), "limit reset"));
+                        self.on_alert(Alert::Done);
+                    }
+                    self.changed();
+                }
+                self.countdown_key = None;
+            }
+        }
+        let ring = self.state.limits.session_used(now).map(|p| (p * 10.0).round() as u32);
+        if ring != self.ring_key {
+            self.ring_key = ring;
+            self.dirty = true;
         }
     }
 
@@ -393,14 +502,15 @@ impl Core {
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
+        let lv = self.limit_view(now_ms);
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts };
         p.clear();
         if expanded {
-            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t);
+            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_deref(), now_ms, t, &lv);
         } else if let Some(text) = flash {
             draw_flash(&mut p, w as f32, text, opacity);
         } else if !hidden {
-            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity);
+            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity, &lv);
         }
         Some(pix)
     }
@@ -479,7 +589,30 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, now
     }
 }
 
-fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>, t: f32, opacity: f32) {
+/// Small clock face for the limit countdown, centered on (`cx`, `cy`).
+fn draw_clock(p: &mut Painter, cx: f32, cy: f32, c: Rgba) {
+    let r = CLOCK / 2.0 - 0.75;
+    p.ring(cx, cy, r, 1.4, c);
+    p.rrect(cx - 0.6, cy - r + 2.2, 1.2, r - 1.6, 0.6, Some(c), None);
+    p.rrect(cx - 0.6, cy - 0.6, r - 1.8, 1.2, 0.6, Some(c), None);
+}
+
+/// Clock plus countdown starting at `x`. Returns the width used.
+fn draw_countdown(p: &mut Painter, x: f32, cy: f32, text: &str, c: Rgba) -> f32 {
+    draw_clock(p, x + CLOCK / 2.0, cy, c);
+    let tw = p.text(text, x + CLOCK + 5.0, cy + 4.5, LABEL_SIZE, true, c);
+    CLOCK + 5.0 + tw
+}
+
+fn draw_pill(
+    p: &mut Painter,
+    w: f32,
+    sessions: &[Session],
+    label: Option<&str>,
+    t: f32,
+    opacity: f32,
+    lv: &LimitView,
+) {
     let h = PILL_H;
     let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen);
     let bg = BASE.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
@@ -490,8 +623,20 @@ fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>,
         (TEXT.a(0.10), 1.0)
     };
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(bg), Some(border));
+    if let Some(pct) = lv.session {
+        // Usage ring just inside the border, a full lap at 100%.
+        let (i, sw) = (3.25, 1.6);
+        p.rrect(i, i, w - 2.0 * i, h - 2.0 * i, h / 2.0 - i, None, Some((TEXT.a(0.07), sw)));
+        p.stadium_progress(i, i, w - 2.0 * i, h - 2.0 * i, pct / 100.0, sw, level_color(pct).a(0.9));
+    }
+    let countdown = lv.countdown();
     if sessions.is_empty() {
-        p.ring(w / 2.0, h / 2.0, 3.0, 1.2, FAINT.a(0.8));
+        match &countdown {
+            Some(c) => {
+                draw_countdown(p, PAD, h / 2.0, c, RED);
+            }
+            None => p.ring(w / 2.0, h / 2.0, 3.0, 1.2, FAINT.a(0.8)),
+        }
         return;
     }
     let mut x = PAD + DOT / 2.0;
@@ -500,12 +645,55 @@ fn draw_pill(p: &mut Painter, w: f32, sessions: &[Session], label: Option<&str>,
         draw_satellites(p, x, h / 2.0, s.running_subagents(), t);
         x += DOT + GAP;
     }
+    let mut x0 = x - DOT / 2.0;
     if let Some(label) = label {
-        let x0 = x - DOT / 2.0;
-        let max = w - x0 - PAD;
-        let text = p.fonts.fit(label, 12.5, true, max);
-        p.text(&text, x0, h / 2.0 + 4.5, 12.5, true, PEACH);
+        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 5.0 + stable_width(p.fonts, c, LABEL_SIZE));
+        let max = w - x0 - PAD - reserve;
+        let text = p.fonts.fit(label, LABEL_SIZE, true, max);
+        x0 += p.text(&text, x0, h / 2.0 + 4.5, LABEL_SIZE, true, PEACH) + GAP;
     }
+    if let Some(c) = &countdown {
+        draw_countdown(p, x0, h / 2.0, c, RED);
+    }
+}
+
+/// Usage line above the footer: 5 hour usage with a bar, or the countdown while limited.
+fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
+    let (x, right) = (18.0, w - 16.0);
+    let base = top + 15.5;
+    p.rrect(PANEL_PAD + 8.0, top, w - 2.0 * (PANEL_PAD + 8.0), 1.0, 0.5, Some(TEXT.a(0.08)), None);
+    if let Some((hit, left)) = lv.blocked {
+        let what = if hit.weekly { "Weekly limit reached" } else { "Usage limit reached" };
+        p.text(what, x, base, 12.0, true, RED);
+        let c = format!("resumes in {}", limits::countdown(left));
+        let cw = p.fonts.measure(&c, 12.0, true);
+        p.text(&c, right - cw, base, 12.0, true, TEXT);
+        return;
+    }
+    let Some(pct) = lv.session else { return };
+    let used = p.text("Session", x, base, 12.0, false, SUBTLE);
+    let num = format!("{pct:.0}%");
+    let nx = x + used + 5.0;
+    let nw = p.text(&num, nx, base, 12.0, true, level_color(pct));
+    let bx = nx + nw.max(p.fonts.measure("100%", 12.0, true)) + 8.0;
+    let bar_w = 70.0;
+    let by = base - 6.0;
+    p.rrect(bx, by, bar_w, 4.0, 2.0, Some(TEXT.a(0.10)), None);
+    if pct > 0.0 {
+        p.rrect(bx, by, (bar_w * pct / 100.0).max(4.0), 4.0, 2.0, Some(level_color(pct)), None);
+    }
+    let mut info = Vec::new();
+    if let Some(r) = lv.resets_in {
+        info.push(format!("resets in {}", limits::short(r)));
+    }
+    if let Some(wk) = lv.week {
+        info.push(format!("week {wk:.0}%"));
+    }
+    let info = info.join(" · ");
+    let avail = right - (bx + bar_w + 10.0);
+    let info = p.fonts.fit(&info, 11.0, false, avail);
+    let iw = p.fonts.measure(&info, 11.0, false);
+    p.text(&info, right - iw, base, 11.0, false, FAINT);
 }
 
 fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
@@ -514,7 +702,17 @@ fn draw_flash(p: &mut Painter, w: f32, text: &str, opacity: f32) {
     p.text(text, PAD, h / 2.0 + 4.5, 12.5, true, TEXT);
 }
 
-fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option<&str>, now: u64, t: f32) {
+#[allow(clippy::too_many_arguments)]
+fn draw_panel(
+    p: &mut Painter,
+    w: f32,
+    h: f32,
+    sessions: &[Session],
+    hit: Option<&str>,
+    now: u64,
+    t: f32,
+    lv: &LimitView,
+) {
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 14.0, Some(BASE.a(0.95)), Some((TEXT.a(0.12), 1.0)));
     if sessions.is_empty() {
         p.text("No Claude sessions running", 18.0, PANEL_PAD + ROW_H / 2.0 + 4.5, 13.0, false, SUBTLE);
@@ -551,7 +749,12 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
             Status::Working | Status::Idle => SUBTLE,
             other => status_color(other),
         };
-        let act = p.fonts.fit(&s.activity, 12.0, false, right - x);
+        let activity = match (s.limited, lv.blocked) {
+            (true, Some((_, left))) => format!("Usage limit · resumes in {}", limits::countdown(left)),
+            (true, None) => "Usage limit lifted · ready to resume".into(),
+            _ => s.activity.clone(),
+        };
+        let act = p.fonts.fit(&activity, 12.0, false, right - x);
         p.text(&act, x, top + 38.0, 12.0, false, act_color);
 
         let (subs, more) = sub_rows(s);
@@ -571,6 +774,9 @@ fn draw_panel(p: &mut Painter, w: f32, h: f32, sessions: &[Session], hit: Option
             let cy = top + SUB_TOP + (subs.len() as f32 + 0.5) * SUB_H;
             p.text(&format!("+{more} more"), sx, cy + 4.0, 10.5, false, FAINT);
         }
+    }
+    if lv.session.is_some() || lv.blocked.is_some() {
+        draw_limit_row(p, w, h - PANEL_PAD - FOOTER_H - LIMIT_H, lv);
     }
     let fy = h - PANEL_PAD - 7.0;
     p.text("click: jump to terminal   right click: dismiss", 18.0, fy, 10.5, false, FAINT.a(0.8));

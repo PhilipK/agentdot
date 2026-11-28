@@ -19,6 +19,8 @@ pub enum Request {
     Jump,
     /// Toggle auto hide mode (for a global shortcut).
     AutoHide,
+    /// Plan usage from `glance statusline`.
+    Limits(crate::limits::Update),
     /// Stop the daemon.
     Quit,
 }

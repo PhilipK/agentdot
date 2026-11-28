@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::limits::{Hit, Limits};
+
 /// What a session is doing, ordered from least to most urgent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Status {
@@ -120,6 +122,12 @@ pub struct Session {
     pub spawns: Vec<Spawn>,
     /// User already looked at this Done/NeedsInput state.
     pub seen: bool,
+    /// The failed turn was refused for usage; see `State::limits` for when it lifts.
+    #[serde(default)]
+    pub limited: bool,
+    /// Turn failed on a rate limit but its reset time is not known yet (transcript lags).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_pending: bool,
 }
 
 impl Session {
@@ -187,7 +195,13 @@ pub enum Alert {
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
     pub sessions: BTreeMap<String, Session>,
+    /// Plan usage, shared by all sessions of the account.
+    #[serde(default)]
+    pub limits: Limits,
 }
+
+/// How long after a rate limit failure to keep looking for its reset time.
+const LIMIT_CHECK_MS: u64 = 30_000;
 
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -280,6 +294,8 @@ impl State {
             subagents: Vec::new(),
             spawns: Vec::new(),
             seen: false,
+            limited: false,
+            limit_pending: false,
         });
         sess.last_event = now;
         sess.prune_subagents(now);
@@ -310,6 +326,8 @@ impl State {
             }
             sess.status = status;
             sess.activity = activity;
+            sess.limited = false;
+            sess.limit_pending = false;
         };
 
         match event.as_str() {
@@ -342,6 +360,7 @@ impl State {
                     });
                 }
                 if !in_subagent {
+                    self.limits.clear_if_older(now);
                     set(sess, Status::Working, what);
                 } else if sess.status != Status::Working {
                     // Subagent rows show their own tools; only wake the main row.
@@ -435,6 +454,7 @@ impl State {
                 if in_subagent {
                     return None;
                 }
+                self.limits.clear_if_older(now);
                 let n = sess.running_subagents();
                 if n > 0 {
                     set(sess, Status::Working, background_line(n));
@@ -448,6 +468,17 @@ impl State {
             "StopFailure" => {
                 let err = s(p, "error").unwrap_or("error").replace('_', " ");
                 set(sess, Status::Error, format!("Failed · {err}"));
+                if s(p, "error") == Some("rate_limit") && !in_subagent {
+                    let message = s(p, "last_assistant_message").or(s(p, "error_details")).unwrap_or("");
+                    match self.limits.hit_from_failure(sess.transcript.as_deref(), message, now) {
+                        Some(hit) => {
+                            self.limits.hit = Some(hit);
+                            sess.limited = true;
+                            sess.activity = "Usage limit reached".into();
+                        }
+                        None => sess.limit_pending = true,
+                    }
+                }
             }
             _ => {}
         }
@@ -486,6 +517,28 @@ impl State {
 
     pub fn prune_subagents(&mut self, now: u64) -> bool {
         self.sessions.values_mut().fold(false, |acc, s| s.prune_subagents(now) | acc)
+    }
+
+    /// Retry finding the reset time of a rate limit failure the transcript did not show yet.
+    pub fn check_limits(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        for sess in self.sessions.values_mut() {
+            if !sess.limit_pending {
+                continue;
+            }
+            if sess.status != Status::Error || now.saturating_sub(sess.since) > LIMIT_CHECK_MS {
+                sess.limit_pending = false;
+                continue;
+            }
+            if let Some(hit) = self.limits.hit_from_failure(sess.transcript.as_deref(), "", now) {
+                self.limits.hit = Some(Hit { at: sess.since, ..hit });
+                sess.limited = true;
+                sess.limit_pending = false;
+                sess.activity = "Usage limit reached".into();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Detect turns the user interrupted (no hook fires for that) by peeking at the transcript.
@@ -708,6 +761,62 @@ mod tests {
         assert!(st.sessions["s1"].subagents.is_empty());
         let round: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
         assert_eq!(round.sessions.len(), 1);
+    }
+
+    fn transcript(name: &str, lines: &[Value]) -> String {
+        let dir = std::env::temp_dir().join(format!("glance-state-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn refused(resets_secs: u64) -> Value {
+        json!({"type": "assistant", "error": "rate_limit",
+            "quotaLimits": {"status": "rejected", "resetsAt": resets_secs, "rateLimitType": "five_hour"}})
+    }
+
+    #[test]
+    fn usage_limit_failure_records_hit() {
+        let mut st = State::default();
+        let path = transcript("hit.jsonl", &[refused(5_000)]);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+        let a = ev(&mut st, "StopFailure", json!({"error": "rate_limit",
+            "last_assistant_message": "You've hit your 5-hour limit · resets 8:20pm"}), 2_000);
+        assert_eq!(a, Some(Alert::NeedsInput));
+        let s1 = &st.sessions["s1"];
+        assert!(s1.limited && !s1.limit_pending);
+        assert_eq!(st.limits.blocked(2_000).map(|h| h.until), Some(5_000_000));
+        // Work going through again means the limit is gone.
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 3_000);
+        assert!(st.limits.blocked(3_000).is_some() && !st.sessions["s1"].limited);
+        ev(&mut st, "PreToolUse", json!({"tool_name": "Read"}), 4_000);
+        assert!(st.limits.hit.is_none());
+    }
+
+    #[test]
+    fn usage_limit_found_when_transcript_catches_up() {
+        let mut st = State::default();
+        let ok = json!({"type": "assistant", "message": {"content": "hi"}});
+        let path = transcript("lag.jsonl", &[ok.clone()]);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path.clone()}), 1_000);
+        ev(&mut st, "StopFailure", json!({"error": "rate_limit"}), 2_000);
+        assert!(st.sessions["s1"].limit_pending && st.limits.hit.is_none());
+        assert!(!st.check_limits(4_000));
+        std::fs::write(&path, format!("{ok}\n{}\n", refused(9_000))).unwrap();
+        assert!(st.check_limits(6_000));
+        assert!(st.sessions["s1"].limited);
+        assert_eq!(st.limits.hit.map(|h| (h.until, h.at)), Some((9_000_000, 2_000)));
+    }
+
+    #[test]
+    fn plain_rate_limit_is_not_a_usage_limit() {
+        let mut st = State::default();
+        ev(&mut st, "StopFailure", json!({"error": "rate_limit", "last_assistant_message": "Overloaded"}), 2_000);
+        assert!(st.limits.hit.is_none() && !st.sessions["s1"].limited);
+        assert!(!st.check_limits(2_000 + LIMIT_CHECK_MS + 1));
+        assert!(!st.sessions["s1"].limit_pending);
     }
 
     #[test]

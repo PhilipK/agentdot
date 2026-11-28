@@ -5,6 +5,7 @@ const USAGE: &str = "glance: tiny always on top overlay for Claude Code sessions
 usage:
   glance            run the overlay (same as `glance daemon`)
   glance hook       forward a Claude Code hook event on stdin to the overlay
+  glance statusline forward usage limits from the status line, then run the wrapped one
   glance status     print the sessions the overlay knows about
   glance toggle     expand or collapse the panel (bind to a global shortcut)
   glance jump       focus the terminal of the session that most needs you
@@ -18,6 +19,10 @@ fn main() {
     let result = match arg.as_str() {
         "hook" => {
             ipc::run_hook();
+            Ok(())
+        }
+        "statusline" => {
+            glance::limits::run_statusline();
             Ok(())
         }
         "daemon" => glance::run_daemon(),

@@ -194,6 +194,51 @@ impl Painter<'_> {
         self.pix.stroke_path(&path, &paint(c), &st, tf, None);
     }
 
+    /// Stroke the first `frac` of a stadium outline (rounded rect with fully round ends),
+    /// clockwise from the top center: a progress ring around a pill.
+    pub fn stadium_progress(&mut self, x: f32, y: f32, w: f32, h: f32, frac: f32, width: f32, c: Rgba) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let r = h / 2.0;
+        let straight = (w - h).max(0.0);
+        let total = 2.0 * straight + 2.0 * PI * r;
+        let len = total * frac.clamp(0.0, 1.0);
+        if len <= 0.0 {
+            return;
+        }
+        let point = |mut d: f32| -> (f32, f32) {
+            let half = straight / 2.0;
+            if d <= half {
+                return (x + w / 2.0 + d, y);
+            }
+            d -= half;
+            if d <= PI * r {
+                let a = -FRAC_PI_2 + d / r;
+                return (x + w - r + r * a.cos(), y + r + r * a.sin());
+            }
+            d -= PI * r;
+            if d <= straight {
+                return (x + w - r - d, y + h);
+            }
+            d -= straight;
+            if d <= PI * r {
+                let a = FRAC_PI_2 + d / r;
+                return (x + r + r * a.cos(), y + r + r * a.sin());
+            }
+            d -= PI * r;
+            (x + r + d, y)
+        };
+        let steps = (len.ceil() as usize).max(2);
+        let mut pb = PathBuilder::new();
+        for i in 0..=steps {
+            let (px, py) = point(len * i as f32 / steps as f32);
+            if i == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
+        }
+        let Some(path) = pb.finish() else { return };
+        let st = Stroke { width, line_cap: tiny_skia::LineCap::Round, ..Stroke::default() };
+        let tf = self.tf();
+        self.pix.stroke_path(&path, &paint(c), &st, tf, None);
+    }
+
     /// Draw text with its baseline at logical `y`. Returns the advance in logical px.
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool, c: Rgba) -> f32 {
         let s = self.scale;

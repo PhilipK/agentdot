@@ -23,9 +23,9 @@ fn settings_path() -> PathBuf {
     crate::config::home().join(".claude").join("settings.json")
 }
 
-/// The hook command line. Claude Code on Windows runs hooks through Git Bash, which eats
+/// A `glance <sub>` command line. Claude Code on Windows runs hooks through Git Bash, which eats
 /// backslashes, so use forward slashes there; quote paths with spaces.
-fn hook_command(exe: &Path) -> String {
+fn command(exe: &Path, sub: &str) -> String {
     let mut path = exe.to_string_lossy().into_owned();
     if cfg!(windows) {
         path = path.trim_start_matches(r"\\?\").replace('\\', "/");
@@ -33,7 +33,49 @@ fn hook_command(exe: &Path) -> String {
     if path.contains(' ') {
         path = format!("\"{path}\"");
     }
-    format!("{path} hook")
+    format!("{path} {sub}")
+}
+
+fn is_ours_statusline(v: &Value) -> bool {
+    v["command"].as_str().is_some_and(|c| c.ends_with(" statusline") && c.contains("glance"))
+}
+
+/// Put `glance statusline` in front of the user's status line (it only receives the usage
+/// limits), keeping the original to run after it. Other fields like `padding` stay.
+fn wrap_statusline(settings: &mut Value, ours: &str) -> Result<(), String> {
+    let obj = settings.as_object_mut().ok_or("settings.json is not an object")?;
+    let saved = crate::limits::wrapped_path();
+    let current = obj.get("statusLine").cloned();
+    let mut line = match current {
+        Some(v) if is_ours_statusline(&v) => v,
+        Some(v) if v.get("command").is_some() => {
+            std::fs::create_dir_all(saved.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&saved, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+            println!("status line wrapped, original kept in {}", saved.display());
+            v
+        }
+        _ => {
+            let _ = std::fs::remove_file(&saved);
+            json!({"type": "command"})
+        }
+    };
+    line["command"] = json!(ours);
+    obj.insert("statusLine".into(), line);
+    Ok(())
+}
+
+/// Give the user's status line back, or drop ours if there was none.
+fn unwrap_statusline(settings: &mut Value) {
+    let Some(obj) = settings.as_object_mut() else { return };
+    if !obj.get("statusLine").is_some_and(is_ours_statusline) {
+        return;
+    }
+    let saved = crate::limits::wrapped_path();
+    match std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        Some(orig) => obj.insert("statusLine".into(), orig),
+        None => obj.remove("statusLine"),
+    };
+    let _ = std::fs::remove_file(saved);
 }
 
 fn is_ours(entry: &Value) -> bool {
@@ -74,9 +116,11 @@ fn write_settings(v: &Value) -> Result<(), String> {
 
 pub fn install() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let command = hook_command(&exe);
+    let statusline = command(&exe, "statusline");
+    let command = command(&exe, "hook");
 
     let mut settings = strip(read_settings()?);
+    wrap_statusline(&mut settings, &statusline)?;
     let hooks = settings
         .as_object_mut()
         .ok_or("settings.json is not an object")?
@@ -98,7 +142,9 @@ pub fn install() -> Result<(), String> {
 }
 
 pub fn uninstall() -> Result<(), String> {
-    write_settings(&strip(read_settings()?))?;
+    let mut settings = strip(read_settings()?);
+    unwrap_statusline(&mut settings);
+    write_settings(&settings)?;
     autostart::uninstall();
     println!("glance hooks and autostart removed");
     Ok(())
