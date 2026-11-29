@@ -8,7 +8,7 @@
 //! is off screen (a fullscreen app, or an auto hidden menu bar) the item's window is occluded,
 //! and the window goes back to being the corner pill.
 
-use crate::config::Corner;
+use crate::display::{self, Rect};
 use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core};
 use core_graphics::base::{kCGBitmapByteOrder32Little, kCGImageAlphaPremultipliedFirst, kCGRenderingIntentDefault};
@@ -24,10 +24,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, MonitorHandleExtMacOS, WindowAttributesExtMacOS};
+use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
 
@@ -93,6 +93,38 @@ struct Surface {
     ns_window: Retained<AnyObject>,
     view: Retained<AnyObject>,
     layer: Retained<AnyObject>,
+}
+
+/// One display: its name as in System Settings (`DELL U2720Q`; macOS numbers identical ones) and
+/// its place in global points, y up.
+struct Screen {
+    name: String,
+    frame: Rect,
+    /// `frame` without the menu bar and Dock.
+    visible: Rect,
+    scale: f64,
+}
+
+fn rect(r: NSRect) -> Rect {
+    Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height }
+}
+
+/// Every display, the primary one first.
+fn screens() -> Vec<Screen> {
+    autoreleasepool(|_| unsafe {
+        let list: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
+        let count: usize = msg_send![&*list, count];
+        (0..count)
+            .map(|i| {
+                let s: Retained<AnyObject> = msg_send![&*list, objectAtIndex: i];
+                let name: Retained<NSString> = msg_send![&*s, localizedName];
+                let frame: NSRect = msg_send![&*s, frame];
+                let visible: NSRect = msg_send![&*s, visibleFrame];
+                let scale: f64 = msg_send![&*s, backingScaleFactor];
+                Screen { name: name.to_string(), frame: rect(frame), visible: rect(visible), scale }
+            })
+            .collect()
+    })
 }
 
 /// The menu bar strip.
@@ -251,7 +283,7 @@ impl Bar {
     }
 }
 
-/// Logical size, scale and origin of the last presented frame.
+/// Logical size, scale and top left (points) of the last presented frame.
 type Shown = ((u32, u32), f64, (i32, i32));
 
 struct Mac {
@@ -261,7 +293,7 @@ struct Mac {
     bar: Option<Bar>,
     /// Creating the status item failed; stay with the corner pill.
     bar_failed: bool,
-    /// Last presented (logical size, scale, physical origin).
+    /// Last presented (logical size, scale, top left in points).
     shown: Option<Shown>,
     inside: bool,
     hittest: Option<bool>,
@@ -396,60 +428,38 @@ impl Mac {
         Some(NSPoint::new(x, r.origin.y - PANEL_GAP))
     }
 
+    /// The display the corner pill belongs on: the configured one if it is plugged in, else the
+    /// primary.
+    fn screen(&self) -> Option<Screen> {
+        let mut all = screens();
+        let named = self.core.cfg.monitor.as_deref().and_then(|n| all.iter().position(|s| s.name == n));
+        (!all.is_empty()).then(|| all.swap_remove(named.unwrap_or(0)))
+    }
+
     fn update_window(&mut self, force: bool, dirty: bool) {
-        let panel_at = self.panel_origin(self.core.desired_size().0);
-        let Some(s) = &self.surface else { return };
-        let Some(monitor) = s.window.primary_monitor().or_else(|| s.window.current_monitor()) else { return };
-        // The panel opens on the strip's screen, which may not be the primary one.
-        let scale = match (&self.bar, panel_at) {
-            (Some(b), Some(_)) => b.scale(),
-            _ => monitor.scale_factor(),
-        };
         let size = self.core.desired_size();
         let (w, h) = size;
-        let (pw, ph) = ((w as f64 * scale).round() as i32, (h as f64 * scale).round() as i32);
-
-        // Keep clear of the menu bar and Dock: visibleFrame vs frame, in points.
-        let (mut top, mut right, mut bottom, mut left) = (0.0, 0.0, 0.0, 0.0);
-        if let Some(screen) = monitor.ns_screen() {
-            let screen = screen as *const AnyObject;
-            let (f, v): (NSRect, NSRect) =
-                unsafe { (msg_send![&*screen, frame], msg_send![&*screen, visibleFrame]) };
-            top = (f.origin.y + f.size.height) - (v.origin.y + v.size.height);
-            bottom = v.origin.y - f.origin.y;
-            left = v.origin.x - f.origin.x;
-            right = (f.origin.x + f.size.width) - (v.origin.x + v.size.width);
-        }
-        let px = |pt: f64| (pt * scale).round() as i32;
-        let (gx, gy) = self.core.cfg.gaps();
-        let (gx, gy) = (gx as f64, gy as f64);
-        let (mx, my) = (monitor.position().x, monitor.position().y);
-        let (mw, mh) = (monitor.size().width as i32, monitor.size().height as i32);
-        let x = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::BottomLeft => mx + px(left + gx),
-            Corner::TopRight | Corner::BottomRight => mx + mw - px(right + gx) - pw,
+        let panel_at = self.panel_origin(w);
+        let Some(s) = &self.surface else { return };
+        let Some(screen) = self.screen() else { return };
+        // The panel opens under the strip, on the strip's screen; the pill in its corner.
+        let (scale, at) = match (&self.bar, panel_at) {
+            (Some(b), Some(at)) => (b.scale(), at),
+            _ => {
+                let cfg = &self.core.cfg;
+                let (x, y) = display::top_left_y_up(screen.visible, cfg.corner, cfg.gaps(), (w as f64, h as f64));
+                (screen.scale, NSPoint::new(x, y))
+            }
         };
-        let y = match self.core.cfg.corner {
-            Corner::TopLeft | Corner::TopRight => my + px(top + gy),
-            Corner::BottomLeft | Corner::BottomRight => my + mh - px(bottom + gy) - ph,
-        };
-
-        // In menu bar mode the panel hangs under the strip; key it by its point position.
-        let (x, y) = match panel_at {
-            Some(p) => (p.x.round() as i32, p.y.round() as i32),
-            None => (x, y),
-        };
+        let (x, y) = (at.x.round() as i32, at.y.round() as i32);
         let key = (size, scale, (x, y));
         if !force && !dirty && self.shown == Some(key) {
             return;
         }
         if self.shown.map(|k| (k.0, k.2)) != Some((size, (x, y))) {
             let _ = s.window.request_inner_size(LogicalSize::new(w as f64, h as f64));
-            match panel_at {
-                Some(p) => unsafe {
-                    let _: () = msg_send![&*s.ns_window, setFrameTopLeftPoint: p];
-                },
-                None => s.window.set_outer_position(PhysicalPosition::new(x, y)),
+            unsafe {
+                let _: () = msg_send![&*s.ns_window, setFrameTopLeftPoint: at];
             }
         }
         let hidden = self.core.window_hidden();
@@ -462,16 +472,23 @@ impl Mac {
         self.shown = Some(key);
     }
 
-    /// The mouse in points from the top left of the screen's visible frame (the area the
-    /// corner pill is placed in), and that area's size.
-    fn cursor(&self) -> Option<((f64, f64), (f64, f64))> {
-        let s = self.surface.as_ref()?;
-        let monitor = s.window.primary_monitor().or_else(|| s.window.current_monitor())?;
-        let screen = monitor.ns_screen()? as *const AnyObject;
-        let (loc, v): (NSPoint, NSRect) =
-            unsafe { (msg_send![class!(NSEvent), mouseLocation], msg_send![&*screen, visibleFrame]) };
-        let at = (loc.x - v.origin.x, v.origin.y + v.size.height - loc.y);
-        Some((at, (v.size.width, v.size.height)))
+    /// The display under the mouse, and the mouse in points from the top left of that display's
+    /// visible frame (the area the corner pill is placed in).
+    fn cursor(&self) -> Option<(Screen, (f64, f64))> {
+        let loc: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+        let mut all = screens();
+        let frames: Vec<Rect> = all.iter().map(|s| s.frame).collect();
+        let screen = all.swap_remove(display::nearest(&frames, (loc.x, loc.y))?);
+        let at = display::from_top_left_y_up(screen.visible, (loc.x, loc.y));
+        Some((screen, at))
+    }
+
+    /// Drag the pill along with the mouse, onto whichever display that is over.
+    fn drag(&mut self) {
+        if let Some((screen, at)) = self.cursor() {
+            self.core.drag(at, (screen.visible.w, screen.visible.h));
+            self.core.drag_monitor(&screen.name);
+        }
     }
 
     /// Follow a held left button: drag the pill along, and drop it if the release went missing.
@@ -484,9 +501,7 @@ impl Mac {
             self.core.release_drag();
             return;
         }
-        if let Some((at, size)) = self.cursor() {
-            self.core.drag(at, size);
-        }
+        self.drag();
     }
 
     fn tick(&mut self) {
@@ -581,14 +596,14 @@ impl ApplicationHandler for Mac {
                     MouseButton::Middle => Button::Middle,
                     _ => return,
                 };
-                let at = self.cursor().map(|(at, _)| at);
+                let at = self.cursor().map(|(_, at)| at);
                 self.core.press(b, at);
                 self.update(false);
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 self.poll_hover();
-                if let Some((at, size)) = self.cursor().filter(|_| self.core.pressed()) {
-                    self.core.drag(at, size);
+                if self.core.pressed() {
+                    self.drag();
                 }
                 self.core.release();
                 self.update(false);

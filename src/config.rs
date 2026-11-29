@@ -97,8 +97,9 @@ pub struct Config {
     pub margin: i32,
     /// Set by dragging the pill: its gaps to `corner`'s edges, in place of `margin`.
     pub offset: Option<Offset>,
-    /// Windows: the display the pill sits on, by device name (`\\.\DISPLAY2`). Dragging the pill
-    /// onto another display sets it; unset, or a display that is not plugged in, means the primary.
+    /// The display the pill sits on, by name: `\\.\DISPLAY2` on Windows, the output (`DP-1`) on
+    /// Linux, `DELL U2720Q` on macOS. Dragging the pill onto another display sets it. Unset, or a
+    /// display that is not plugged in, means the primary (on Linux, the compositor's pick).
     pub monitor: Option<String>,
     /// Run the pill as a row or as a column. The macOS menu bar is always a row.
     pub layout: Layout,

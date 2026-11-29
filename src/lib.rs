@@ -1,6 +1,7 @@
 pub mod autohide;
 pub mod config;
 pub mod critters;
+pub mod display;
 pub mod focus;
 pub mod install;
 pub mod ipc;

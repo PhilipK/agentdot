@@ -2,6 +2,7 @@
 //! fullscreen windows.
 
 use crate::config::Corner;
+use crate::display::{self, Rect};
 use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core, PANEL_W};
 
@@ -48,7 +49,9 @@ pub struct App {
     compositor: CompositorState,
     shm: Shm,
     pool: SlotPool,
+    layer_shell: LayerShell,
     layer: LayerSurface,
+    qh: QueueHandle<App>,
     pointer: Option<ThemedPointer>,
     conn: Connection,
     core: Core,
@@ -61,10 +64,34 @@ pub struct App {
     scale: i32,
     /// Corner and gaps the surface is anchored with, to follow config reloads and drags.
     placed: (Corner, (i32, i32)),
-    /// The output the surface is on, for its size while dragging.
-    output: Option<wl_output::WlOutput>,
+    /// The output the surface was made for; None lets the compositor pick.
+    bound: Option<wl_output::WlOutput>,
+    /// The output the surface is anchored to: `bound`, or the one the compositor picked.
+    home: Option<wl_output::WlOutput>,
+    /// The compositor closed the surface (its output went away); make a new one.
+    closed: bool,
     /// The cursor shows the closed hand of a drag.
     grabbing: bool,
+}
+
+/// An output with its name and its place among the others.
+struct Output {
+    output: wl_output::WlOutput,
+    name: Option<String>,
+    rect: Rect,
+}
+
+fn make_layer(
+    compositor: &CompositorState,
+    layer_shell: &LayerShell,
+    qh: &QueueHandle<App>,
+    output: Option<&wl_output::WlOutput>,
+) -> LayerSurface {
+    let surface = compositor.create_surface(qh);
+    let layer = layer_shell.create_layer_surface(qh, surface, Layer::Overlay, Some("agentimals"), output);
+    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    layer.set_exclusive_zone(-1);
+    layer
 }
 
 fn place(layer: &LayerSurface, corner: Corner, (gx, gy): (i32, i32)) {
@@ -79,22 +106,108 @@ fn place(layer: &LayerSurface, corner: Corner, (gx, gy): (i32, i32)) {
 }
 
 impl App {
-    /// Logical size of the output the surface is on (or the first one).
-    fn screen(&self) -> Option<(f64, f64)> {
-        let info = match &self.output {
-            Some(o) => self.output_state.info(o),
-            None => self.output_state.outputs().next().and_then(|o| self.output_state.info(&o)),
-        }?;
-        let (w, h) = info.logical_size?;
-        Some((w as f64, h as f64))
+    fn outputs(&self) -> Vec<Output> {
+        self.output_state
+            .outputs()
+            .filter_map(|output| {
+                let info = self.output_state.info(&output)?;
+                let (w, h) = info.logical_size?;
+                let (x, y) = info.logical_position.unwrap_or(info.location);
+                let rect = Rect { x: x as f64, y: y as f64, w: w as f64, h: h as f64 };
+                Some(Output { output, name: info.name, rect })
+            })
+            .collect()
     }
 
-    /// A surface local pointer position in output logical px, from where the surface is placed.
-    fn on_screen(&self, (x, y): (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
-        let screen = self.screen()?;
+    /// The output named by `monitor`, when it is plugged in.
+    fn wanted(&self) -> Option<wl_output::WlOutput> {
+        let name = self.core.cfg.monitor.as_deref()?;
+        self.outputs().into_iter().find(|o| o.name.as_deref() == Some(name)).map(|o| o.output)
+    }
+
+    /// Place of the output the surface is anchored to (or the first one).
+    fn home_rect(&self, outputs: &[Output]) -> Option<Rect> {
+        let home = outputs.iter().find(|o| Some(&o.output) == self.home.as_ref());
+        home.or(outputs.first()).map(|o| o.rect)
+    }
+
+    /// A surface local pointer position in px of the home output, from where the surface is placed.
+    fn on_home(&self, home: Rect, (x, y): (f64, f64)) -> (f64, f64) {
         let size = (self.size.0 as f64, self.size.1 as f64);
-        let (ox, oy) = crate::config::origin(self.placed.0, self.placed.1, size, screen);
-        Some(((ox + x, oy + y), screen))
+        let (ox, oy) = crate::config::origin(self.placed.0, self.placed.1, size, (home.w, home.h));
+        (ox + x, oy + y)
+    }
+
+    /// Drag the pill along with the pointer, onto whichever output that is over.
+    fn drag(&mut self, pos: (f64, f64)) {
+        let outputs = self.outputs();
+        let Some(home) = self.home_rect(&outputs) else { return };
+        let at = self.on_home(home, pos);
+        let global = (home.x + at.0, home.y + at.1);
+        let rects: Vec<Rect> = outputs.iter().map(|o| o.rect).collect();
+        // Without a name there is no telling the output apart later; stay at home.
+        match display::nearest(&rects, global).and_then(|i| Some((rects[i], outputs[i].name.as_deref()?))) {
+            Some((r, name)) => {
+                self.core.drag((global.0 - r.x, global.1 - r.y), (r.w, r.h));
+                self.core.drag_monitor(name);
+            }
+            None => self.core.drag(at, (home.w, home.h)),
+        }
+    }
+
+    /// Corner and gaps on the home output. Mid drag over another output these reach past the
+    /// home output's edges: moving the surface over would end the drag, so that waits for the drop.
+    fn placement(&self) -> (Corner, (i32, i32)) {
+        let cfg = &self.core.cfg;
+        let here = (cfg.corner, cfg.gaps());
+        if !self.core.dragging() {
+            return here;
+        }
+        let outputs = self.outputs();
+        let target = outputs.iter().find(|o| o.name.is_some() && o.name == cfg.monitor).map(|o| o.rect);
+        let (Some(home), Some(target)) = (self.home_rect(&outputs), target) else { return here };
+        if home == target {
+            return here;
+        }
+        let (w, h) = self.core.desired_size();
+        (Corner::TopLeft, display::across(home, target, here.0, here.1, (w as f64, h as f64)))
+    }
+
+    /// Follow `monitor`, a drop on another output, and outputs coming and going. A layer surface
+    /// is tied to its output, so this makes a new one.
+    fn follow_output(&mut self) {
+        let wanted = self.wanted();
+        if self.closed {
+            // Nothing to show it on until an output comes back.
+            if self.output_state.outputs().next().is_none() {
+                return;
+            }
+        } else {
+            if self.core.pressed() || wanted == self.bound {
+                return;
+            }
+            // The compositor's pick turns out to be the wanted one.
+            if wanted.is_some() && wanted == self.home {
+                self.bound = wanted;
+                return;
+            }
+        }
+        self.core.release_drag();
+        // The old surface takes its pointer events with it.
+        if self.core.hovering() {
+            self.core.pointer_leave();
+        }
+        self.layer = make_layer(&self.compositor, &self.layer_shell, &self.qh, wanted.as_ref());
+        self.placed = self.placement();
+        place(&self.layer, self.placed.0, self.placed.1);
+        self.home = wanted.clone();
+        self.bound = wanted;
+        self.closed = false;
+        self.configured = false;
+        self.size = (0, 0);
+        self.requested = (0, 0);
+        self.scale = 1;
+        self.grabbing = false;
     }
 
     fn set_cursor(&mut self, grabbing: bool) {
@@ -107,7 +220,11 @@ impl App {
 
     /// Ask for a new size when the content changed shape, then paint if needed.
     fn update(&mut self) {
-        let placed = (self.core.cfg.corner, self.core.cfg.gaps());
+        self.follow_output();
+        if self.closed {
+            return;
+        }
+        let placed = self.placement();
         if placed != self.placed {
             self.placed = placed;
             place(&self.layer, placed.0, placed.1);
@@ -171,12 +288,9 @@ pub fn run() -> Result<(), String> {
     let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| "compositor lacks wlr layer shell")?;
     let shm = Shm::bind(&globals, &qh).map_err(|e| e.to_string())?;
 
-    let surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("agentimals"), None);
+    let layer = make_layer(&compositor, &layer_shell, &qh, None);
     let placed = (cfg.corner, cfg.gaps());
     place(&layer, placed.0, placed.1);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer.set_exclusive_zone(-1);
 
     let pool = SlotPool::new(PANEL_W as usize * 400 * 4, &shm).map_err(|e| e.to_string())?;
     let mut app = App {
@@ -186,7 +300,9 @@ pub fn run() -> Result<(), String> {
         compositor,
         shm,
         pool,
+        layer_shell,
         layer,
+        qh,
         pointer: None,
         conn: conn.clone(),
         core: Core::new(cfg),
@@ -195,7 +311,9 @@ pub fn run() -> Result<(), String> {
         requested: (0, 0),
         scale: 1,
         placed,
-        output: None,
+        bound: None,
+        home: None,
+        closed: false,
         grabbing: false,
     };
     app.update();
@@ -239,8 +357,11 @@ impl CompositorHandler for App {
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
-        self.output = Some(output.clone());
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
+        // The first output is the compositor's pick. Later ones are a drag passing over.
+        if self.home.is_none() && surface == self.layer.wl_surface() {
+            self.home = Some(output.clone());
+        }
     }
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
@@ -255,10 +376,16 @@ impl OutputHandler for App {
 }
 
 impl LayerShellHandler for App {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        std::process::exit(0);
+    /// The output went away, say it was unplugged. The next tick makes a new surface.
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if layer == &self.layer {
+            self.closed = true;
+        }
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
+        if layer != &self.layer {
+            return;
+        }
         let (w, h) = cfg.new_size;
         self.size = (if w == 0 { self.requested.0 } else { w }, if h == 0 { self.requested.1 } else { h });
         self.configured = true;
@@ -304,15 +431,13 @@ impl PointerHandler for App {
                 // grab), even outside the surface.
                 PointerEventKind::Motion { .. } => {
                     self.core.pointer_motion(ev.position.0, ev.position.1);
-                    if let Some((cursor, screen)) = self.on_screen(ev.position) {
-                        self.core.drag(cursor, screen);
-                    }
+                    self.drag(ev.position);
                     if self.core.dragging() && !self.grabbing {
                         self.set_cursor(true);
                     }
                 }
                 PointerEventKind::Press { button, .. } => {
-                    let cursor = self.on_screen(ev.position).map(|(c, _)| c);
+                    let cursor = self.home_rect(&self.outputs()).map(|home| self.on_home(home, ev.position));
                     match button {
                         BTN_LEFT => self.core.press(Button::Left, cursor),
                         BTN_RIGHT => self.core.press(Button::Right, cursor),
