@@ -46,8 +46,9 @@ Color and fill tell a session's status, and the pose goes with it:
 | small red corner badge | auto mode refused a tool call this turn |
 | dim, slow purple, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
-When something happens to one, the others look at it. New sessions hatch from an egg. In the panel
-agentdots stand at the head of their row, larger, and follow the pointer with their eyes.
+When something happens to one, the others look at it. New sessions hatch from an egg; ended or
+dismissed ones jump and go up in a puff. In the panel agentdots stand at the head of their row,
+larger, and follow the pointer with their eyes.
 
 ### A species per repository
 

@@ -280,6 +280,9 @@ pub struct Session {
     /// Branch it works on, filled in for the panel while that shows branches.
     #[serde(skip)]
     pub branch: Option<String>,
+    /// When it left the overlay, on the copy that plays its goodbye.
+    #[serde(skip)]
+    pub left: Option<u64>,
     /// Where `title` comes from, see `State::check_titles`.
     #[serde(skip)]
     pub titles: Titles,
@@ -683,6 +686,7 @@ impl State {
             critter: None,
             edits: None,
             branch: None,
+            left: None,
             titles: Titles::default(),
         });
         // The new shape avoids the one it had.

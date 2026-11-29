@@ -308,8 +308,36 @@ pub fn lively(s: &Session, now: u64) -> bool {
     secs(s.since, now) < 2.2 || secs(s.started, now) < 2.2 || secs(s.pet.burped, now) < 1.6
 }
 
-/// The session something happened to most recently, if that was just now.
+/// How long a critter takes to leave, until its place has closed up.
+const LEAVE_SECS: f32 = LATE + 1.0;
+/// When, after `LATE`, a leaving critter jumps and goes up in a puff, and its place starts closing.
+const JUMP_AT: f32 = 0.22;
+const PUFF_AT: f32 = 0.5;
+const CLOSE_AT: f32 = 0.65;
+
+/// Done leaving: nothing of it is left to draw.
+pub fn gone(s: &Session, now: u64) -> bool {
+    s.left.is_some_and(|at| secs(at, now) >= LEAVE_SECS)
+}
+
+/// How much of its place a session still takes up: 1, closing to 0 at the end of leaving.
+pub fn room(s: &Session, now: u64) -> f32 {
+    let Some(at) = s.left else { return 1.0 };
+    let u = ((secs(at, now) - LATE - CLOSE_AT) / (LEAVE_SECS - LATE - CLOSE_AT)).clamp(0.0, 1.0);
+    1.0 - u * u * (3.0 - 2.0 * u)
+}
+
+/// How visible the text beside a critter still is: one that leaves fades out before its row closes.
+pub fn fade(s: &Session, now: u64) -> f32 {
+    s.left.map_or(1.0, |at| 1.0 - ((secs(at, now) - LATE) / CLOSE_AT).clamp(0.0, 1.0))
+}
+
+/// The session to look at: one that is leaving, else the one something happened to most recently,
+/// if that was just now.
 pub fn news(sessions: &[Session], now: u64) -> Option<usize> {
+    if let Some(i) = sessions.iter().position(|s| s.left.is_some()) {
+        return Some(i);
+    }
     let fresh = |s: &Session| secs(s.since, now) < 1.6 + LATE;
     let (i, _) = sessions.iter().enumerate().filter(|(_, s)| fresh(s)).max_by_key(|(_, s)| s.since)?;
     Some(i)
@@ -611,6 +639,10 @@ fn draw_egg(p: &mut Painter, cx: f32, cy: f32, r: f32, age: f32) {
 /// Draw session `i`'s critter around (`cx`, `cy`) with body radius `r`, in its status color `c`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
+    if let Some(at) = s.left {
+        draw_leaving(p, cx, cy, r, s, c, at, now, t);
+        return;
+    }
     let age = secs(s.started, now);
     if age < EGG_SECS {
         draw_egg(p, cx, cy, r, age);
@@ -622,6 +654,52 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
         look(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
     }
+    draw_body(p, cx, cy, r, s, c, &pose, t);
+}
+
+/// A critter on its way out since `at`: it ducks, jumps while shrinking, and goes up in a puff.
+#[allow(clippy::too_many_arguments)]
+fn draw_leaving(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, at: u64, now: u64, t: f32) {
+    let e = (secs(at, now) - LATE).max(0.0);
+    let duck = (e / JUMP_AT).min(1.0);
+    let jump = ((e - JUMP_AT) / (PUFF_AT + 0.1 - JUMP_AT)).clamp(0.0, 1.0);
+    let high = 0.6 * (jump * PI / 2.0).sin();
+    if jump < 1.0 {
+        let size = r * (1.0 - jump * jump);
+        let squash = duck * (1.0 - (jump * 4.0).min(1.0));
+        let y = cy - high * r;
+        if secs(s.started, at) < EGG_SECS {
+            draw_egg(p, cx, y, size, 0.0);
+        } else {
+            let stretch = 0.15 * (jump * PI).sin();
+            let pose = Pose {
+                dx: 0.0,
+                dy: 0.0,
+                sx: 1.0 + 0.16 * squash - stretch,
+                sy: 1.0 - 0.24 * squash + stretch,
+                eyes: Eyes::Happy,
+                gaze: (0.0, 0.0),
+                mouth: Mouth::Smile,
+                say: None,
+            };
+            draw_body(p, cx, y, size, s, c, &pose, t);
+        }
+    }
+    let u = (e - PUFF_AT) / (LEAVE_SECS - LATE - PUFF_AT);
+    if (0.0..1.0).contains(&u) {
+        let out = 1.0 - (1.0 - u).powi(3);
+        let puff = over(p.pal.background, p.pal.text, 0.7).a(1.0 - u * u);
+        p.circle(cx, cy - 0.45 * r, r * 0.4 * (1.0 - 2.0 * u).max(0.0), puff);
+        for a in (0..6).map(|i| i as f32 / 6.0 * TAU + 0.3) {
+            let d = r * (0.15 + 0.75 * out);
+            p.circle(cx + a.cos() * d, cy - 0.45 * r + a.sin() * d, r * 0.32 * (1.0 - 0.8 * u), puff);
+        }
+    }
+}
+
+/// Draw a critter in `pose`, whatever it is up to.
+#[allow(clippy::too_many_arguments)]
+fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, pose: &Pose, t: f32) {
     let critter = s.critter.as_ref();
     let (base, topper) = critter.map_or_else(|| stand_in(s.shape()), |c| c.species).body();
     let accessory = critter.map(|c| c.accessory).unwrap_or_default();
@@ -695,7 +773,7 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
         Accessory::Headband => draw_headband(p, &pl, base, face_y, solid),
         _ => {}
     }
-    draw_eyes(p, fx, fy, r, gap, &pose, accessory == Accessory::Eyepatch, ink);
+    draw_eyes(p, fx, fy, r, gap, pose, accessory == Accessory::Eyepatch, ink);
     if r >= 9.0 {
         draw_mouth(p, fx, fy + r * 0.38, r, pose.mouth, ink);
     }

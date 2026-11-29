@@ -111,7 +111,29 @@ impl Style {
     fn session_h(&self, s: &Session) -> f32 {
         let (rows, more) = sub_rows(s);
         let lines = info_lines(s) + rows.len() + usize::from(more > 0);
-        if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD }
+        let full = if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD };
+        full * critters::room(s, self.now)
+    }
+
+    /// Width of a dot's place with the gap after it, narrower as a leaving one's closes up.
+    fn slot(&self, s: &Session) -> f32 {
+        (self.dot + self.gap) * critters::room(s, self.now)
+    }
+
+    /// Width of a row of dots, at least that of one.
+    fn dots_w<'a>(&self, sessions: impl IntoIterator<Item = &'a Session>) -> f32 {
+        (sessions.into_iter().map(|s| self.slot(s)).sum::<f32>() - self.gap).max(self.dot)
+    }
+
+    /// Centers of a row of dots starting at `x`.
+    fn dots_x(&self, sessions: &[Session], mut x: f32) -> Vec<f32> {
+        let place = |s: &Session| {
+            let slot = self.slot(s);
+            let center = x + self.dot / 2.0 * critters::room(s, self.now);
+            x += slot;
+            center
+        };
+        sessions.iter().map(place).collect()
     }
 }
 
@@ -231,6 +253,8 @@ pub struct Core {
     pinned: bool,
     /// Sessions the user dismissed, hidden until their status changes.
     dismissed: HashMap<String, u64>,
+    /// Copies of sessions whose critters are saying goodbye, `left` set.
+    leaving: Vec<Session>,
     /// Auto hide mode: stay hidden until a session needs the user.
     auto_hide: bool,
     /// `agentdot mute`: silence every sound regardless of the config.
@@ -308,6 +332,7 @@ impl Core {
             expanded: false,
             pinned: false,
             dismissed: HashMap::new(),
+            leaving: Vec::new(),
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
@@ -340,6 +365,7 @@ impl Core {
             expanded: false,
             pinned: false,
             dismissed: HashMap::new(),
+            leaving: Vec::new(),
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
@@ -372,6 +398,35 @@ impl Core {
         View { sessions }
     }
 
+    /// The sessions in view plus those still saying goodbye, in display order.
+    fn lineup(&self) -> View<'_> {
+        let mut view = self.view();
+        if self.cfg.critters {
+            let now = ipc::now_ms();
+            let live: std::collections::HashSet<&str> = view.sessions.iter().map(|s| s.id.as_str()).collect();
+            let going = self.leaving.iter().filter(|s| !critters::gone(s, now) && !live.contains(s.id.as_str()));
+            let going: Vec<&Session> = going.collect();
+            view.sessions.extend(going);
+            view.sessions.sort_by(|a, b| (a.started, &a.id).cmp(&(b.started, &b.id)));
+        }
+        view
+    }
+
+    /// Run `change`, and let the critters that drop out of view over it say goodbye.
+    fn parting<R>(&mut self, change: impl FnOnce(&mut Core) -> R) -> R {
+        if !self.cfg.critters {
+            return change(self);
+        }
+        let before: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        let out = change(self);
+        let now = ipc::now_ms();
+        let live: std::collections::HashSet<String> = self.view().sessions.iter().map(|s| s.id.clone()).collect();
+        self.leaving.retain(|s| !live.contains(&s.id));
+        let left = before.into_iter().filter(|s| !live.contains(&s.id));
+        self.leaving.extend(left.map(|s| Session { left: Some(now), ..s }));
+        out
+    }
+
     fn limit_view(&self, now: u64) -> LimitView {
         let l = &self.state.limits;
         let show = self.cfg.show_session_limit;
@@ -390,7 +445,7 @@ impl Core {
         let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
         view.sessions
             .iter()
-            .filter(|s| s.status.is_urgent() && !s.seen)
+            .filter(|s| s.status.is_urgent() && !s.seen && s.left.is_none())
             .filter(|s| !(blocked && s.limited))
             .max_by_key(|s| (s.status, s.since))
             .map(|s| s.project())
@@ -398,7 +453,7 @@ impl Core {
 
     /// Nothing to show: the backend should make the window invisible and click through.
     pub fn hidden(&self) -> bool {
-        self.hidden_in(&self.view())
+        self.hidden_in(&self.lineup())
     }
 
     fn hidden_in(&self, view: &View) -> bool {
@@ -442,18 +497,18 @@ impl Core {
     }
 
     fn style(&self) -> Style {
-        Style::new(self.cfg.critters, self.bar)
+        Style { now: ipc::now_ms(), ..Style::new(self.cfg.critters, self.bar) }
     }
 
     /// Window size in logical px.
     pub fn desired_size(&self) -> (u32, u32) {
-        let view = self.view();
+        let view = self.lineup();
         let n = view.sessions.len();
         let lv = self.limit_view(ipc::now_ms());
         if self.expanded {
             let st = self.style();
-            let rows = if n == 0 { ROW_H } else { view.sessions.iter().map(|s| st.session_h(s)).sum() };
-            let h = PANEL_PAD * 2.0 + rows + FOOT_H;
+            let rows: f32 = view.sessions.iter().map(|s| st.session_h(s)).sum();
+            let h = PANEL_PAD * 2.0 + rows.max(ROW_H) + FOOT_H;
             return (PANEL_W as u32, h.ceil() as u32);
         }
         if self.bar {
@@ -474,7 +529,7 @@ impl Core {
                 None => (st.pill_h as u32, st.pill_h as u32),
             };
         }
-        let mut w = PAD * 2.0 + n as f32 * st.dot + (n as f32 - 1.0) * st.gap;
+        let mut w = PAD * 2.0 + st.dots_w(view.sessions.iter().copied());
         if let Some(label) = self.urgent_label(&view) {
             w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
@@ -486,7 +541,7 @@ impl Core {
 
     fn animating(&self) -> bool {
         // Critters always breathe, blink or look around.
-        if self.cfg.critters && !self.hidden() && !self.state.sessions.is_empty() {
+        if self.cfg.critters && !self.hidden() && !(self.state.sessions.is_empty() && self.leaving.is_empty()) {
             return true;
         }
         self.busy()
@@ -517,7 +572,7 @@ impl Core {
         }
         if self.cfg.critters && !self.hidden() {
             let now = ipc::now_ms();
-            if self.state.sessions.values().any(|s| critters::lively(s, now)) {
+            if !self.leaving.is_empty() || self.state.sessions.values().any(|s| critters::lively(s, now)) {
                 return Duration::from_millis(33);
             }
         }
@@ -552,7 +607,7 @@ impl Core {
         match req {
             Request::Hook(hook) => {
                 let id = hook.payload.get("session_id").and_then(|v| v.as_str()).map(str::to_string);
-                let alert = self.state.apply(*hook);
+                let alert = self.parting(|core| core.state.apply(*hook));
                 // Critters first: the alert is in the session's voice.
                 self.adopt(false);
                 if let Some(alert) = alert {
@@ -679,7 +734,7 @@ impl Core {
 
     /// What is under the pointer, if anything.
     fn hit(&self, x: f64, y: f64) -> Option<Target> {
-        let view = self.view();
+        let view = self.lineup();
         if self.expanded && !self.hover_strip {
             let (x, y) = (x as f32, y as f32);
             let foot = self.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
@@ -693,7 +748,8 @@ impl Core {
             for s in &view.sessions {
                 let h = st.session_h(s);
                 if y >= top && y < top + h {
-                    return Some(Target::Session(s.id.clone()));
+                    // One on its way out cannot be clicked any more.
+                    return s.left.is_none().then(|| Target::Session(s.id.clone()));
                 }
                 top += h;
             }
@@ -701,11 +757,16 @@ impl Core {
         }
         let pad = if self.bar { STRIP_PAD } else { PAD };
         let st = self.style();
-        let i = ((x as f32 - pad + st.gap / 2.0) / (st.dot + st.gap)).floor();
-        if i < 0.0 || (self.bar && i as usize >= STRIP_MAX) {
-            return None;
+        let shown = if self.bar { STRIP_MAX } else { usize::MAX };
+        let mut left = pad - st.gap / 2.0;
+        for s in view.sessions.iter().take(shown) {
+            let right = left + st.slot(s);
+            if (left..right).contains(&(x as f32)) {
+                return s.left.is_none().then(|| Target::Session(s.id.clone()));
+            }
+            left = right;
         }
-        view.sessions.get(i as usize).map(|s| Target::Session(s.id.clone()))
+        None
     }
 
     /// Start the settings window as its own process, unless the one started last is still open.
@@ -879,8 +940,8 @@ impl Core {
                 }
             }
             Button::Right | Button::Middle => {
-                if let Some(s) = self.state.sessions.get(&id) {
-                    self.dismissed.insert(id, s.since);
+                if let Some(since) = self.state.sessions.get(&id).map(|s| s.since) {
+                    self.parting(|core| core.dismissed.insert(id, since));
                 }
             }
         }
@@ -909,9 +970,14 @@ impl Core {
                 self.changed();
             }
         self.tick_limits();
+        let ms = ipc::now_ms();
+        if self.leaving.iter().any(|s| critters::gone(s, ms)) {
+            self.leaving.retain(|s| !critters::gone(s, ms));
+            self.dirty = true;
+        }
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
-            let reaped = self.state.reap();
+            let reaped = self.parting(|core| core.state.reap());
             if self.watch_config && config_mtime() != self.config_mtime {
                 self.reload();
             }
@@ -982,7 +1048,7 @@ impl Core {
         let opacity = self.cfg.opacity;
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
-        let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
         if !self.cfg.session_shapes && !self.cfg.critters {
             // No shape means the plain round dot.
             sessions.iter_mut().for_each(|s| s.shape = None);
@@ -991,7 +1057,7 @@ impl Core {
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
-        let mut st = Style { now: now_ms, ..self.style() };
+        let mut st = self.style();
         if !self.hover_strip {
             st.scene.pointer = self.hover.map(|(x, y)| (x as f32, y as f32));
         }
@@ -1014,7 +1080,7 @@ impl Core {
         let n = view.sessions.len();
         StripParts {
             shown: n.min(STRIP_MAX),
-            more: n.saturating_sub(STRIP_MAX),
+            more: view.sessions.iter().skip(STRIP_MAX).filter(|s| s.left.is_none()).count(),
             label: self.urgent_label(view),
             countdown: lv.countdown(),
             // The countdown already says the limit is hit.
@@ -1030,7 +1096,7 @@ impl Core {
             let w = STRIP_PAD * 2.0 + 2.0 + self.fonts.measure(text, LABEL_SIZE, true);
             return (w.ceil() as u32, hh);
         }
-        let view = self.view();
+        let view = self.lineup();
         if self.hidden_in(&view) {
             return (1, hh);
         }
@@ -1042,7 +1108,7 @@ impl Core {
             }
         } else {
             let st = self.style();
-            items.push(parts.shown as f32 * st.dot + (parts.shown as f32 - 1.0) * st.gap);
+            items.push(st.dots_w(view.sessions[..parts.shown].iter().copied()));
         }
         if parts.more > 0 {
             items.push(self.fonts.measure(&format!("+{}", parts.more), LABEL_SIZE, true));
@@ -1069,7 +1135,7 @@ impl Core {
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
         let t = self.start.elapsed().as_secs_f32();
-        let mut sessions: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
+        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
         if !self.cfg.session_shapes && !self.cfg.critters {
             sessions.iter_mut().for_each(|s| s.shape = None);
         }
@@ -1078,7 +1144,7 @@ impl Core {
         let parts = self.strip_parts(&view);
         let flash = self.flash.map(|(_, text)| text);
         let pal = if light { self.cfg.colors.on_light() } else { self.cfg.colors };
-        let mut st = Style { now: ipc::now_ms(), ..self.style() };
+        let mut st = self.style();
         if self.hover_strip {
             st.scene.pointer = self.hover.map(|(x, y)| (x as f32, y as f32));
         }
@@ -1100,18 +1166,10 @@ fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &S
         return;
     }
     let mut x = STRIP_PAD;
-    let dot_x = |i: usize| STRIP_PAD + st.dot / 2.0 + i as f32 * (st.dot + st.gap);
-    let cy = mid + st.low;
-    st.scene.news = critters::news(&sessions[..parts.shown], st.now).map(|i| (i, dot_x(i), cy));
-    for (i, s) in sessions[..parts.shown].iter().enumerate() {
-        let cx = x + st.dot / 2.0;
-        draw_dot(p, cx, cy, i, s, t, &st);
-        draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
-        draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
-        x += st.dot + st.gap;
-    }
-    if parts.shown > 0 {
-        x += GAP - st.gap;
+    let shown = &sessions[..parts.shown];
+    draw_dots(p, x, mid + st.low, shown, t, &mut st);
+    if !shown.is_empty() {
+        x += st.dots_w(shown) + GAP;
     }
     let cy = mid;
     if parts.more > 0 {
@@ -1154,6 +1212,19 @@ fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
         (c, 0.6)
     } else {
         (c, 1.0)
+    }
+}
+
+/// The row of dots in the pill or strip, starting at `x`.
+fn draw_dots(p: &mut Painter, x: f32, cy: f32, sessions: &[Session], t: f32, st: &mut Style) {
+    let xs = st.dots_x(sessions, x);
+    st.scene.news = critters::news(sessions, st.now).map(|i| (i, xs[i], cy));
+    for (i, (s, &cx)) in sessions.iter().zip(&xs).enumerate() {
+        draw_dot(p, cx, cy, i, s, t, st);
+        if s.left.is_none() {
+            draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
+            draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
+        }
     }
 }
 
@@ -1389,7 +1460,7 @@ fn draw_pill(
     mut st: Style,
 ) {
     let h = st.pill_h;
-    let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen);
+    let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen && s.left.is_none());
     let bg = p.pal.background.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
     // The border doubles as the usage ring, a full lap at 100%. A question or failure takes
     // the whole border over with a peach pulse until it is seen.
@@ -1414,16 +1485,8 @@ fn draw_pill(
         }
         return;
     }
-    let mut x = PAD + st.dot / 2.0;
-    let cy = h / 2.0 + st.low;
-    st.scene.news = critters::news(sessions, st.now).map(|i| (i, x + i as f32 * (st.dot + st.gap), cy));
-    for (i, s) in sessions.iter().enumerate() {
-        draw_dot(p, x, cy, i, s, t, &st);
-        draw_satellites(p, x, cy, st.dot / 2.0, s.running_subagents(), t);
-        draw_dot_marks(p, x, cy, st.dot / 2.0, s);
-        x += st.dot + st.gap;
-    }
-    let mut x0 = x - st.dot / 2.0 - st.gap + GAP;
+    draw_dots(p, PAD, h / 2.0 + st.low, sessions, t, &mut st);
+    let mut x0 = PAD + st.dots_w(sessions) + GAP;
     if let Some(label) = label {
         let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = w - x0 - PAD - reserve;
@@ -1506,9 +1569,21 @@ fn draw_panel(
         if hit == Some(&Target::Session(s.id.clone())) {
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
-        let dot_y = top + st.row_y();
+        let dot_y = top + st.row_y() * critters::room(s, now);
         let mut dot_r = DOT / 2.0;
-        if st.critters {
+        // Beside a critter saying goodbye the row fades, then closes.
+        let fade = critters::fade(s, now);
+        let goodbye = |p: &mut Painter| {
+            let c = status_color(&p.pal, s.status);
+            critters::draw(p, st.row_x, dot_y, CRITTER_ROW_R, i, s, c, now, t, &st.scene);
+        };
+        if fade <= 0.0 {
+            goodbye(p);
+            continue;
+        }
+        if s.left.is_some() {
+            dot_r = CRITTER_ROW_R;
+        } else if st.critters {
             dot_r = CRITTER_ROW_R;
             let c = status_color(&p.pal, s.status);
             critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
@@ -1598,6 +1673,11 @@ fn draw_panel(
         if more > 0 {
             let cy = line_y(info + subs.len());
             p.text(&format!("+{more} more"), sx, cy + 3.5, 10.0, false, p.pal.faint);
+        }
+        if s.left.is_some() {
+            let veil = p.pal.background.a(1.0 - fade);
+            p.rrect(PANEL_PAD, top, w - PANEL_PAD * 2.0, block, 0.0, Some(veil), None);
+            goodbye(p);
         }
     }
     let foot = h - PANEL_PAD - FOOT_H;
@@ -1697,6 +1777,7 @@ mod tests {
             critter: None,
             edits: None,
             branch: None,
+            left: None,
             titles: Default::default(),
         }
     }
@@ -1885,6 +1966,88 @@ mod tests {
         let below = STRIP_CRITTER / 2.0 + 1.8 + 1.6;
         assert!(11.0 + STRIP_CRITTER_LOW + below <= 22.0);
         assert_eq!(core.strip_size(22.0).1, 22);
+    }
+
+    /// As if `ms` had passed since the critters that are leaving left.
+    fn age_leavers(core: &mut Core, ms: u64) {
+        core.leaving.iter_mut().for_each(|s| s.left = s.left.map(|at| at - ms));
+    }
+
+    #[test]
+    fn critters_say_goodbye_before_their_place_closes() {
+        let mut core = pill_core(3);
+        core.cfg.critters = true;
+        let full = core.desired_size();
+        core.parting(|c| c.state.sessions.remove("s1"));
+        assert_eq!(core.interval(), Duration::from_millis(33));
+        // It keeps its place for now, but cannot be clicked, and the others stay where they were.
+        assert_eq!(core.desired_size(), full);
+        let x = |i: usize| (PAD + CRITTER_DOT / 2.0 + i as f32 * (CRITTER_DOT + CRITTER_GAP)) as f64;
+        assert_eq!([0, 1, 2].map(|i| hit_id(&core, x(i), 17.0)), [Some("s0".into()), None, Some("s2".into())]);
+        for ms in [0, 300, 300, 200, 200] {
+            age_leavers(&mut core, ms);
+            for expanded in [false, true] {
+                core.expanded = expanded;
+                let (w, h) = core.desired_size();
+                assert!(core.render(w, h, 1.0).is_some());
+            }
+            core.expanded = false;
+        }
+        // Closing.
+        let part = core.desired_size().0;
+        age_leavers(&mut core, 500);
+        let closed = core.desired_size().0;
+        assert!(closed < part && part < full.0, "{closed} {part} {}", full.0);
+        assert_eq!(closed, full.0 - (CRITTER_DOT + CRITTER_GAP) as u32);
+        assert_eq!(hit_id(&core, x(1), 17.0), Some("s2".into()));
+        core.tick();
+        assert!(core.leaving.is_empty() && core.needs_draw());
+    }
+
+    #[test]
+    fn the_last_critter_is_seen_off_before_the_pill_hides() {
+        let mut core = pill_core(1);
+        core.cfg.critters = true;
+        core.cfg.hide_when_empty = true;
+        core.parting(|c| c.state.sessions.clear());
+        assert!(!core.hidden());
+        age_leavers(&mut core, 2_000);
+        assert!(core.hidden());
+    }
+
+    #[test]
+    fn a_goodbye_does_not_bring_back_the_auto_hidden_pill() {
+        let mut core = pill_core(2);
+        core.cfg.critters = true;
+        core.auto_hide = true;
+        assert!(core.hidden());
+        core.parting(|c| c.state.sessions.remove("s0"));
+        assert!(core.hidden());
+    }
+
+    #[test]
+    fn dismissed_critters_leave_and_can_come_back() {
+        let mut core = pill_core(2);
+        core.cfg.critters = true;
+        let since = core.state.sessions["s0"].since;
+        core.parting(|c| c.dismissed.insert("s0".into(), since));
+        assert_eq!(core.lineup().sessions.iter().filter(|s| s.left.is_some()).count(), 1);
+        // Its status changes while it is on its way out.
+        core.parting(|c| c.state.sessions.get_mut("s0").unwrap().since += 1);
+        assert!(core.leaving.is_empty() && core.lineup().sessions.len() == 2);
+        // An urgent one that leaves is not called out any more.
+        let s = core.state.sessions.get_mut("s0").unwrap();
+        (s.status, s.seen) = (Status::NeedsInput, false);
+        assert!(core.urgent_label(&core.lineup()).is_some());
+        core.parting(|c| c.state.sessions.remove("s0"));
+        assert_eq!(core.urgent_label(&core.lineup()), None);
+    }
+
+    #[test]
+    fn plain_dots_go_at_once() {
+        let mut core = pill_core(2);
+        core.parting(|c| c.state.sessions.remove("s0"));
+        assert!(core.leaving.is_empty() && core.lineup().sessions.len() == 1);
     }
 
     #[test]
