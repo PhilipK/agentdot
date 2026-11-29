@@ -97,6 +97,9 @@ pub struct Config {
     pub margin: i32,
     /// Set by dragging the pill: its gaps to `corner`'s edges, in place of `margin`.
     pub offset: Option<Offset>,
+    /// Windows: the display the pill sits on, by device name (`\\.\DISPLAY2`). Dragging the pill
+    /// onto another display sets it; unset, or a display that is not plugged in, means the primary.
+    pub monitor: Option<String>,
     /// Run the pill as a row or as a column. The macOS menu bar is always a row.
     pub layout: Layout,
     /// Draw the pill at twice its size, and larger critters in the panel. The macOS menu bar keeps
@@ -145,6 +148,7 @@ impl Default for Config {
             corner: Corner::TopRight,
             margin: 14,
             offset: None,
+            monitor: None,
             layout: Layout::Horizontal,
             large: false,
             sound_needs_input: true,
@@ -280,6 +284,14 @@ mod tests {
         assert!(cfg.session_limit_levels);
         let cfg: Config = serde_json::from_str(r#"{"session_limit_levels": false}"#).unwrap();
         assert!(!cfg.session_limit_levels);
+    }
+
+    #[test]
+    fn monitor_defaults_to_the_primary() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.monitor, None);
+        let cfg: Config = serde_json::from_str(r#"{"monitor": "\\\\.\\DISPLAY2"}"#).unwrap();
+        assert_eq!(cfg.monitor.as_deref(), Some(r"\\.\DISPLAY2"));
     }
 
     #[test]

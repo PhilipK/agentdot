@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HDC,
+    HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+    ReleaseDC, SelectObject,
 };
+use windows_sys::core::BOOL;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
@@ -24,7 +26,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, HWND_TOPMOST, IDC_HAND, KillTimer, LoadCursorW,
-    MA_NOACTIVATE, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    MA_NOACTIVATE, MONITORINFOF_PRIMARY, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
     WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
@@ -45,6 +47,8 @@ struct Win {
     tracking: bool,
     /// Last presented (logical size, scale, origin); forces a repaint when the screen changes.
     shown: Option<Shown>,
+    /// Displays plugged in, refreshed when they change.
+    monitors: Vec<Monitor>,
     interval: Duration,
     last_topmost: Instant,
 }
@@ -57,23 +61,71 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-/// Primary monitor work area (physical px) and its scale.
-fn screen() -> (RECT, f32) {
+/// One display: its device name (`\\.\DISPLAY1`), work area (physical px) and scale.
+#[derive(Clone)]
+struct Monitor {
+    name: String,
+    work: RECT,
+    scale: f32,
+    primary: bool,
+}
+
+fn monitor_info(mon: HMONITOR) -> Monitor {
     unsafe {
-        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut info: MONITORINFO = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        GetMonitorInfoW(mon, &mut info);
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(mon, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO);
         let (mut dx, mut dy) = (96u32, 96u32);
         GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-        (info.rcWork, dx as f32 / 96.0)
+        let len = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+        Monitor {
+            name: String::from_utf16_lossy(&info.szDevice[..len]),
+            work: info.monitorInfo.rcWork,
+            scale: dx as f32 / 96.0,
+            primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+        }
     }
 }
 
+/// Every display plugged in.
+fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn each(mon: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(data as *mut Vec<Monitor>) };
+        list.push(monitor_info(mon));
+        1
+    }
+    let mut list = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut list as *mut Vec<Monitor> as LPARAM);
+    }
+    list
+}
+
+/// The display called `name`, else the primary, else whatever is first.
+fn pick<'a>(list: &'a [Monitor], name: Option<&str>) -> Option<&'a Monitor> {
+    name.and_then(|n| list.iter().find(|m| m.name == n))
+        .or_else(|| list.iter().find(|m| m.primary))
+        .or_else(|| list.first())
+}
+
+fn primary() -> Monitor {
+    monitor_info(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })
+}
+
+/// The display under (or nearest to) a point in physical screen px.
+fn screen_at(pt: POINT) -> Monitor {
+    monitor_info(unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) })
+}
+
 impl Win {
+    /// The display the pill belongs on: the configured one if it is plugged in, else the primary.
+    fn screen(&self) -> Monitor {
+        pick(&self.monitors, self.core.cfg.monitor.as_deref()).cloned().unwrap_or_else(primary)
+    }
+
     fn update(&mut self, force: bool) {
         let size = self.core.desired_size();
-        let (work, scale) = screen();
+        let Monitor { work, scale, .. } = self.screen();
         let (w, h) = size;
         let (pw, ph) = ((w as f32 * scale).round() as i32, (h as f32 * scale).round() as i32);
         let (gx, gy) = self.core.cfg.gaps();
@@ -163,15 +215,16 @@ impl Win {
         (x / scale, y / scale)
     }
 
-    /// The cursor in logical px from the work area's top left, and the work area's size.
-    fn cursor(&self) -> ((f64, f64), (f64, f64)) {
-        let (work, scale) = screen();
+    /// The display under the cursor, the cursor in logical px from that display's work area
+    /// top left, and the work area's size.
+    fn cursor(&self) -> (String, (f64, f64), (f64, f64)) {
         let mut pt = POINT { x: 0, y: 0 };
         unsafe { GetCursorPos(&mut pt) };
+        let Monitor { name, work, scale, .. } = screen_at(pt);
         let s = scale as f64;
         let at = ((pt.x - work.left) as f64 / s, (pt.y - work.top) as f64 / s);
         let size = ((work.right - work.left) as f64 / s, (work.bottom - work.top) as f64 / s);
-        (at, size)
+        (name, at, size)
     }
 
     fn message(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
@@ -199,8 +252,9 @@ impl Win {
                     self.core.pointer_enter(x, y);
                 }
                 if unsafe { GetCapture() } == self.hwnd {
-                    let (at, size) = self.cursor();
+                    let (name, at, size) = self.cursor();
                     self.core.drag(at, size);
+                    self.core.drag_monitor(&name);
                 }
                 self.update(false);
             }
@@ -221,7 +275,7 @@ impl Win {
                     // Keep the moves coming while the button is held, for dragging.
                     unsafe { SetCapture(self.hwnd) };
                 }
-                let (at, _) = self.cursor();
+                let (_, at, _) = self.cursor();
                 self.core.press(button, Some(at));
                 self.update(false);
             }
@@ -237,7 +291,11 @@ impl Win {
                 self.core.release_drag();
                 self.update(false);
             }
-            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.update(true),
+            // Displays plugged in or out, moved, rescaled, or a taskbar that moved the work area.
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
+                self.monitors = monitors();
+                self.update(true);
+            }
             _ => return None,
         }
         Some(0)
@@ -314,6 +372,7 @@ pub fn run() -> Result<(), String> {
             rx,
             tracking: false,
             shown: None,
+            monitors: monitors(),
             interval,
             last_topmost: Instant::now(),
         })
@@ -337,4 +396,25 @@ pub fn run() -> Result<(), String> {
         KillTimer(hwnd, TIMER);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(name: &str, primary: bool) -> Monitor {
+        Monitor { name: name.into(), work: RECT::default(), scale: 1.0, primary }
+    }
+
+    #[test]
+    fn picks_the_named_display_else_the_primary() {
+        let list = [mon(r"\.\DISPLAY1", false), mon(r"\.\DISPLAY2", true), mon(r"\.\DISPLAY3", false)];
+        assert_eq!(pick(&list, Some(r"\.\DISPLAY3")).unwrap().name, r"\.\DISPLAY3");
+        // Unplugged or unset: the primary.
+        assert_eq!(pick(&list, Some(r"\.\DISPLAY9")).unwrap().name, r"\.\DISPLAY2");
+        assert_eq!(pick(&list, None).unwrap().name, r"\.\DISPLAY2");
+        // No primary flagged: the first.
+        assert_eq!(pick(&list[2..], None).unwrap().name, r"\.\DISPLAY3");
+        assert!(pick(&[], None).is_none());
+    }
 }

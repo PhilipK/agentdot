@@ -954,6 +954,16 @@ impl Core {
         }
     }
 
+    /// Mid drag, the pointer is over the display named `name`: the pill moves there, and the
+    /// drop keeps it there. `drag`'s cursor and screen are then that display's. Before the drag
+    /// starts (a click) this does nothing.
+    pub fn drag_monitor(&mut self, name: &str) {
+        if self.dragging() && self.cfg.monitor.as_deref() != Some(name) {
+            self.cfg.monitor = Some(name.to_string());
+            self.dirty = true;
+        }
+    }
+
     /// The left button is held since a `press`.
     pub fn pressed(&self) -> bool {
         self.press.is_some()
@@ -976,8 +986,10 @@ impl Core {
             return;
         }
         let offset = self.cfg.offset.map(|o| serde_json::json!({ "x": o.x, "y": o.y }));
+        let monitor = self.cfg.monitor.clone().map(serde_json::Value::from);
         let saved = crate::config::set("corner", self.cfg.corner.name().into())
-            .and_then(|_| crate::config::set("offset", offset.unwrap_or_default()));
+            .and_then(|_| crate::config::set("offset", offset.unwrap_or_default()))
+            .and_then(|_| crate::config::set("monitor", monitor.unwrap_or_default()));
         match saved {
             Ok(()) => self.config_mtime = config_mtime(),
             Err(e) => eprintln!("agentimals: could not save the position: {e}"),
@@ -2217,6 +2229,26 @@ mod tests {
         assert!(!core.pressed());
         // The position stays after the drop.
         assert_eq!(core.cfg.offset, Some(o));
+    }
+
+    #[test]
+    fn dragging_onto_another_display_moves_the_pill_there() {
+        let screen = (1920.0, 1080.0);
+        let mut core = pill_core(2);
+        core.pointer_enter(5.0, 10.0);
+        core.press(Button::Left, Some((1700.0, 30.0)));
+        // A click does not pick a display.
+        core.drag_monitor(r"\\.\DISPLAY2");
+        assert_eq!(core.cfg.monitor, None);
+        core.drag((1500.0, 300.0), screen);
+        assert!(core.dragging());
+        core.drag_monitor(r"\\.\DISPLAY2");
+        assert_eq!(core.cfg.monitor.as_deref(), Some(r"\\.\DISPLAY2"));
+        // And back again.
+        core.drag_monitor(r"\\.\DISPLAY1");
+        assert_eq!(core.cfg.monitor.as_deref(), Some(r"\\.\DISPLAY1"));
+        core.release();
+        assert_eq!(core.cfg.monitor.as_deref(), Some(r"\\.\DISPLAY1"));
     }
 
     #[test]
