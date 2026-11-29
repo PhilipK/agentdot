@@ -221,9 +221,25 @@ pub fn run_statusline() {
             let _ = crate::ipc::send(&crate::ipc::Request::Context { session, used });
         }
     }
+    if crate::config::try_load().is_ok_and(|c| c.status_face)
+        && let Some(face) = serde_json::from_slice::<Value>(&input).ok().and_then(|v| face_of(v.get("session_id")?.as_str()?))
+    {
+        print!("{face} ");
+        let _ = std::io::stdout().flush();
+    }
     if let Some(cmd) = wrapped_command() {
         run_wrapped(&cmd, &input);
     }
+}
+
+/// The face of a session's animal, from the daemon.
+fn face_of(session: &str) -> Option<String> {
+    use std::io::BufRead;
+    let mut out = String::new();
+    std::io::BufReader::new(crate::ipc::send(&crate::ipc::Request::Status).ok()?).read_line(&mut out).ok()?;
+    let all: Vec<crate::state::Session> = serde_json::from_str(&out).ok()?;
+    let s = all.into_iter().find(|s| s.id == session)?;
+    Some(crate::animals::text_face(s.animal(), s.status))
 }
 
 fn run_wrapped(cmd: &str, input: &[u8]) {

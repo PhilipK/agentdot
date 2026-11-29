@@ -3,10 +3,13 @@
 //! painter. Platform neutral; `settings_window` puts it in a normal desktop window
 //! (`agentimals settings`).
 
+use crate::animals::{self, Animal};
 use crate::autohide;
-use crate::config::{self, Config, Corner, Layout};
+use crate::config::{self, Art, Config, Corner, Layout};
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Rgba};
+use crate::pet::Book;
+use crate::repo::Repo;
 use crate::sound;
 use crate::state::Alert;
 use serde_json::Value;
@@ -32,12 +35,23 @@ const SWITCH_W: f32 = 30.0;
 const SWITCH_H: f32 = 17.0;
 const SEG_H: f32 = 22.0;
 const CORNER_SEG_W: f32 = 30.0;
+/// The field guide: its card's height, the space at its sides, the tiles, and the row below them.
+const GUIDE_H: f32 = 122.0;
+const GUIDE_PAD: f32 = 6.0;
+const TILE_Y: f32 = 32.0;
+const TILE_R: f32 = 20.0;
+const CHIPS_Y: f32 = 104.0;
+const GIVE: &str = "Give it to";
+const GUIDE_NOTE: &str = "Click an animal to hear it and give it to a repository.";
+/// Repositories looked up for the field guide.
+const REPOS_MAX: usize = 10;
 const LINK: &str = "Open config.json";
 const NOTE: &str = "Point at a setting to see what it does. Colors and margin are set in the file.";
 
 const VOLUMES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const OPACITIES: [f32; 4] = [0.6, 0.75, 0.9, 1.0];
 const LINGERS: [u64; 4] = [10, 25, 60, 120];
+const STYLES: [Art; 3] = [Art::Burrow, Art::Tiles, Art::Classic];
 const LAYOUTS: [Layout; 2] = [Layout::Horizontal, Layout::Vertical];
 const CORNERS: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
 
@@ -57,6 +71,7 @@ pub enum Item {
     Large,
     MenuBar,
     Critters,
+    Style,
     Branch,
     Limit,
     LimitLevels,
@@ -85,8 +100,9 @@ impl Item {
             Item::Large => "Large mode",
             Item::MenuBar => "Menu bar",
             Item::Critters => "Agentimals",
+            Item::Style => "Style",
             Item::Branch => "Git branch",
-            Item::Limit => "Usage ring",
+            Item::Limit => "Plan usage",
             Item::LimitLevels => "Color usage by level",
         }
     }
@@ -102,21 +118,22 @@ impl Item {
             Item::AutoHide => "Stay hidden until a session needs you",
             Item::Linger => "How long a finished turn stays in view unless you look",
             Item::HideWhenEmpty => "No pill at all while idle",
-            Item::Opacity => "How solid the collapsed pill is",
+            Item::Opacity => "How solid the collapsed pill is while nothing is going on",
             Item::Corner => "Pick one, or drag the pill anywhere",
             Item::Layout => "Run the pill as a row or a column",
             Item::Large => "Twice the size, easy to see from afar",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
+            Item::Style => "Animals in burrows, their portraits, or the classic creatures",
             Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on, in the panel",
-            Item::Limit => "5 hour plan usage around the pill and in the panel",
-            Item::LimitLevels => "Green, then sand, orange, red as it fills",
+            Item::Limit => "5 hour usage: the time of day in a burrow, else a ring around the pill",
+            Item::LimitLevels => "The sky darkens, the bar goes from teal to sand, orange and red",
         }
     }
 
     /// Sits under the row above, which switches it on.
     fn indented(self) -> bool {
-        matches!(self, Item::Linger | Item::LimitLevels)
+        matches!(self, Item::Linger | Item::LimitLevels | Item::Style)
     }
 
     fn control(self) -> Control {
@@ -125,6 +142,7 @@ impl Item {
             Item::Opacity => Control::Choice(&["60%", "75%", "90%", "100%"]),
             Item::Linger => Control::Choice(&["10s", "25s", "1m", "2m"]),
             Item::Layout => Control::Choice(&["Horizontal", "Vertical"]),
+            Item::Style => Control::Choice(&["Burrow", "Tiles", "Classic"]),
             Item::Corner => Control::Corner,
             _ => Control::Toggle,
         }
@@ -135,7 +153,7 @@ impl Item {
 fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     let sounds = vec![Item::Mute, Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume];
     let show = vec![Item::HideWhenEmpty, Item::AutoHide, Item::Linger];
-    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters];
+    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style];
     // Only macOS has the menu bar mode.
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
@@ -186,9 +204,36 @@ fn cards() -> Vec<Card> {
     out
 }
 
+/// Where the field guide's card starts.
+fn guide_top() -> f32 {
+    cards().iter().map(|c| c.y + c.h).fold(0.0, f32::max) + GAP + HEAD_H
+}
+
 /// Window height in logical px.
 pub fn height() -> f32 {
-    cards().iter().map(|c| c.y + c.h).fold(0.0, f32::max) + GAP + FOOT_H
+    guide_top() + GUIDE_H + GAP + FOOT_H
+}
+
+/// Left edge and width of an animal's cell in the field guide.
+fn animal_cell(i: usize) -> (f32, f32) {
+    let w = (W - 2.0 * PAD - 2.0 * GUIDE_PAD) / Animal::ALL.len() as f32;
+    (PAD + GUIDE_PAD + i as f32 * w, w)
+}
+
+/// Repositories the picked animal can be given to, as (x, width, shown name).
+fn repo_chips(fonts: &Fonts, model: &Model) -> Vec<(f32, f32, String)> {
+    let mut x = PAD + CARD_PAD + fonts.measure(GIVE, 11.5, false) + 10.0;
+    let mut out = Vec::new();
+    for home in model.repos.iter().filter(|_| model.picked.is_some()) {
+        let name = fonts.fit(&home.name, 11.0, false, 110.0);
+        let w = fonts.measure(&name, 11.0, false) + 16.0;
+        if x + w > W - PAD - CARD_PAD {
+            break;
+        }
+        out.push((x, w, name));
+        x += w + 6.0;
+    }
+    out
 }
 
 /// What the pointer is over.
@@ -198,6 +243,10 @@ pub enum Hit {
     Choice(Item, usize),
     /// A row where a click does nothing, such as the label of a choice.
     Row(Item),
+    /// One of the field guide's animals.
+    Animal(usize),
+    /// One of the repositories to give the picked animal to.
+    Repo(usize),
     OpenConfig,
 }
 
@@ -209,7 +258,7 @@ impl Hit {
     fn item(self) -> Option<Item> {
         match self {
             Hit::Toggle(item) | Hit::Choice(item, _) | Hit::Row(item) => Some(item),
-            Hit::OpenConfig => None,
+            Hit::Animal(_) | Hit::Repo(_) | Hit::OpenConfig => None,
         }
     }
 }
@@ -220,6 +269,8 @@ pub enum Change {
     Config(&'static str, Value),
     AutoHide(bool),
     Mute(bool),
+    /// An animal for a repository, by what the config calls it.
+    Pin(String, Animal),
 }
 
 /// The settings as the window shows them.
@@ -230,6 +281,40 @@ pub struct Model {
     pub muted: bool,
     /// Why config.json could not be read; config changes are refused until it is fixed.
     pub error: Option<String>,
+    /// Repositories worked in last.
+    pub repos: Vec<Home>,
+    /// The animal picked in the field guide.
+    pub picked: Option<Animal>,
+}
+
+/// A repository and whose home it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Home {
+    /// Folder name.
+    pub name: String,
+    /// What the config calls it, or would.
+    pub pin: String,
+    pub animal: Animal,
+}
+
+/// The most recent repositories with the animals the config or the book gives them.
+fn homes(cfg: &Config) -> Vec<Home> {
+    let book = Book::load();
+    let mut out: Vec<Home> = Vec::new();
+    for (key, animal) in book.repos() {
+        let path = std::path::Path::new(key);
+        // Deleted ones and scratch folders of old are not worth a place.
+        if out.len() >= REPOS_MAX || !path.is_dir() {
+            continue;
+        }
+        let repo = Repo::of(path);
+        let pinned = cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name));
+        let name = path.file_name().map_or(key.to_string(), |n| n.to_string_lossy().into_owned());
+        let twin = out.iter().any(|h| h.name == name);
+        let pin = pinned.map_or(if twin { key.to_string() } else { name.clone() }, |(name, _)| name.clone());
+        out.push(Home { name, pin, animal: pinned.map_or(animal, |(_, p)| p.animal) });
+    }
+    out
 }
 
 impl Model {
@@ -241,6 +326,8 @@ impl Model {
         Model {
             auto_hide: autohide::load(&crate::overlay::autohide_path()).unwrap_or(cfg.auto_hide),
             muted: sound::load_muted(&crate::overlay::mute_path()),
+            repos: homes(&cfg),
+            picked: None,
             cfg,
             error,
         }
@@ -260,7 +347,7 @@ impl Model {
             Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
-            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout => false,
+            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout | Item::Style => false,
         }
     }
 
@@ -276,9 +363,10 @@ impl Model {
             Item::CritterSounds if !c.critters => Some("Agentimals are off"),
             // The system's sounds have no volume there.
             Item::Volume if cfg!(windows) && !voices => Some("agentimal voices are off"),
+            Item::Style if !c.critters => Some("Agentimals are off"),
             Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),
             Item::Linger if !self.auto_hide => Some("auto hide is off"),
-            Item::LimitLevels if !c.show_session_limit => Some("the usage ring is off"),
+            Item::LimitLevels if !c.show_session_limit => Some("plan usage is off"),
             _ => None,
         }
     }
@@ -291,6 +379,7 @@ impl Model {
             Item::Opacity => near(&OPACITIES, self.cfg.opacity),
             Item::Linger => LINGERS.iter().position(|&l| l == self.cfg.auto_hide_linger_secs),
             Item::Layout => LAYOUTS.iter().position(|&l| l == self.cfg.layout),
+            Item::Style => STYLES.iter().position(|&s| s == self.cfg.style),
             Item::Corner => CORNERS.iter().position(|&c| c == self.cfg.corner),
             _ => None,
         }
@@ -308,7 +397,19 @@ impl Model {
                 self.auto_hide = !self.auto_hide;
                 return Some(Change::AutoHide(self.auto_hide));
             }
+            Hit::Animal(i) => {
+                let animal = *Animal::ALL.get(i)?;
+                self.picked = (self.picked != Some(animal)).then_some(animal);
+                return None;
+            }
             _ if self.error.is_some() => return None,
+            Hit::Repo(i) => {
+                let (animal, home) = (self.picked?, self.repos.get_mut(i)?);
+                home.animal = animal;
+                let pin = home.pin.clone();
+                self.cfg.repo_critters.insert(pin.clone(), animal.into());
+                return Some(Change::Pin(pin, animal));
+            }
             _ => {}
         }
         let c = &mut self.cfg;
@@ -343,6 +444,10 @@ impl Model {
                 c.layout = *LAYOUTS.get(i)?;
                 Change::Config("layout", Value::from(c.layout.name()))
             }
+            Hit::Choice(Item::Style, i) => {
+                c.style = *STYLES.get(i)?;
+                Change::Config("style", Value::from(c.style.name()))
+            }
             Hit::Choice(Item::Corner, i) => {
                 c.corner = *CORNERS.get(i)?;
                 c.offset = None;
@@ -364,6 +469,7 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
                 config::set("offset", Value::Null)?;
             }
         }
+        Change::Pin(repo, animal) => config::pin(repo, *animal)?,
         Change::AutoHide(on) => autohide::save(&crate::overlay::autohide_path(), *on),
         Change::Mute(muted) => sound::save_muted(&crate::overlay::mute_path(), *muted),
     }
@@ -380,6 +486,13 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
         sound::play(alert, model.cfg.sample_voice(), model.cfg.volume);
     }
     Ok(())
+}
+
+/// Let the animal just picked be heard, whatever sounds are on, unless all are muted.
+pub fn introduce(model: &Model) {
+    if let Some(animal) = model.picked.filter(|_| !model.muted) {
+        sound::play(Alert::Done, Some(animal.species()), model.cfg.volume);
+    }
 }
 
 /// Open config.json in the default app, creating an empty one first.
@@ -427,10 +540,21 @@ fn link_box(fonts: &Fonts, h: f32) -> (f32, f32, f32, f32) {
 }
 
 /// What is under logical point (`x`, `y`) in a window of logical height `h`.
-pub fn hit(fonts: &Fonts, x: f32, y: f32, h: f32) -> Option<Hit> {
+pub fn hit(fonts: &Fonts, model: &Model, x: f32, y: f32, h: f32) -> Option<Hit> {
     let (lx, ly, lw, lh) = link_box(fonts, h);
     if x >= lx - 4.0 && x <= lx + lw + 4.0 && y >= ly && y <= ly + lh {
         return Some(Hit::OpenConfig);
+    }
+    let gy = y - guide_top();
+    if (0.0..GUIDE_H).contains(&gy) {
+        if (gy - CHIPS_Y).abs() <= SEG_H / 2.0 + 1.0 {
+            return repo_chips(fonts, model).iter().position(|(cx, w, _)| x >= *cx && x < cx + w).map(Hit::Repo);
+        }
+        let inside = |i: &usize| {
+            let (cx, w) = animal_cell(*i);
+            x >= cx && x < cx + w
+        };
+        return (0..Animal::ALL.len()).find(inside).filter(|_| gy < CHIPS_Y - SEG_H / 2.0).map(Hit::Animal);
     }
     let card = cards().into_iter().find(|c| x >= c.x && x < c.x + CARD_W && y >= c.y && y < c.y + c.h)?;
     let (top, item) = card.rows().find(|&(top, _)| y >= top && y < top + ROW_H)?;
@@ -453,7 +577,49 @@ pub fn draw(p: &mut Painter, model: &Model, hover: Option<Hit>, w: f32, h: f32) 
             draw_row(p, model, hover, &card, top, item);
         }
     }
+    draw_guide(p, model, hover);
     draw_footer(p, model, hover, h);
+}
+
+/// Every animal, whose home it has, and where to send the picked one.
+fn draw_guide(p: &mut Painter, model: &Model, hover: Option<Hit>) {
+    let pal = p.pal;
+    let top = guide_top();
+    p.text("FIELD GUIDE", PAD + CARD_PAD, top - 8.0, 10.0, true, pal.subtle);
+    p.rrect(PAD, top, W - 2.0 * PAD, GUIDE_H, 10.0, Some(pal.text.a(0.04)), Some((pal.text.a(0.06), 1.0)));
+    for (i, animal) in Animal::ALL.into_iter().enumerate() {
+        let (x, w) = animal_cell(i);
+        let cx = x + w / 2.0;
+        let picked = model.picked == Some(animal);
+        if picked || hover == Some(Hit::Animal(i)) {
+            let fill = if picked { pal.working.a(0.22) } else { pal.text.a(0.05) };
+            p.rrect(x + 2.0, top + 4.0, w - 4.0, 86.0, 8.0, Some(fill), None);
+        }
+        let home = model.repos.iter().find(|h| h.animal == animal);
+        animals::portrait(p, animal, cx, top + TILE_Y, TILE_R, home.is_some() || picked);
+        let tw = p.fonts.measure(animal.name(), 11.0, true);
+        p.text(animal.name(), cx - tw / 2.0, top + 70.0, 11.0, true, pal.text);
+        let (who, c) = home.map_or(("free", pal.faint), |h| (h.name.as_str(), pal.subtle));
+        let who = p.fonts.fit(who, 10.0, false, w - 6.0);
+        let tw = p.fonts.measure(&who, 10.0, false);
+        p.text(&who, cx - tw / 2.0, top + 84.0, 10.0, false, c);
+    }
+    let base = top + CHIPS_Y + 4.0;
+    if model.picked.is_none() || model.repos.is_empty() {
+        p.text(GUIDE_NOTE, PAD + CARD_PAD, base, 11.5, false, pal.faint);
+        return;
+    }
+    p.text(GIVE, PAD + CARD_PAD, base, 11.5, false, pal.subtle);
+    for (i, (x, w, name)) in repo_chips(p.fonts, model).into_iter().enumerate() {
+        let has = model.picked == Some(model.repos[i].animal);
+        let fill = match (has, hover == Some(Hit::Repo(i))) {
+            (true, _) => pal.working,
+            (_, true) => pal.text.a(0.18),
+            _ => pal.text.a(0.09),
+        };
+        p.rrect(x, top + CHIPS_Y - SEG_H / 2.0, w, SEG_H, 6.0, Some(fill), None);
+        p.text(&name, x + 8.0, base, 11.0, false, if has { pal.background } else { pal.text });
+    }
 }
 
 fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top: f32, item: Item) {
@@ -562,7 +728,9 @@ mod tests {
     use super::*;
 
     fn model() -> Model {
-        Model { cfg: Config::default(), auto_hide: false, muted: false, error: None }
+        let home = |name: &str, animal| Home { name: name.into(), pin: name.into(), animal };
+        let repos = vec![home("web", Animal::Fox), home("api", Animal::Duck)];
+        Model { cfg: Config::default(), auto_hide: false, muted: false, error: None, repos, picked: None }
     }
 
     #[test]
@@ -602,6 +770,32 @@ mod tests {
     }
 
     #[test]
+    fn the_field_guide_gives_animals_away() {
+        let (mut m, fonts, h) = (model(), Fonts::load(), height());
+        let chip = |m: &Model, i: usize| repo_chips(&fonts, m).get(i).map(|(x, w, _)| x + w / 2.0);
+        // Nothing to give yet.
+        assert_eq!(chip(&m, 0), None);
+        let (x, w) = animal_cell(2);
+        let spot = hit(&fonts, &m, x + w / 2.0, guide_top() + TILE_Y, h);
+        assert_eq!(spot, Some(Hit::Animal(2)));
+        assert_eq!(m.apply(spot.unwrap()), None);
+        assert_eq!(m.picked, Some(Animal::Owl));
+        let x = chip(&m, 1).unwrap();
+        let spot = hit(&fonts, &m, x, guide_top() + CHIPS_Y, h);
+        assert_eq!(spot, Some(Hit::Repo(1)));
+        assert_eq!(m.apply(spot.unwrap()), Some(Change::Pin("api".into(), Animal::Owl)));
+        assert_eq!((m.repos[1].animal, m.cfg.repo_critters["api"].animal), (Animal::Owl, Animal::Owl));
+        // Another click puts it back, and a broken config takes nothing.
+        m.error = Some("expected value".into());
+        assert_eq!(m.apply(Hit::Repo(0)), None);
+        assert_eq!(m.repos[0].animal, Animal::Fox);
+        m.apply(Hit::Animal(2));
+        assert_eq!(m.picked, None);
+        // The card does not run into the footer.
+        assert!(guide_top() + GUIDE_H < h - FOOT_H);
+    }
+
+    #[test]
     fn broken_config_refuses_config_changes() {
         let mut m = model();
         m.error = Some("expected value".into());
@@ -629,20 +823,20 @@ mod tests {
         // One toggle per column, at the same kind of spot.
         for item in [Item::SoundDone, Item::Branch] {
             let (card, top) = place(item);
-            assert_eq!(hit(&fonts, card.x + 30.0, top + 10.0, h), Some(Hit::Toggle(item)));
+            assert_eq!(hit(&fonts, &model(), card.x + 30.0, top + 10.0, h), Some(Hit::Toggle(item)));
         }
         let (card, top) = place(Item::Corner);
         let (sx, sw) = segments(&fonts, Item::Corner, card.right())[3];
-        assert_eq!(hit(&fonts, sx + sw / 2.0, top + ROW_H / 2.0, h), Some(Hit::Choice(Item::Corner, 3)));
+        assert_eq!(hit(&fonts, &model(), sx + sw / 2.0, top + ROW_H / 2.0, h), Some(Hit::Choice(Item::Corner, 3)));
         // The label part of a choice row explains it but does nothing.
-        let label = hit(&fonts, card.x + 30.0, top + ROW_H / 2.0, h);
+        let label = hit(&fonts, &model(), card.x + 30.0, top + ROW_H / 2.0, h);
         assert_eq!(label, Some(Hit::Row(Item::Corner)));
         assert!(!label.unwrap().clickable());
         assert_eq!(model().apply(label.unwrap()), None);
         // Nothing between the columns.
-        assert_eq!(hit(&fonts, W / 2.0, top + ROW_H / 2.0, h), None);
+        assert_eq!(hit(&fonts, &model(), W / 2.0, top + ROW_H / 2.0, h), None);
         let (lx, ly, _, _) = link_box(&fonts, h);
-        assert_eq!(hit(&fonts, lx + 5.0, ly + 9.0, h), Some(Hit::OpenConfig));
+        assert_eq!(hit(&fonts, &model(), lx + 5.0, ly + 9.0, h), Some(Hit::OpenConfig));
     }
 
     #[test]
@@ -699,7 +893,7 @@ mod tests {
 
         assert_eq!(m.inert(Item::LimitLevels), None);
         m.cfg.show_session_limit = false;
-        assert!(footer_note(&m, Some(Item::LimitLevels)).0.ends_with("No effect while the usage ring is off."));
+        assert!(footer_note(&m, Some(Item::LimitLevels)).0.ends_with("No effect while plan usage is off."));
         // They still change.
         assert!(m.apply(Hit::Toggle(Item::LimitLevels)).is_some());
 

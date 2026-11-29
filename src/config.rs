@@ -187,6 +187,8 @@ pub struct Config {
     pub critters: bool,
     /// What sessions look like with `critters` on. The macOS menu bar has tiles for a burrow.
     pub style: Art,
+    /// Put the animal's face in front of the status line, as plain text.
+    pub status_face: bool,
     /// Animals picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
     pub repo_critters: std::collections::BTreeMap<String, Pick>,
@@ -223,6 +225,7 @@ impl Default for Config {
             session_limit_levels: true,
             critters: true,
             style: Art::Burrow,
+            status_face: false,
             repo_critters: Default::default(),
             show_branch: true,
             menu_bar: true,
@@ -289,6 +292,22 @@ pub fn set(key: &str, value: Value) -> Result<(), String> {
     set_in(&path(), key, value)
 }
 
+/// Give a repository an animal in `repo_critters`, keeping the others as they are written.
+pub fn pin(repo: &str, animal: Animal) -> Result<(), String> {
+    pin_in(&path(), repo, animal)
+}
+
+fn pin_in(path: &Path, repo: &str, animal: Animal) -> Result<(), String> {
+    let root: Value = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("config.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut pins = root.get("repo_critters").and_then(Value::as_object).cloned().unwrap_or_default();
+    pins.insert(repo.to_string(), Value::from(animal.name()));
+    set_in(path, "repo_critters", Value::Object(pins))
+}
+
 fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
     let mut root = match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| format!("config.json: {e}"))?,
@@ -313,6 +332,37 @@ fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_go_by_animal_or_classic_species() {
+        let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"a": "Owl", "b": "star", "c": "fox"}}"#).unwrap();
+        let pick = |repo: &str| (cfg.repo_critters[repo].animal, cfg.repo_critters[repo].species.name());
+        assert_eq!(pick("a"), (Animal::Owl, "ghost"));
+        assert_eq!(pick("b"), (Animal::Duck, "star"));
+        assert_eq!(pick("c"), (Animal::Fox, "fox"));
+        let err = serde_json::from_str::<Config>(r#"{"repo_critters": {"a": "owll"}}"#).unwrap_err().to_string();
+        assert!(err.contains("owll") && err.contains("hedgehog") && err.contains("starfruit"), "{err}");
+    }
+
+    #[test]
+    fn styles_go_by_name() {
+        for art in [Art::Burrow, Art::Tiles, Art::Classic] {
+            let cfg: Config = serde_json::from_str(&format!(r#"{{"style": "{}"}}"#, art.name())).unwrap();
+            assert_eq!(cfg.style, art);
+        }
+        assert_eq!(Config::default().style, Art::Burrow);
+    }
+
+    #[test]
+    fn pinning_keeps_the_rest_of_the_file() {
+        let path = std::env::temp_dir().join(format!("agentimals-pin-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"margin": 3, "repo_critters": {"web": "star"}}"#).unwrap();
+        pin_in(&path, "api", Animal::Duck).unwrap();
+        pin_in(&path, "api", Animal::Crab).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"margin": 3, "repo_critters": {"web": "star", "api": "crab"}}));
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn critters_default_on() {

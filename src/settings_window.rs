@@ -11,7 +11,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 struct Open {
     window: Rc<Window>,
@@ -41,6 +41,8 @@ impl App {
             .with_title("agentimals settings")
             .with_inner_size(LogicalSize::new(settings::W as f64, settings::height() as f64))
             .with_resizable(false);
+        let icon = crate::animals::icon(64).and_then(|pix| Icon::from_rgba(pix.data().to_vec(), 64, 64).ok());
+        let attrs = attrs.with_window_icon(icon);
         #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentimals", "agentimals");
         let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
@@ -85,7 +87,7 @@ impl App {
     }
 
     fn update_hover(&mut self) {
-        let hover = self.pointer.and_then(|(x, y)| settings::hit(&self.fonts, x, y, self.logical_h()));
+        let hover = self.pointer.and_then(|(x, y)| settings::hit(&self.fonts, &self.model, x, y, self.logical_h()));
         if hover != self.hover {
             self.hover = hover;
             if let Some(o) = &self.open {
@@ -101,7 +103,11 @@ impl App {
             settings::open_config();
             return;
         }
-        if let Some(change) = self.model.apply(hit)
+        let change = self.model.apply(hit);
+        if matches!(hit, Hit::Animal(_)) {
+            settings::introduce(&self.model);
+        }
+        if let Some(change) = change
             && let Err(e) = settings::persist(&change, &self.model) {
                 self.model.error = Some(e);
             }
@@ -130,7 +136,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.redraw(),
             // A shortcut or a hand edit may have changed things while the window sat behind.
             WindowEvent::Focused(true) => {
-                self.model = Model::load();
+                self.model = Model { picked: self.model.picked, ..Model::load() };
                 self.redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {

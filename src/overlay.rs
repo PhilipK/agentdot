@@ -113,6 +113,8 @@ struct Style {
     text_x: f32,
     now: u64,
     scene: Scene,
+    /// Extra room before the label and the countdown, which stand on boards in a burrow.
+    sign: f32,
     /// What urgent sessions say in the panel, by id, wrapped to its width.
     asks: HashMap<String, Vec<String>>,
 }
@@ -166,6 +168,7 @@ impl Style {
             row_x,
             text_x,
             now: 0,
+            sign: if critters && !strip && art == Art::Burrow { 6.0 } else { 0.0 },
             scene: Scene { art, ..Scene::default() },
             asks: HashMap::new(),
         }
@@ -730,10 +733,10 @@ impl Core {
         }
         let mut len = st.start + st.dots_len(view.sessions.iter().copied()) + st.end;
         if let Some(label) = self.urgent_label(&view) {
-            len += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
+            len += GAP + st.sign + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
         if let Some(c) = countdown {
-            len += GAP + c;
+            len += GAP + st.sign + c;
         }
         sized(st.pill(len))
     }
@@ -1710,16 +1713,16 @@ fn draw_pill(
         return;
     }
     draw_dots(p, st.start, mid, sessions, t, &mut st);
-    let mut at = st.start + st.dots_len(sessions) + GAP;
+    let mut at = st.start + st.dots_len(sessions) + GAP + st.sign;
     if let Some(label) = label {
-        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
+        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + st.sign + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = len - at - st.end - reserve;
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
         let long = p.fonts.measure(&text, LABEL_SIZE, true);
         if burrow {
             draw_sign(p, at, mid, long, st.vertical);
         }
-        at += draw_label(p, at, mid, &text, st.vertical, call) + GAP;
+        at += draw_label(p, at, mid, &text, st.vertical, call) + GAP + st.sign;
     }
     if let Some(c) = &countdown {
         if burrow {

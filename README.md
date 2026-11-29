@@ -1,26 +1,29 @@
+<img src="docs/icon.png" alt="a fox looking out of its hole" width="72" align="right">
+
 # agentimals
 
 [![CI](https://github.com/PhilipK/agentimals/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/agentimals/actions/workflows/ci.yml)
 
-**Every Claude Code and Copilot CLI session is a little creature in your screen corner, one species
-per repository. It knocks when it needs you.**
+**Every Claude Code and Copilot CLI session is a little animal in your screen corner, one kind per
+repository. It climbs out and waves when it needs you.**
 
 <p align="center">
   <img src="docs/hero.gif" alt="agentimals in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
 Know what all of them are doing without switching windows. Each running `claude` or `copilot`
-session is an agentimal, sitting above fullscreen video and games. It reads while it works, hops when
-it is done and knocks when it needs you, and everything it does says something about its session.
+session is an agentimal, sitting above fullscreen video and games. It peeks out and reads while it
+works, stands up when it is done and waves when it needs you, and everything it does says something
+about its session.
 Hover the agentimals for the details, click a row to jump straight to that terminal.
 
-* **See it at a glance:** working, done, asking, failed, idle, each with its own color and pose.
-* **Know who it is:** each repository has its own species, 32 in all, with a voice of its own.
+* **See it at a glance:** working, done, asking, failed, idle, each further out of its hole than the last.
+* **Know who it is:** each repository has its own animal, twelve in all, with a coat and a voice of its own.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
-  play a sound.
-* **Subagents included:** small dots orbit a session while its subagents run, ducklings in the panel.
-* **Plan usage built in:** the pill's border fills up as you spend your 5 hour limit, and a
-  countdown shows when you can resume after hitting it.
+  play a sound; the panel shows the whole question first.
+* **Subagents included:** the young of their parent, in front of its hole and in the panel.
+* **Plan usage built in:** the sky goes from morning to dusk as you spend your 5 hour limit, and at night
+  a countdown shows when you can resume.
 * **Jump back in one click** (or one global shortcut) to the right terminal window and kitty tab.
 * **Stays out of the way:** auto hide mode keeps the agentimals invisible until something needs you.
 
@@ -29,63 +32,90 @@ Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](
 ## Meet the agentimals
 
 <p align="center">
-  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
+  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, quiet" width="370">
 </p>
 
-Color and fill tell a session's status, and the pose goes with it:
+How far an animal is out of its hole tells a session's status. Its coat never changes color, so
+you always know whose it is.
 
 | Agentimal | Meaning |
 | --- | --- |
-| purple, hollow, a bright piece running around it, eyes reading | working |
-| green, hops and smiles | turn finished, your move |
-| orange, big eyes, knocks twice every few seconds; orange pill border, project name shown | permission prompt or question |
-| red, slumped, crossed eyes | turn failed (API error) |
-| red, asleep | stopped by the usage limit |
-| gray, hollow, asleep | idle / interrupted |
-| purple, squeezing with eyes tight shut, then a burp | compacting context (`/compact` or automatic) |
-| thin green bar underneath | task list progress, filling as tasks get done |
-| small red corner badge | auto mode refused a tool call this turn |
-| dim, slow purple, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
+| peeking over the rim, eyes reading | working |
+| standing up, hops and smiles | turn finished, your move |
+| all the way out and waving, knocks twice every few seconds; orange rim and pill border, project name shown | permission prompt or question |
+| feet in the air; red rim and pill border, project name shown | turn failed (API error) |
+| top of the head, at night | stopped by the usage limit |
+| top of the head | idle / interrupted |
+| squeezing with eyes tight shut, then a burp | compacting context (`/compact` or automatic) |
+| small heads in front of the hole | running subagents, up to three |
+| dim and low, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
-When something happens to one, the others look at it. New sessions hatch from an egg; ended ones
-jump and go up in a puff, dismissed ones sink out of sight. In the panel agentimals stand at the head
-of their row, larger, and follow the pointer with their eyes.
+When something happens to one, the others look at it. New sessions dig themselves up; ended ones hop
+and go underground, dismissed ones sink out of sight. In the panel agentimals stand at the head of
+their row, larger, and follow the pointer with their eyes.
 
-### A species per repository
+### An animal per repository
 
 <p align="center">
-  <img src="docs/critter-cast.png" alt="all 32 species by name, and a cat in each of the 12 looks" width="608">
+  <img src="docs/critter-cast.png" alt="all twelve animals asleep, working, done, asking and failed, and a cat in each of the 12 looks" width="628">
 </p>
 
-A repository gets a species the first time a session runs there and keeps it, worktrees included.
+A repository gets an animal the first time a session runs there and keeps it, worktrees included.
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
-With more than 32 repositories some share. Each session also gets one of 12 looks (plain, or an
-accessory such as a scarf, a top hat or a balloon), picked among those no other running session of
-its species has.
+With more than twelve repositories some share. Each session also has one of 12 looks (plain, or an
+accessory such as a scarf, a top hat or a balloon), worn only while two of a kind are on screen.
 
-To pick species yourself, name repositories in the [config](#config) by folder, by the name in their
-origin URL, or by full path (the rest keep choosing on their own):
+To pick animals yourself, click one in the field guide of the [settings](#settings) window and then
+a repository, or name repositories in the [config](#config) by folder, by the name in their origin
+URL, or by full path (the rest keep choosing on their own):
 
 ```json
-"repo_critters": { "agentimals": "ghost", "webapp": "cat" }
+"repo_critters": { "agentimals": "owl", "webapp": "cat" }
 ```
+
+Classic species names work too; the animal that stands in for one is used where needed, and the
+other way around.
+
+### Styles
+
+<p align="center">
+  <img src="docs/styles.png" alt="the same four sessions as a burrow, as tiles and in the classic style" width="500">
+</p>
+
+Pick one under Style in the [settings](#settings), or set `style`:
+
+* **`burrow`** (default): animals in their holes under a sky that shows your plan usage.
+* **`tiles`**: their faces on colored squares, with a tick, an exclamation mark or a cross. The
+  macOS menu bar uses these for a burrow.
+* **`classic`**: the creatures of earlier versions, 32 species in the color of their status. A thin
+  bar underneath shows the task list and a red corner badge that auto mode refused a tool call; in
+  the other styles the panel tells.
+
+Each repository keeps both an animal and a classic species, so nothing is lost by switching.
 
 ### Belly and mood
 
-* **Belly:** it fills as the session's context window does, and empties with a burp when the context
-  is compacted. The number comes from the status line, so Copilot sessions stay slim.
+* **Belly:** cheeks (in the classic style the belly) fill as the session's context window does, and
+  empty with a burp when the context is compacted. The number comes from the status line, so Copilot
+  sessions stay slim.
 * **Mood:** cheerful, content or grumpy, shown in the mouth and, after a turn, the eyes. Finished
   turns, finished task lists and quick answers cheer an agentimal up; failed turns and auto mode
   denials do the opposite. It drifts back to content within a couple of hours, slow answers cost
   nothing, and running into the usage limit is not held against anyone.
 
-Species, and the moods of the last 200 sessions, are kept in `critters.json` next to the config, so
-a resumed session gets its mood back. `/clear` hatches a fresh one of the same species.
+Animals, species, and the moods of the last 200 sessions are kept in `critters.json` next to the
+config, so a resumed session gets its mood back.
+
+### In the status line
+
+With `status_face` set to `true` in the [config](#config), your status line starts with the
+session's animal as text, such as `=o.o=` for a cat at work.
 
 ### Plain dots
 
 Rather not have faces at work? Turn off Agentimals in the [settings](#settings) window, or set
-`critters` to `false` in the [config](#config), for a smaller pill of plain dots in the same colors.
+`critters` to `false` in the [config](#config), for a smaller pill of plain dots, colored by status: purple working, teal done,
+orange asking, red failed, gray idle.
 
 <p align="center">
   <img src="docs/dots.png" alt="plain dots in each state" width="370">
@@ -107,7 +137,9 @@ Both go together, and work with plain dots too. The macOS menu bar keeps its row
 
 ## The panel
 
-Hover the pill to expand it: project and time in that state, the session's title (the one in its
+Hover the pill to expand it. Whoever needs you comes first, then finished turns, then those at
+work; the order holds still while the pointer is in the panel. A question or failure shows in full
+with the command it is about, and an idle session takes a single line. Each row has the project and time in that state, the session's title (the one in its
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
@@ -126,8 +158,9 @@ there, `cd`s into it or makes it in Bash) shows the worktree's branch, also afte
 merged and removed, until the agent works elsewhere. Turn the branch off with "Git branch" in
 the settings, or `show_branch`.
 
-Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
-session lists its subagents as ducklings (up to four, then "+N more") with their type or task,
+Subagents show up too: in the pill, up to three young in front of a hole (with plain dots or the
+classic style, dots in orbit). In the panel each
+session lists its subagents (up to four, then "+N more") with their type or task,
 current tool and run time. Finished ones linger for 20 s.
 
 A session with a task list (Claude's TaskCreate/TaskUpdate tools, or TodoWrite) gets a line
@@ -141,16 +174,18 @@ and returns to the previous state afterwards, without a sound.
 ## Usage limits
 
 <p align="center">
-  <img src="docs/limits.png" alt="usage ring at 32, 63 and 88 percent, and the limit countdown" width="430">
+  <img src="docs/limits.png" alt="the sky at 32, 63 and 88 percent used, and the night with the limit countdown" width="430">
 </p>
 
-The pill's border traces your 5 hour ("session") plan usage: it starts at the top center and
-runs clockwise, a full lap at 100%. It is green below 50%, yellow from 50%, peach from 80% and
-red from 95%, and drops back once the window resets. While a session waits on a question the
-pulsing orange border takes its place. The panel lists it too: `63%` with a bar, time until the
-window resets, and weekly usage.
+In a burrow the sky shows your 5 hour ("session") plan usage as one day: the sun crosses the pill
+from left to right, and the light goes from morning to dusk. Once the window resets it is morning
+again. With the other styles and plain dots the pill's border traces it: it starts at the top center
+and runs clockwise, a full lap at 100%, gray and from 95% red. While a session waits on a question
+or has failed, the pulsing border in its color takes its place. The panel lists usage too: `63%`
+with a bar (teal below 50%, yellow from 50%, peach from 80%, red from 95%), time until the window
+resets, and weekly usage.
 
-When a turn is refused because a limit was reached, the pill shows a clock and a ticking
+When a turn is refused because a limit was reached, night falls and the pill shows a clock and a ticking
 countdown to when you can resume (`1:23:45`), the session's row says `Usage limit · resumes in
 …`, and the panel shows the limit in red. The pill stays visible while the countdown runs, even
 in auto hide mode. When the limit lifts it flashes "limit reset" (with the done sound if
@@ -163,8 +198,8 @@ input, so the status line looks the same. Without a status line of your own it p
 `agentimals uninstall` restores the original. Usage needs a Claude subscription (API key sessions
 have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
 panel line can be turned off with `show_session_limit`; the countdown always shows. Set
-`session_limit_levels` to `false` to keep the ring and bar one steady color (`usage`) instead of
-changing with the level.
+`session_limit_levels` to `false` to keep the sky, the ring and the bar (`usage`) one steady color
+instead of changing with the level.
 
 ## How it works
 
@@ -291,7 +326,7 @@ jump`), bound under its details, or skhd / Hammerspoon.
   <img src="docs/menubar.png" alt="agentimals in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
 </p>
 
-On macOS the agentimals live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
+On macOS the agentimals live in the menu bar instead of a screen corner, smaller (13 px tiles) to
 fit its height. They sit on the bare bar,
 with Catppuccin Latte colors on a light one (colors you set yourself stay as they are), and the
 5 hour usage becomes a small ring after them. Up to 8 show, then `+N`. Hovering the item
@@ -341,7 +376,7 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
-With agentimals on, each species has its own voice, so you can hear which repository it is. The
+With agentimals on, each animal (and classic species) has its own voice, so you can hear which repository it is. The
 melody says what happened, the same for every agentimal: a finished turn falls and settles, a
 question or permission prompt rises twice, a failed turn is three low thuds. Accessories make no
 difference. If two repositories sound too much alike, give one another agentimal with
@@ -354,8 +389,8 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentimals settings`) for a settings window with every
-option the overlay reacts to, all in view at once: sounds, when the pill shows, its place and look,
-and the panel and usage. Point at a setting to read what it does at the bottom. A dimmed one has no
+option the overlay reacts to, all in view at once: sounds, when the pill shows, its place, look and
+style, the panel and usage, and a field guide to give repositories their animals. Point at a setting to read what it does at the bottom. A dimmed one has no
 effect as things are set, and the bottom line says why; it can still be changed. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentimals mute` and `agentimals autohide`. Colors and the margin are only in the file; "Open
@@ -387,6 +422,8 @@ shows it and saves nothing until it is fixed.
   "show_session_limit": true,
   "session_limit_levels": true,
   "critters": true,
+  "style": "burrow",
+  "status_face": false,
   "repo_critters": {},
   "show_branch": true,
   "menu_bar": true,
@@ -395,9 +432,9 @@ shows it and saves nothing until it is fixed.
     "background": "#11111b",
     "text": "#cdd6f4",
     "subtle": "#9399b2",
-    "faint": "#6c7086",
+    "faint": "#7f849c",
     "working": "#cba6f7",
-    "done": "#a6e3a1",
+    "done": "#94e2d5",
     "warning": "#bfae8a",
     "usage": "#9399b2",
     "attention": "#fab387",
@@ -408,11 +445,12 @@ shows it and saves nothing until it is fixed.
 
 `colors` defaults to Catppuccin Mocha; set only the ones you want to change. Each is `#rrggbb`
 (also `#rgb`, or `#rrggbbaa` for extra transparency). `working`, `done`, `attention` and `error`
-color the sessions (purple, green, orange and red in the table above); `attention` also
-colors the question border and label, `error` the limit countdown. The usage ring and bar go
-`done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
-with `session_limit_levels` off. `text`, `subtle` and
-`faint` are the panel's text shades, `faint` also idle sessions. A malformed color, an unknown agentimal name or layout makes the whole
+color plain dots and classic sessions; `attention` and `error` also the rims, borders and labels of
+questions and failures, `error` the limit countdown. Coats and sky are not configurable. The usage
+bar goes `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, the ring `usage`
+and from 95% `error`; both stay `usage` with `session_limit_levels` off. `opacity` fades the pill
+only while no agentimal is up to anything. `text`, `subtle` and
+`faint` are the panel's text shades, `faint` also idle sessions. A malformed color, an unknown agentimal name, style or layout makes the whole
 config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
 until the file is fixed, with the reason in the daemon log.
 

@@ -2,8 +2,8 @@
 //! of its own says what the session wants. Used in the macOS menu bar too, where there is no room
 //! for a burrow.
 
-use crate::animals::{Coat, Pen, head};
-use crate::critters::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, Scene, look, over, pose, secs, spring};
+use crate::animals::{Animal, Coat, Pen, head};
+use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, Scene, look, over, pose, secs, spring};
 use crate::render::{Painter, Rgba};
 use crate::state::{Session, Status};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
@@ -32,18 +32,30 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         return;
     }
     let (cx, cy) = (cx + pose.dx * r, cy + pose.dy * r * 0.5);
-    tile(p, cx, cy, size, s, &pose, t);
+    let off = s.status == Status::Idle || (s.status == Status::Working && s.quiet_since.is_some());
+    let worn = s.critter.as_ref().map(|c| c.accessory).unwrap_or_default();
+    let face_of = Face { animal: s.animal(), worn, dim: if off { 0.55 } else { 0.0 }, belly: s.pet.belly() };
+    // How far along the working light is.
+    let speed = if s.quiet_since.is_some() { 0.15 } else if s.awaiting_background() { 0.35 } else { 0.6 };
+    let busy = (s.status == Status::Working && s.left.is_none()).then(|| (t * speed).fract());
+    face(p, cx, cy, size, &face_of, &pose, busy);
     if s.left.is_none() {
         badge(p, cx, cy, size, s);
     }
 }
 
-/// The face in its square.
-fn tile(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, pose: &Pose, t: f32) {
-    let animal = s.animal();
+/// What a tile shows.
+pub(crate) struct Face {
+    pub animal: Animal,
+    pub worn: Accessory,
+    pub dim: f32,
+    pub belly: f32,
+}
+
+/// The face in its square, with a light running along the bottom, `busy` of the way, for work.
+pub(crate) fn face(p: &mut Painter, cx: f32, cy: f32, r: f32, of: &Face, pose: &Pose, busy: Option<f32>) {
+    let &Face { animal, worn, dim, belly } = of;
     let Coat { ground, .. } = animal.coat();
-    let off = s.status == Status::Idle || (s.status == Status::Working && s.quiet_since.is_some());
-    let dim = if off { 0.55 } else { 0.0 };
     let scale = p.scale;
     let side = r * 2.0;
     let n = ((side * scale).round() as u32).max(1);
@@ -53,16 +65,14 @@ fn tile(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, pose: &Pose, t: 
         q.rrect(0.0, 0.0, side + 1.0, side + 1.0, 0.0, Some(over(ground, DUSK, dim)), None);
         // As large as fits with its ears.
         let k = (1.95 / (animal.top() + 0.9)).max(0.8) * 0.86;
-        let (sx, sy) = (pose.sx * (1.0 + 0.1 * s.pet.belly()), 1.0);
+        let (sx, sy) = (pose.sx * (1.0 + 0.1 * belly), 1.0);
         let mut pen = Pen { p: &mut q, x: r, y: r * 1.31, r: r * k, sx, sy, dim };
-        let worn = s.critter.as_ref().map(|c| c.accessory).unwrap_or_default();
         head(&mut pen, animal, pose, worn);
-        if s.status == Status::Working && s.left.is_none() {
+        if let Some(u) = busy {
             let h = r * 0.24;
             q.rrect(0.0, side - h, side + 1.0, h + 1.0, 0.0, Some(Rgba(0, 0, 0, 0.45)), None);
-            let speed = if s.quiet_since.is_some() { 0.15 } else if s.awaiting_background() { 0.35 } else { 0.6 };
-            let x = (t * speed).fract() * side * 1.35 - r * 0.7;
-            q.rrect(x, side - h, r * 0.7, h + 1.0, 0.0, Some(WHITE.a(if off { 0.4 } else { 1.0 })), None);
+            let x = u * side * 1.35 - r * 0.7;
+            q.rrect(x, side - h, r * 0.7, h + 1.0, 0.0, Some(WHITE.a(if dim > 0.0 { 0.4 } else { 1.0 })), None);
         }
     }
     // Rounded off.

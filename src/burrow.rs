@@ -4,7 +4,7 @@
 //! 5 hour usage as one day.
 
 use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
-use crate::critters::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
+use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
 use crate::render::{Painter, Rgba};
 use crate::state::{Session, Status};
 use std::f32::consts::{PI, TAU};
@@ -45,15 +45,39 @@ fn lifts(s: &Session) -> (f32, f32) {
     }
 }
 
-/// Feet in the air.
-fn toppled(s: &Session) -> bool {
-    s.status == Status::Error && !s.limited
+/// What of a session shows in how its animal is drawn.
+struct Look {
+    animal: Animal,
+    worn: Accessory,
+    status: Status,
+    seen: bool,
+    quiet: bool,
+    /// Feet in the air.
+    feet: bool,
+    belly: f32,
+    /// Young in front of it.
+    cubs: usize,
+}
+
+impl Look {
+    fn of(s: &Session) -> Look {
+        Look {
+            animal: s.animal(),
+            worn: s.critter.as_ref().map(|c| c.accessory).unwrap_or_default(),
+            status: s.status,
+            seen: s.seen,
+            quiet: s.status == Status::Working && s.quiet_since.is_some(),
+            feet: s.status == Status::Error && !s.limited,
+            belly: s.pet.belly(),
+            cubs: s.running_subagents().min(3),
+        }
+    }
 }
 
 /// Draw session `i`'s animal in its hole, in a place of radius `r` around (`cx`, `cy`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, now: u64, t: f32, scene: &Scene) {
-    let animal = s.animal();
+    let who = Look::of(s);
     let (head_r, gy) = (r * HEAD, cy + r * GROUND);
     if let Some(exit) = s.left {
         let e = (secs(exit.at, now) - LATE).max(0.0);
@@ -67,7 +91,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         let from = lifts(s).1;
         let lift = from + hop + (GONE - from) * down * down;
         let hole = 1.0 - ((e - 0.6) / (LEAVE_SECS - LATE - 0.6)).clamp(0.0, 1.0);
-        stand(p, cx, gy, head_r, s, animal, lift, hole, &pose, false, t);
+        stand(p, cx, gy, head_r, &who, lift, hole, &pose, false, t);
         return;
     }
     let age = secs(s.started, now);
@@ -87,15 +111,15 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
     if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
         look(&mut pose, i, cx, gy - lift * head_r, scene, s.status == Status::NeedsInput);
     }
-    stand(p, cx + pose.dx * r, gy, head_r, s, animal, lift, 1.0, &pose, true, t);
-    for k in 0..s.running_subagents().min(3) {
-        let n = s.running_subagents().min(3) as f32;
+    stand(p, cx + pose.dx * r, gy, head_r, &who, lift, 1.0, &pose, true, t);
+    for k in 0..who.cubs {
+        let n = who.cubs as f32;
         let x = cx + (k as f32 - (n - 1.0) / 2.0) * head_r * 0.72;
         let hop = ((t * 1.6 + k as f32 * 0.3).fract() * PI).sin() * head_r * 0.14;
         let y = gy + head_r * 0.42 - hop;
         // Apart from each other and from their parent.
         p.circle(x, y, head_r * 0.38, EARTH);
-        cub(p, animal, x, y, head_r * 0.3);
+        cub(p, who.animal, x, y, head_r * 0.3);
     }
 }
 
@@ -123,8 +147,7 @@ fn stand(
     gx: f32,
     gy: f32,
     r: f32,
-    s: &Session,
-    animal: Animal,
+    s: &Look,
     lift: f32,
     hole: f32,
     pose: &Pose,
@@ -132,11 +155,11 @@ fn stand(
     t: f32,
 ) {
     let pal = p.pal;
+    let animal = s.animal;
     let Coat { main, dark, light, .. } = animal.coat();
-    let quiet = s.status == Status::Working && s.quiet_since.is_some();
-    let dim = if quiet { 0.4 } else { 0.0 };
+    let dim = if s.quiet { 0.4 } else { 0.0 };
     let asking = here && s.status == Status::NeedsInput;
-    let feet = here && toppled(s);
+    let feet = here && s.feet;
     let light_c = match s.status {
         Status::NeedsInput if here => Some(pal.attention),
         Status::Error if feet => Some(pal.error),
@@ -158,7 +181,7 @@ fn stand(
             q.circle(left, up - 0.3 * r, 1.5 * r, c.a(0.26 + 0.1 * (t * 3.4).sin()));
         }
         // A full belly shows in the cheeks.
-        let sx = pose.sx * (1.0 + 0.14 * s.pet.belly());
+        let sx = pose.sx * (1.0 + 0.14 * s.belly);
         let mut pen = Pen { p: &mut q, x: left, y: up, r, sx, sy: 1.0, dim };
         if feet {
             pen.oval(0.0, 0.35, 0.95, 0.8, main);
@@ -181,8 +204,7 @@ fn stand(
                 pen.line(&[(-0.72, -lift + 1.05), (-1.05, -lift + 1.55)], 0.36, main);
             }
             let mut at = Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim };
-            let worn = s.critter.as_ref().map(|c| c.accessory).unwrap_or_default();
-            head(&mut at, animal, pose, worn);
+            head(&mut at, animal, pose, s.worn);
         }
     }
     let rim = 0.06 * r;
@@ -200,7 +222,7 @@ fn stand(
     let (x, y) = (((gx - left) * scale).round() as i32, ((gy - up) * scale).round() as i32);
     p.pix.draw_pixmap(x, y, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim };
-    if here && !feet && s.running_subagents() == 0 && (0.2..1.4).contains(&lift) {
+    if here && !feet && s.cubs == 0 && (0.2..1.4).contains(&lift) {
         let paw = if animal == Animal::Owl { Rgba::hex(0xf2a33a) } else { light };
         [-0.82, 0.82].into_iter().for_each(|x| pen.oval(x, 0.06, 0.3, 0.2, paw));
     }
@@ -329,6 +351,25 @@ pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky
 pub(crate) fn border(p: &mut Painter, w: f32, h: f32, c: Rgba, width: f32) {
     let i = width / 2.0;
     p.rrect(i, i, w - 2.0 * i, h - 2.0 * i, CORNER - i, None, Some((c, width)));
+}
+
+/// A fox in its hole on a 64 px square.
+pub(crate) fn icon(p: &mut Painter) {
+    p.rrect(0.0, 0.0, 64.0, 64.0, 15.0, Some(Rgba::hex(0x3f7f95)), None);
+    p.rrect(0.0, 40.0, 64.0, 24.0, 15.0, Some(EARTH), None);
+    p.rrect(0.0, 46.0, 64.0, 3.0, 0.0, Some(GRASS), None);
+    p.rrect(0.0, 40.0, 64.0, 6.0, 0.0, Some(Rgba::hex(0x3f7f95)), None);
+    let who = Look {
+        animal: Animal::Fox,
+        worn: Accessory::Plain,
+        status: Status::Working,
+        seen: false,
+        quiet: false,
+        feet: false,
+        belly: 0.0,
+        cubs: 0,
+    };
+    stand(p, 32.0, 47.0, 20.0, &who, 0.5, 1.0, &Pose::still(Eyes::Open), true, 0.0);
 }
 
 #[cfg(test)]

@@ -6,6 +6,8 @@ use crate::critters::{Accessory, Base, Eyes, Mouth, Place, Pose, Species, over};
 use crate::critters::{draw_balloon, draw_bow, draw_cape, draw_crown, draw_eyepatch, draw_flower, draw_glasses};
 use crate::critters::{draw_headband, draw_headphones, draw_scarf, draw_top_hat};
 use crate::render::{Painter, Rgba};
+use crate::state::Status;
+use crate::tiles::{self, Face};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{PathBuilder, Rect};
@@ -480,6 +482,35 @@ pub(crate) fn cub(p: &mut Painter, animal: Animal, x: f32, y: f32, r: f32) {
     }
 }
 
+/// An animal's face on a rounded square of its own color, asleep or awake, for the field guide.
+pub(crate) fn portrait(p: &mut Painter, animal: Animal, cx: f32, cy: f32, r: f32, awake: bool) {
+    let pose = Pose::still(if awake { Eyes::Open } else { Eyes::Shut });
+    let face = Face { animal, worn: Accessory::Plain, dim: if awake { 0.0 } else { 0.35 }, belly: 0.0 };
+    tiles::face(p, cx, cy, r, &face, &pose, None);
+}
+
+/// An animal in plain text, its eyes telling what it is up to.
+pub fn text_face(animal: Animal, status: Status) -> String {
+    let eye = match status {
+        Status::Idle => "-",
+        Status::Working => "o",
+        Status::Done => "^",
+        Status::NeedsInput => "O",
+        Status::Error => "x",
+    };
+    animal.face().replace('E', eye)
+}
+
+/// The app's icon, `size` px square: a fox looking out of its hole.
+pub fn icon(size: u32) -> Option<tiny_skia::Pixmap> {
+    let mut pix = tiny_skia::Pixmap::new(size, size)?;
+    let mut fonts = crate::render::Fonts::load();
+    let scale = size as f32 / 64.0;
+    let mut p = Painter { pix: &mut pix, scale, fonts: &mut fonts, pal: Default::default() };
+    crate::burrow::icon(&mut p);
+    Some(pix)
+}
+
 /// Half of an oval below `y`, right to left.
 pub(crate) fn lower_half(x: f32, y: f32, rx: f32, ry: f32) -> impl Iterator<Item = (f32, f32)> {
     (0..=16).map(move |i| i as f32 / 16.0 * TAU / 2.0).map(move |a| (x + a.cos() * rx, y + a.sin() * ry))
@@ -498,6 +529,16 @@ mod tests {
             assert_eq!(serde_json::to_string(&a).unwrap(), format!("\"{}\"", a.name()));
             assert_eq!(a.face().chars().count(), 5);
         }
+    }
+
+    #[test]
+    fn text_faces_show_animal_and_status() {
+        assert_eq!(text_face(Animal::Cat, Status::Done), "=^.^=");
+        assert_eq!(text_face(Animal::Crab, Status::Error), "Vx-xV");
+        let all = [Status::Idle, Status::Working, Status::Done, Status::NeedsInput, Status::Error];
+        let faces: std::collections::HashSet<String> =
+            Animal::ALL.into_iter().flat_map(|a| all.map(|s| text_face(a, s))).collect();
+        assert_eq!(faces.len(), Animal::ALL.len() * all.len());
     }
 
     #[test]

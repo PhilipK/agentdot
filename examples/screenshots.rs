@@ -3,14 +3,14 @@
 //!     cargo run --release --example screenshots
 
 use agentimals::animals::Animal;
-use agentimals::config::{Config, Layout, Pick};
+use agentimals::config::{Art, Config, Layout, Pick};
 use agentimals::critters::{self, Accessory, Critter, Scene, Species};
 use agentimals::ipc::now_ms;
 use agentimals::limits::{Hit, Window};
 use agentimals::overlay::Core;
 use agentimals::pet::Pet;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
-use agentimals::settings::{self, Model};
+use agentimals::settings::{self, Home, Model};
 use agentimals::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
@@ -132,7 +132,7 @@ fn busy_at(stage: u8) -> State {
             "api",
             "Add rate limiting",
             Status::NeedsInput,
-            "Allow? Bash · Run database migration",
+            "Allow? Bash · Run database migration: npm run migrate -- --env staging",
             18_000,
             false,
         ),
@@ -292,7 +292,7 @@ fn save_png(pix: &Pixmap, name: &str) {
 /// Sessions work, one finishes, one asks for permission; the pointer glides in, the panel
 /// opens over the asking session, the pointer leaves and the pill returns.
 fn hero() {
-    let (w, h) = (500.0, 356.0);
+    let (w, h) = (500.0, 392.0);
     let bg = backdrop(w, h);
     let fps = 20.0;
     let (done_at, ask_at, move_at, open_at, close_at, end) = (1.2, 2.4, 3.6, 4.8, 7.8, 8.8);
@@ -304,7 +304,7 @@ fn hero() {
     // then off the bottom.
     let pill_w = Core::demo(Config::default(), busy()).desired_size().0 as f32;
     let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
-    let row = (w - MARGIN - 34.0, MARGIN + 134.0);
+    let row = (w - MARGIN - 34.0, MARGIN + 40.0);
     let away = (w - 150.0, h + 10.0);
     let start = (190.0, 240.0);
     let ease = |a: f32| {
@@ -393,12 +393,12 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
 
 /// The panel open over the busy sessions, pointer on the api row.
 fn panel() {
-    let (w, h) = (500.0, 356.0);
+    let (w, h) = (500.0, 392.0);
     let mut scene = backdrop(w, h);
     let mut core = Core::demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
-    let (px, py) = (w0 as f32 - 34.0, 134.0);
+    let (px, py) = (w0 as f32 - 34.0, 40.0);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
     let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px, y + py);
@@ -436,6 +436,9 @@ fn states(critters: bool) {
         ("auto mode denied", denied, 0.30),
         ("quiet 12m", quiet, 0.30),
     ];
+    // Only dots carry the task bar and the denial badge.
+    let cases: Vec<_> =
+        cases.into_iter().filter(|c| !critters || !["task list 2/5", "auto mode denied"].contains(&c.0)).collect();
     let cell_w = 118.0;
     let rows = cases.len().div_ceil(3) as f32;
     let cell_h = if critters { 78.0 } else { 66.0 };
@@ -560,37 +563,62 @@ fn critter(name: &str, accessory: Accessory) -> Critter {
     Critter { repo: String::new(), species: pick.species, accessory, animal: Some(pick.animal) }
 }
 
-/// Every species with its name, and the accessories that tell siblings apart.
+/// Every animal in every state, and the accessories that tell siblings apart.
 fn cast() {
-    let (cols, cell_w, cell_h) = (8, 74.0, 66.0);
-    let all: Vec<(String, Critter)> =
-        Species::all().map(|sp| (sp.name().to_string(), critter(sp.name(), Accessory::Plain))).collect();
-    let rows = all.len().div_ceil(cols);
-    let (w, h) = (cols as f32 * cell_w + 16.0, (rows + Accessory::ALL.len().div_ceil(6)) as f32 * cell_h + 30.0);
+    let states = [
+        ("asleep", Status::Idle, true),
+        ("working", Status::Working, true),
+        ("done", Status::Done, false),
+        ("asking", Status::NeedsInput, false),
+        ("failed", Status::Error, false),
+    ];
+    let (cell_w, cell_h, left) = (46.0, 48.0, 62.0);
+    let (w, h) = (left + Animal::ALL.len() as f32 * cell_w + 14.0, 40.0 + (states.len() + 1) as f32 * cell_h + 24.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
-    let pal = Palette::default();
-    let looks = [(Status::Done, pal.done), (Status::Working, pal.working), (Status::NeedsInput, pal.attention)];
-    let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal };
-    let mut put = |x: f32, y: f32, caption: &str, crit: &Critter, look: (Status, Rgba)| {
-        let mut s = session("cast", "p", "Demo", look.0, "x", 20_000, true);
-        s.critter = Some(crit.clone());
-        s.seen = look.0 != Status::Done;
-        critters::draw(&mut p, x, y, 13.0, 0, &s, look.1, now_ms(), 0.4, &Scene::default());
-        let tw = p.fonts.measure(caption, 11.0, false);
-        p.text(caption, x - tw / 2.0, y + 32.0, 11.0, false, SUBTLE);
+    let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+    let mut put = |x: f32, y: f32, crit: Critter, status: Status, seen: bool| {
+        let mut s = session("cast", "p", "Demo", status, "x", 20_000, seen);
+        s.critter = Some(crit);
+        critters::draw(&mut p, x, y, 11.0, 0, &s, Rgba::hex(0), now_ms(), 0.4, &Scene::default());
     };
-    for (i, (name, crit)) in all.iter().enumerate() {
-        let (col, row) = (i % cols, i / cols);
-        put(8.0 + (col as f32 + 0.5) * cell_w, 34.0 + row as f32 * cell_h, name, crit, looks[0]);
+    for (i, a) in Animal::ALL.into_iter().enumerate() {
+        let x = left + (i as f32 + 0.5) * cell_w;
+        for (j, &(_, status, seen)) in states.iter().enumerate() {
+            put(x, 56.0 + j as f32 * cell_h, critter(a.name(), Accessory::Plain), status, seen);
+        }
+        put(x, 70.0 + states.len() as f32 * cell_h, critter("cat", Accessory::ALL[i]), Status::Working, true);
     }
-    let y = 34.0 + rows as f32 * cell_h + 14.0;
-    for (k, &a) in Accessory::ALL.iter().enumerate() {
-        let (col, row) = (k % 6, k / 6);
-        let x = 8.0 + (col as f32 + 0.5) * cell_w * cols as f32 / 6.0;
-        put(x, y + row as f32 * cell_h, a.name(), &critter("cat", a), looks[(col + row) % 3]);
+    let mut label = |text: &str, x: f32, y: f32| {
+        p.text(text, x, y, 11.0, false, SUBTLE);
+    };
+    for (i, a) in Animal::ALL.into_iter().enumerate() {
+        label(a.name(), left + (i as f32 + 0.5) * cell_w - a.name().len() as f32 * 2.9, 22.0);
     }
+    for (j, (name, ..)) in states.iter().enumerate() {
+        label(name, 14.0, 66.0 + j as f32 * cell_h);
+    }
+    label("twelve cats", 10.0, 80.0 + states.len() as f32 * cell_h);
     save_png(&scene, "critter-cast.png");
+}
+
+/// The same sessions in each style.
+fn styles() {
+    let cases = [("burrow", Art::Burrow), ("tiles", Art::Tiles), ("classic", Art::Classic)];
+    let (w, h) = (500.0, 90.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    for (i, (caption, style)) in cases.into_iter().enumerate() {
+        let mut core = Core::demo(Config { style, ..Config::default() }, busy());
+        core.demo_pose(false, None, None, 0.3);
+        let ((pw, ph), pix) = overlay(&mut core);
+        let cx = 8.0 + (i as f32 + 0.5) * (w - 16.0) / 3.0;
+        place(&mut scene, &pix, cx - pw / 2.0, 18.0);
+        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+        let tw = p.fonts.measure(caption, 11.0, false);
+        p.text(caption, cx - tw / 2.0, 18.0 + ph + 20.0, 11.0, false, SUBTLE);
+    }
+    save_png(&scene, "styles.png");
 }
 
 fn backdrop_plain(w: f32, h: f32) -> Pixmap {
@@ -654,7 +682,9 @@ fn settings_window() {
         }
     }
     let cfg = Config { sound_done: true, ..Config::default() };
-    let model = Model { cfg, auto_hide: false, muted: false, error: None };
+    let home = |name: &str| Home { name: name.into(), pin: name.into(), animal: Animal::by_name(species_of(name)).unwrap() };
+    let repos = ["webapp", "api", "docs", "infra"].map(home).to_vec();
+    let model = Model { cfg, auto_hide: false, muted: false, error: None, repos, picked: Animal::by_name("duck") };
     let mut win = Pixmap::new((ww * SCALE) as u32, (wh * SCALE) as u32).unwrap();
     let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal };
     settings::draw(&mut p, &model, None, ww, wh);
@@ -703,6 +733,8 @@ fn main() {
     states(false);
     critter_sheets();
     cast();
+    styles();
+    agentimals::animals::icon(256).unwrap().save_png("docs/icon.png").unwrap();
     limits();
     panel();
     layouts();

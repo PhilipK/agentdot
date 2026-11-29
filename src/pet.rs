@@ -156,6 +156,13 @@ impl Book {
             }
     }
 
+    /// Repositories by full path with their animal, most recently used first.
+    pub fn repos(&self) -> Vec<(&str, Animal)> {
+        let mut v: Vec<(&String, &Home)> = self.repos.iter().collect();
+        v.sort_by_key(|(_, h)| std::cmp::Reverse(h.seen));
+        v.into_iter().map(|(key, h)| (key.as_str(), h.animal.unwrap_or_else(|| Animal::of(h.species)))).collect()
+    }
+
     pub fn get(&self, id: &str) -> Option<Kept> {
         self.sessions.get(id).copied()
     }
