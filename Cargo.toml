@@ -1,6 +1,6 @@
 [package]
 name = "agentdot"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Always on top overlay showing what every Claude Code and Copilot CLI session is doing"
