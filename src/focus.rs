@@ -17,12 +17,17 @@ pub fn focus(origin: Origin) {
 
 /// Type `text` into the session's terminal and press Enter, raising the terminal as `focus` does.
 /// Fails right away, before anything moves, when there is no terminal to type into.
-pub fn send(origin: Origin, text: String) -> Result<(), &'static str> {
+/// Fails with this when the session runs in the Claude desktop app and `into_app` is off.
+pub const CLAUDE_APP: &str = "can't type into the Claude app";
+
+/// With `into_app`, a session in the Claude desktop app gets the text typed into the app's
+/// window, landing in whichever chat the app shows.
+pub fn send(origin: Origin, text: String, into_app: bool) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
         let hwnd = imp::window_for(&origin).ok_or("no terminal window for this session")?;
-        if imp::is_claude_app(hwnd) {
-            return Err("can't type into the Claude app");
+        if !into_app && imp::is_claude_app(hwnd) {
+            return Err(CLAUDE_APP);
         }
         let target = hwnd as usize;
         std::thread::spawn(move || {
@@ -34,6 +39,8 @@ pub fn send(origin: Origin, text: String) -> Result<(), &'static str> {
     }
     #[cfg(unix)]
     {
+        // The Claude app's sessions are found through the Windows window list only.
+        let _ = into_app;
         let tmux = origin.tmux.is_some() && origin.tmux_pane.is_some();
         let kitty = origin.kitty_listen_on.is_some() && origin.kitty_window_id.is_some();
         if !tmux && !kitty {

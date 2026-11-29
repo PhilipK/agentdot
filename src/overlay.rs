@@ -931,15 +931,25 @@ impl Core {
         };
         s.mark_seen();
         let working = s.status == Status::Working;
-        if let Err(why) = focus::send(s.origin.clone(), text.clone()) {
-            // No terminal to type into (the Claude app, say): a working Claude session still
-            // gets it at the end of its turn, through its Stop hook.
-            if working && s.origin.agent == Agent::Claude {
+        let origin = s.origin.clone();
+        let flash = match focus::send(origin.clone(), text.clone(), false) {
+            Ok(()) => None,
+            // No terminal to type into (the Claude app, say): a working Claude session gets it
+            // at the end of its turn through its Stop hook, which is sure to reach that session.
+            Err(_) if working && origin.agent == Agent::Claude => {
                 self.queued.entry(id.to_string()).or_default().push(text);
-                self.flash = Some((Instant::now(), "sent when its turn ends"));
-            } else {
-                self.flash = Some((Instant::now(), why));
+                Some("sent when its turn ends")
             }
+            // A chat in the Claude app waiting for the user has no turn to end: type it into
+            // the app, which puts it in whichever chat the app shows.
+            Err(why) if why == focus::CLAUDE_APP => match focus::send(origin, text, true) {
+                Ok(()) => Some("typed into the open Claude chat"),
+                Err(why) => Some(why),
+            },
+            Err(why) => Some(why),
+        };
+        if let Some(f) = flash {
+            self.flash = Some((Instant::now(), f));
         }
         self.changed();
     }

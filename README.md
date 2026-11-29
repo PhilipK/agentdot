@@ -117,8 +117,9 @@ presses Enter there, raising the terminal as a jump does (Esc cancels, Ctrl+V pa
 agentimals types only once the session's terminal window is in front, so the keys never land
 anywhere else. A working Claude Code session with no terminal to type into (one in the Claude
 desktop app, say) gets the message when its turn ends instead: its Stop hook hands it over and
-Claude carries on with it. A session already waiting for you has no turn to end, so write to it
-where it runs. On Linux
+Claude carries on with it. On Windows, a Claude app chat already waiting for you has no turn to
+end, so agentimals brings the Claude app to the front and types the message there instead. The
+app does not say which chat it shows, so the message goes into whichever chat is open. On Linux
 and macOS it types into the session's tmux pane or kitty window (kitty needs remote control, see
 below); other terminals there are not supported yet.
 
