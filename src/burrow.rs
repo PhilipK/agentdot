@@ -5,8 +5,9 @@
 
 use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
 use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
-use crate::render::{Painter, Rgba};
+use crate::render::{Painter, Palette, Rgba};
 use crate::state::{Session, Status};
+use crate::tiles;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
 
@@ -57,6 +58,8 @@ struct Look {
     belly: f32,
     /// Young in front of it.
     cubs: usize,
+    /// In the shade, as someone else calls.
+    hush: bool,
 }
 
 impl Look {
@@ -70,6 +73,22 @@ impl Look {
             feet: s.status == Status::Error && !s.limited,
             belly: s.pet.belly(),
             cubs: s.running_subagents().min(3),
+            hush: false,
+        }
+    }
+
+    /// Wants the user, who has not looked yet.
+    fn calls(&self) -> bool {
+        self.status.is_urgent() && !self.seen
+    }
+
+    /// Color of the sign it puts up, if it has something to say.
+    fn sign(&self, pal: &Palette) -> Option<Rgba> {
+        match self.status {
+            Status::NeedsInput => Some(pal.attention),
+            Status::Error if self.feet => Some(pal.error),
+            Status::Done if !self.seen => Some(Rgba::hex(0xffffff)),
+            _ => None,
         }
     }
 }
@@ -77,7 +96,7 @@ impl Look {
 /// Draw session `i`'s animal in its hole, in a place of radius `r` around (`cx`, `cy`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, now: u64, t: f32, scene: &Scene) {
-    let who = Look::of(s);
+    let mut who = Look::of(s);
     let (head_r, gy) = (r * HEAD, cy + r * GROUND);
     if let Some(exit) = s.left {
         let e = (secs(exit.at, now) - LATE).max(0.0);
@@ -99,6 +118,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         mound(p, cx, gy, head_r, age);
         return;
     }
+    who.hush = scene.hush && !who.calls() && !(s.status == Status::Done && !s.seen);
     let mut pose = pose(s, now, t);
     let e = secs(s.since, now) - LATE;
     let (from, to) = lifts(s);
@@ -157,7 +177,7 @@ fn stand(
     let pal = p.pal;
     let animal = s.animal;
     let Coat { main, dark, light, .. } = animal.coat();
-    let dim = if s.quiet { 0.4 } else { 0.0 };
+    let dim = if s.quiet { 0.4 } else if s.hush { 0.36 } else { 0.0 };
     let asking = here && s.status == Status::NeedsInput;
     let feet = here && s.feet;
     let light_c = match s.status {
@@ -166,6 +186,9 @@ fn stand(
         _ => None,
     };
     let lift = lift.min(CEILING - animal.top());
+    if let Some(c) = light_c.filter(|_| s.calls()) {
+        beam(p, gx, gy, r, c, t);
+    }
     {
         let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim: 0.0 };
         pen.oval(0.0, 0.06, 1.28, 0.34, PIT);
@@ -177,9 +200,6 @@ fn stand(
     let (Some(mut pix), Some(mut mask)) = (Pixmap::new(w.max(1), h.max(1)), Mask::new(w.max(1), h.max(1))) else { return };
     {
         let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal };
-        if let Some(c) = light_c.filter(|_| !s.seen) {
-            q.circle(left, up - 0.3 * r, 1.5 * r, c.a(0.26 + 0.1 * (t * 3.4).sin()));
-        }
         // A full belly shows in the cheeks.
         let sx = pose.sx * (1.0 + 0.14 * s.belly);
         let mut pen = Pen { p: &mut q, x: left, y: up, r, sx, sy: 1.0, dim };
@@ -227,9 +247,31 @@ fn stand(
         [-0.82, 0.82].into_iter().for_each(|x| pen.oval(x, 0.06, 0.3, 0.2, paw));
     }
     pen.dim = 0.0;
+    if let Some(c) = s.sign(&pal).filter(|_| here) {
+        // Held up by one that asks, put up beside the others.
+        let (x, y) = match s.status {
+            Status::NeedsInput => {
+                let wave = if s.seen { 0.0 } else { (t * 9.0).sin() * 0.16 * (0.4 - pose.dy * 1.8) };
+                (1.3 + wave, -(lift + 0.5).min(CEILING - 0.65))
+            }
+            Status::Error => (1.22, -1.5),
+            _ => (1.28, -(lift * 0.55 + 0.3)),
+        };
+        pen.line(&[(1.3, if asking { -lift } else { 0.05 }), (x, y)], 0.16, Rgba::hex(0xe8dcc6));
+        tiles::sign(pen.p, gx + x * r, gy + y * r, r * 0.52, s.status, c);
+    }
     let front: Vec<(f32, f32)> = lower_half(0.0, 0.06, 1.28, 0.34).collect();
     if hole > 0.1 {
         pen.line(&front[1..16], 0.2, light_c.unwrap_or(RIM));
+    }
+}
+
+/// Light from above on one that calls.
+fn beam(p: &mut Painter, gx: f32, gy: f32, r: f32, c: Rgba, t: f32) {
+    let glow = 0.3 + 0.1 * (t * 3.4).sin();
+    for (wide, a) in [(1.0, 0.7), (0.72, 1.0)] {
+        let mut pen = Pen { p, x: gx, y: gy, r, sx: wide, sy: 1.0, dim: 0.0 };
+        pen.shade(&[(-0.9, -CEILING - 0.1), (0.9, -CEILING - 0.1), (1.62, 0.1), (-1.62, 0.1)], c.a(glow * a));
     }
 }
 
@@ -273,7 +315,7 @@ const CORNER: f32 = 11.0;
 /// moon, hills, and the ground the holes are in, or
 /// with `rows` (the middles of the places, `r` in radius) a ledge for each.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32) {
+pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
     let scale = p.scale;
     let (pw, ph) = (p.pix.width(), p.pix.height());
     let (Some(mut pix), Some(mut mask)) = (Pixmap::new(pw, ph), Mask::new(pw, ph)) else { return };
@@ -328,6 +370,9 @@ pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky
                 }
             }
         }
+        if hush {
+            q.rrect(0.0, 0.0, w, h, 0.0, Some(Rgba(8, 8, 18, 0.45)), None);
+        }
     }
     let mut pb = PathBuilder::new();
     let (x0, y0, x1, y1, c) = (0.5, 0.5, w - 0.5, h - 0.5, CORNER.min(w / 2.0));
@@ -368,6 +413,7 @@ pub(crate) fn icon(p: &mut Painter) {
         feet: false,
         belly: 0.0,
         cubs: 0,
+        hush: false,
     };
     stand(p, 32.0, 47.0, 20.0, &who, 0.5, 1.0, &Pose::still(Eyes::Open), true, 0.0);
 }

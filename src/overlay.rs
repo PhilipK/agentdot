@@ -14,6 +14,7 @@ use crate::limits::{self, Hit};
 use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
+use crate::voice::Voice;
 use crate::state::{Agent, Alert, Denial, Exit, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -789,13 +790,12 @@ impl Core {
     }
 
     /// The voice of a session's critter, unless voices are off.
-    fn voice_of(&self, id: Option<&str>) -> Option<Species> {
+    fn voice_of(&self, id: Option<&str>) -> Option<Voice> {
         let critter = self.state.sessions.get(id?)?.critter.as_ref()?;
-        let species = match self.cfg.style {
-            Art::Classic => critter.species,
-            Art::Burrow | Art::Tiles => critter.animal.map_or(critter.species, Animal::species),
-        };
-        self.cfg.voice(Some(species))
+        self.cfg.voice(Some(match self.cfg.style {
+            Art::Classic => Voice::Species(critter.species),
+            Art::Burrow | Art::Tiles => Voice::Animal(critter.animal.unwrap_or_else(|| Animal::of(critter.species))),
+        }))
     }
 
     /// Sound an alert about the session `id`, or about none in particular.
@@ -1687,7 +1687,8 @@ fn draw_pill(
         let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
         // The sun keeps clear of the label and the countdown.
         let long = st.start + st.dots_len(sessions) + st.end;
-        burrow::landscape(p, (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity);
+        burrow::landscape(p, (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent);
+        st.scene.hush = urgent;
         match urgent {
             true => burrow::border(p, w, h, call.a(pulse), 1.5),
             false => burrow::border(p, w, h, Rgba(255, 255, 255, 0.14), 1.0),
@@ -2206,7 +2207,7 @@ mod tests {
         // Whatever it wears.
         for a in Accessory::ALL {
             core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().accessory = a;
-            assert_eq!(core.voice_of(Some("s0")), Some(species));
+            assert_eq!(core.voice_of(Some("s0")), Some(Voice::Species(species)));
         }
         assert_eq!((core.voice_of(None), core.voice_of(Some("gone"))), (None, None));
         core.cfg.critter_sounds = false;
@@ -2216,7 +2217,7 @@ mod tests {
         // Animals have voices of their own.
         (core.cfg.critters, core.cfg.style) = (true, Art::Burrow);
         core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().animal = Some(Animal::Owl);
-        assert_eq!(core.voice_of(Some("s0")), Some(Animal::Owl.species()));
+        assert_eq!(core.voice_of(Some("s0")), Some(Voice::Animal(Animal::Owl)));
     }
 
     #[test]
@@ -2457,6 +2458,34 @@ mod tests {
         // Nothing to answer about one that failed.
         core.state.sessions.get_mut("s0").unwrap().status = Status::Error;
         assert_eq!(core.desired_size().1 as f32, folded + grown - SUB_H);
+    }
+
+    #[test]
+    fn whoever_calls_stands_out_in_a_burrow() {
+        let mut core = pill_core(3);
+        core.cfg.critters = true;
+        for (id, animal) in [("s0", Animal::Rabbit), ("s1", Animal::Duck), ("s2", Animal::Bear)] {
+            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal) };
+            let s = core.state.sessions.get_mut(id).unwrap();
+            (s.critter, s.since) = (Some(critter), s.since - 60_000);
+        }
+        let (w, h) = core.desired_size();
+        // How bright a place is, on average.
+        let light = |core: &mut Core, i: usize| {
+            let pix = core.render(w, h, 1.0).unwrap();
+            let x0 = PAD as u32 + i as u32 * (CRITTER_DOT + CRITTER_GAP) as u32;
+            let at = |x: u32, y: u32| pix.pixel(x0 + x, y).map_or(0, |p| p.red() as u32 + p.green() as u32 + p.blue() as u32);
+            (2..CRITTER_DOT as u32 * 30).map(|k| at(k % 18, 2 + k / 18)).sum::<u32>()
+        };
+        let calm = [0, 1, 2].map(|i| light(&mut core, i));
+        core.state.sessions.get_mut("s1").unwrap().status = Status::NeedsInput;
+        let called = [0, 1, 2].map(|i| light(&mut core, i));
+        assert!(called[0] < calm[0] * 8 / 10 && called[2] < calm[2] * 8 / 10, "{calm:?} {called:?}");
+        assert!(called[1] > calm[1], "{calm:?} {called:?}");
+        // Once looked at, the others come back, and the sign stays up.
+        core.state.sessions.get_mut("s1").unwrap().seen = true;
+        let seen = [0, 1, 2].map(|i| light(&mut core, i));
+        assert!(seen[0] > called[0] && seen[2] > called[2]);
     }
 
     #[test]

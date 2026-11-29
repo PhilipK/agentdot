@@ -1,6 +1,7 @@
 use crate::animals::Animal;
 use crate::critters::Species;
 use crate::render::Palette;
+use crate::voice::Voice;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -167,7 +168,7 @@ pub struct Config {
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
     pub sound_done: bool,
-    /// With critters on: each species has its own voice; off plays the system's sounds.
+    /// With critters on: each animal or species has its own voice; off plays the system's sounds.
     pub critter_sounds: bool,
     /// Sound volume, 0.0 to 1.0. Windows has no volume for its own sounds, only critter voices.
     pub volume: f32,
@@ -236,14 +237,17 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Whose voice plays a sound about `species`; none means the system's sounds.
-    pub fn voice(&self, species: Option<Species>) -> Option<Species> {
-        species.filter(|_| self.critters && self.critter_sounds)
+    /// The voice a sound is played in; none means the system's sounds.
+    pub fn voice(&self, voice: Option<Voice>) -> Option<Voice> {
+        voice.filter(|_| self.critters && self.critter_sounds)
     }
 
     /// Some critter's voice, for trying out the sounds.
-    pub fn sample_voice(&self) -> Option<Species> {
-        self.voice(Species::all().next())
+    pub fn sample_voice(&self) -> Option<Voice> {
+        self.voice(match self.style {
+            Art::Classic => Species::all().next().map(Voice::Species),
+            Art::Burrow | Art::Tiles => Some(Voice::Animal(Animal::Cat)),
+        })
     }
 
     /// Gaps from the pill to its corner's side edge and top or bottom edge, logical px.

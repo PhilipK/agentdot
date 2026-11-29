@@ -342,6 +342,8 @@ impl Pose {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
     pub art: Art,
+    /// Someone calls for the user: everyone else steps back.
+    pub hush: bool,
     pub pointer: Option<(f32, f32)>,
     /// Something just happened to this session (by index), here.
     pub news: Option<(usize, f32, f32)>,

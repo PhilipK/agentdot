@@ -12,6 +12,7 @@ use crate::pet::Book;
 use crate::repo::Repo;
 use crate::sound;
 use crate::state::Alert;
+use crate::voice::Voice;
 use serde_json::Value;
 
 /// Window width in logical px.
@@ -491,7 +492,7 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
 /// Let the animal just picked be heard, whatever sounds are on, unless all are muted.
 pub fn introduce(model: &Model) {
     if let Some(animal) = model.picked.filter(|_| !model.muted) {
-        sound::play(Alert::Done, Some(animal.species()), model.cfg.volume);
+        sound::play(Alert::Done, Some(Voice::Animal(animal)), model.cfg.volume);
     }
 }
 

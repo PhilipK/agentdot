@@ -1,12 +1,31 @@
-//! Critter voices, synthesized. The species decides timbre and pitch, so a project is known by
-//! ear; the alert decides the melody, the same for every species. Accessories have no say.
+//! Critter voices. Who it is decides the sound, so a project is known by ear: animals call, the
+//! classic species are synthesized. The alert decides the melody, the same for all of them.
+//! Accessories have no say.
 
+use crate::animals::Animal;
 use crate::critters::{Base, Species, Topper};
 use crate::state::Alert;
 use std::f32::consts::TAU;
 
 const RATE: u32 = 44_100;
 const SR: f32 = RATE as f32;
+
+/// Whose voice a sound is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Voice {
+    Animal(Animal),
+    Species(Species),
+}
+
+impl Voice {
+    /// Tells voices apart in file names.
+    pub fn name(self) -> String {
+        match self {
+            Voice::Animal(a) => format!("animal-{}", a.name()),
+            Voice::Species(s) => s.name().to_string(),
+        }
+    }
+}
 
 /// One note: semitones from the voice's pitch, seconds it sounds, seconds until the next one.
 type Note = (f32, f32, f32);
@@ -19,6 +38,53 @@ fn melody(alert: Alert) -> &'static [Note] {
         Alert::NeedsInput => &[(0.0, 0.09, 0.10), (7.0, 0.16, 0.26), (0.0, 0.09, 0.10), (7.0, 0.20, 0.20)],
         // Three low thuds.
         Alert::Failed => &[(-5.0, 0.11, 0.19), (-5.0, 0.11, 0.19), (-5.0, 0.18, 0.18)],
+    }
+}
+
+/// The same tunes for calls, which take longer to recognize than a tone.
+fn tune(alert: Alert) -> &'static [Note] {
+    match alert {
+        Alert::Done => &[(5.0, 0.26, 0.28), (0.0, 0.40, 0.40)],
+        Alert::NeedsInput => &[(0.0, 0.16, 0.18), (7.0, 0.22, 0.36), (0.0, 0.16, 0.18), (7.0, 0.26, 0.26)],
+        Alert::Failed => &[(-5.0, 0.22, 0.27), (-5.0, 0.22, 0.27), (-7.0, 0.36, 0.36)],
+    }
+}
+
+const CALL_RATE: f32 = 22_050.0;
+
+/// An animal calling once: 16 bit little endian mono at `CALL_RATE`.
+fn call(animal: Animal) -> &'static [u8] {
+    match animal {
+        Animal::Fox => include_bytes!("../assets/voices/fox.pcm"),
+        Animal::Frog => include_bytes!("../assets/voices/frog.pcm"),
+        Animal::Owl => include_bytes!("../assets/voices/owl.pcm"),
+        Animal::Rabbit => include_bytes!("../assets/voices/rabbit.pcm"),
+        Animal::Duck => include_bytes!("../assets/voices/duck.pcm"),
+        Animal::Bear => include_bytes!("../assets/voices/bear.pcm"),
+        Animal::Pig => include_bytes!("../assets/voices/pig.pcm"),
+        Animal::Octopus => include_bytes!("../assets/voices/octopus.pcm"),
+        Animal::Mouse => include_bytes!("../assets/voices/mouse.pcm"),
+        Animal::Crab => include_bytes!("../assets/voices/crab.pcm"),
+        Animal::Hedgehog => include_bytes!("../assets/voices/hedgehog.pcm"),
+        Animal::Cat => include_bytes!("../assets/voices/cat.pcm"),
+    }
+}
+
+/// Add a call at `at` seconds, `semitones` up and at most `dur` seconds long.
+fn add_call(out: &mut Vec<f32>, at: f32, call: &[f32], semitones: f32, dur: f32) {
+    const FADE: f32 = 0.04;
+    let step = (semitones / 12.0).exp2() * CALL_RATE / SR;
+    let len = ((call.len() - 1) as f32 / step).min((dur + FADE) * SR) as usize;
+    let start = (at * SR) as usize;
+    if out.len() < start + len {
+        out.resize(start + len, 0.0);
+    }
+    for (i, o) in out[start..start + len].iter_mut().enumerate() {
+        let x = i as f32 * step;
+        let (k, part) = (x as usize, x.fract());
+        let next = call.get(k + 1).copied().unwrap_or_default();
+        let left = (len - i) as f32 / SR;
+        *o += (call[k] + (next - call[k]) * part) * (left / FADE).min(1.0);
     }
 }
 
@@ -120,14 +186,26 @@ fn add_note(out: &mut Vec<f32>, at: f32, base: Base, topper: Topper, hz: f32, du
     }
 }
 
-/// Samples from -1 to 1, about equally loud for every species.
-fn samples(species: Species, alert: Alert) -> Vec<f32> {
-    let (base, topper) = species.body();
+/// Samples from -1 to 1, about equally loud for every voice.
+fn samples(voice: Voice, alert: Alert) -> Vec<f32> {
     let mut out = Vec::new();
     let mut at = 0.0;
-    for &(semitones, dur, step) in melody(alert) {
-        add_note(&mut out, at, base, topper, pitch(base, topper) * (semitones / 12.0).exp2(), dur);
-        at += step;
+    match voice {
+        Voice::Species(species) => {
+            let (base, topper) = species.body();
+            for &(semitones, dur, step) in melody(alert) {
+                add_note(&mut out, at, base, topper, pitch(base, topper) * (semitones / 12.0).exp2(), dur);
+                at += step;
+            }
+        }
+        Voice::Animal(animal) => {
+            let bytes = call(animal).as_chunks::<2>().0;
+            let call: Vec<f32> = bytes.iter().map(|&b| i16::from_le_bytes(b) as f32 / 32768.0).collect();
+            for &(semitones, dur, step) in tune(alert) {
+                add_call(&mut out, at, &call, semitones, dur);
+                at += step;
+            }
+        }
     }
     // Loudness of the loudest tenth of a second, lows counting less, as to the ear.
     let (mut low, mut loudest) = (0.0f32, 1e-9f32);
@@ -149,9 +227,9 @@ fn samples(species: Species, alert: Alert) -> Vec<f32> {
     out
 }
 
-/// The sound `species` makes for `alert`, as a 16 bit mono WAV file. `volume` from 0 to 1.
-pub fn wav(species: Species, alert: Alert, volume: f32) -> Vec<u8> {
-    let samples = samples(species, alert);
+/// The sound `voice` makes for `alert`, as a 16 bit mono WAV file. `volume` from 0 to 1.
+pub fn wav(voice: Voice, alert: Alert, volume: f32) -> Vec<u8> {
+    let samples = samples(voice, alert);
     let size = samples.len() as u32 * 2;
     let mut w = Vec::with_capacity(44 + size as usize);
     w.extend(b"RIFF");
@@ -178,33 +256,50 @@ mod tests {
 
     const ALERTS: [Alert; 3] = [Alert::Done, Alert::NeedsInput, Alert::Failed];
 
+    fn everyone() -> impl Iterator<Item = Voice> {
+        Species::all().map(Voice::Species).chain(Animal::ALL.into_iter().map(Voice::Animal))
+    }
+
     #[test]
-    fn every_species_sounds_like_itself() {
-        let all: std::collections::HashSet<Vec<u8>> =
-            Species::all().flat_map(|s| ALERTS.map(|a| wav(s, a, 1.0))).collect();
-        assert_eq!(all.len(), Species::all().count() * ALERTS.len());
+    fn everyone_sounds_like_itself() {
+        let all: std::collections::HashSet<Vec<u8>> = everyone().flat_map(|v| ALERTS.map(|a| wav(v, a, 1.0))).collect();
+        assert_eq!(all.len(), everyone().count() * ALERTS.len());
     }
 
     #[test]
     fn voices_are_short_and_neither_silent_nor_clipped() {
-        for species in Species::all() {
+        for voice in everyone() {
             for alert in ALERTS {
-                let s = samples(species, alert);
+                let s = samples(voice, alert);
                 let peak = s.iter().fold(0.0f32, |p, v| p.max(v.abs()));
-                assert!((0.15..0.91).contains(&peak), "{} {alert:?}: peak {peak}", species.name());
+                assert!((0.15..0.91).contains(&peak), "{} {alert:?}: peak {peak}", voice.name());
                 assert!(s.iter().all(|v| v.is_finite()));
-                assert!((s.len() as f32) < 1.5 * SR, "{} {alert:?}", species.name());
+                assert!((s.len() as f32) < 1.5 * SR, "{} {alert:?}", voice.name());
             }
         }
     }
 
     #[test]
     fn wav_header_matches_and_volume_scales() {
-        let cat = Species::by_name("cat").unwrap();
+        let cat = Voice::Species(Species::by_name("cat").unwrap());
         let w = wav(cat, Alert::Done, 1.0);
         let size = |at: usize| u32::from_le_bytes(w[at..at + 4].try_into().unwrap()) as usize;
         assert_eq!((&w[0..4], &w[8..16], &w[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]));
         assert_eq!((size(4), size(40)), (w.len() - 8, w.len() - 44));
         assert!(wav(cat, Alert::Done, 0.0)[44..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn calls_are_higher_when_asking_than_when_failing() {
+        // More crossings of zero per second means a higher pitch.
+        let pitch = |v: &[f32]| v.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as f32 / v.len() as f32;
+        for animal in Animal::ALL {
+            let part = |alert, from: f32, to: f32| {
+                let s = samples(Voice::Animal(animal), alert);
+                pitch(&s[(from * SR) as usize..((to * SR) as usize).min(s.len())])
+            };
+            let (asking, failed) = (part(Alert::NeedsInput, 0.18, 0.26), part(Alert::Failed, 0.0, 0.16));
+            assert!(asking > failed * 1.2, "{animal:?}: {asking} {failed}");
+        }
     }
 }

@@ -55,7 +55,7 @@ impl Animal {
         Animal::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(name.trim()))
     }
 
-    /// The classic species that stands in for this animal, and whose voice it has.
+    /// The classic species that stands in for this animal.
     pub fn species(self) -> Species {
         let name = match self {
             Fox => "fox",
@@ -226,6 +226,19 @@ impl Pen<'_, '_> {
         }
         pb.close();
         let c = self.tone(c);
+        if let Some(path) = pb.finish() {
+            self.p.fill_shape(&path, c);
+        }
+    }
+
+    /// A see through shape.
+    pub fn shade(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        let mut pb = PathBuilder::new();
+        for (i, &(x, y)) in pts.iter().enumerate() {
+            let (x, y) = self.at(x, y);
+            if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+        }
+        pb.close();
         if let Some(path) = pb.finish() {
             self.p.fill_shape(&path, c);
         }
@@ -521,9 +534,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn animals_go_by_name_and_have_a_voice_of_their_own() {
-        let voices: std::collections::HashSet<Species> = Animal::ALL.map(Animal::species).into_iter().collect();
-        assert_eq!(voices.len(), Animal::ALL.len());
+    fn animals_go_by_name_and_have_a_species_of_their_own() {
+        let species: std::collections::HashSet<Species> = Animal::ALL.map(Animal::species).into_iter().collect();
+        assert_eq!(species.len(), Animal::ALL.len());
         for a in Animal::ALL {
             assert_eq!(Animal::by_name(&format!(" {} ", a.name().to_uppercase())), Some(a));
             assert_eq!(serde_json::to_string(&a).unwrap(), format!("\"{}\"", a.name()));

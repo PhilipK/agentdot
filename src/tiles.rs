@@ -97,7 +97,6 @@ pub(crate) fn face(p: &mut Painter, cx: f32, cy: f32, r: f32, of: &Face, pose: &
 /// A frame and a shape for what the session wants: a tick, an exclamation mark or a cross.
 fn badge(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
     let pal = p.pal;
-    let back = Rgba::hex(0x11111b);
     let c = match s.status {
         Status::NeedsInput => pal.attention,
         Status::Error => pal.error,
@@ -107,11 +106,16 @@ fn badge(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
     if s.status != Status::Done {
         p.rrect(cx - r * 1.1, cy - r * 1.1, r * 2.2, r * 2.2, r * 0.6, None, Some((c, r * 0.2)));
     }
-    let q = r * 0.46;
-    let (x, y) = (cx + r * 0.84, cy - r * 0.8);
+    sign(p, cx + r * 0.84, cy - r * 0.8, r * 0.46, s.status, c);
+}
+
+/// What a status looks like as a shape in color `c`, about `q` in radius: an exclamation mark on a
+/// disc, a cross on a diamond, or a tick on a disc.
+pub(crate) fn sign(p: &mut Painter, x: f32, y: f32, q: f32, status: Status, c: Rgba) {
+    let back = Rgba::hex(0x11111b);
     p.circle(x, y, q * 1.28, back);
     let mut pen = Pen { p, x, y, r: q, sx: 1.0, sy: 1.0, dim: 0.0 };
-    match s.status {
+    match status {
         Status::NeedsInput => {
             pen.oval(0.0, 0.0, 1.0, 1.0, c);
             pen.line(&[(0.0, -0.5), (0.0, 0.1)], 0.36, back);

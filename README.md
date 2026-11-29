@@ -41,14 +41,18 @@ you always know whose it is.
 | Agentimal | Meaning |
 | --- | --- |
 | peeking over the rim, eyes reading | working |
-| standing up, hops and smiles | turn finished, your move |
-| all the way out and waving, knocks twice every few seconds; orange rim and pill border, project name shown | permission prompt or question |
-| feet in the air; red rim and pill border, project name shown | turn failed (API error) |
+| standing up, hops and smiles, a white tick beside it until you look | turn finished, your move |
+| all the way out, waving a sign with an exclamation mark, in an orange light; project name shown | permission prompt or question |
+| feet in the air beside a red cross, in a red light; project name shown | turn failed (API error) |
 | top of the head, at night | stopped by the usage limit |
 | top of the head | idle / interrupted |
 | squeezing with eyes tight shut, then a burp | compacting context (`/compact` or automatic) |
 | small heads in front of the hole | running subagents, up to three |
 | dim and low, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
+
+While one asks or has failed, the sky and the others step back into the shade, finished ones aside,
+and the pill's border pulses. Look at it and the light goes off; the sign stays up until it is
+answered.
 
 When something happens to one, the others look at it. New sessions dig themselves up; ended ones hop
 and go underground, dismissed ones sink out of sight. In the panel agentimals stand at the head of
@@ -376,8 +380,9 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
-With agentimals on, each animal (and classic species) has its own voice, so you can hear which repository it is. The
-melody says what happened, the same for every agentimal: a finished turn falls and settles, a
+With agentimals on, each animal calls in its own voice, so you can hear which repository it is (the
+classic species have synthesized ones). The melody says what happened, the same for every
+agentimal: a finished turn falls and settles, a
 question or permission prompt rises twice, a failed turn is three low thuds. Accessories make no
 difference. If two repositories sound too much alike, give one another agentimal with
 `repo_critters`. `critter_sounds: false` plays the system's sounds instead, as with agentimals off.
