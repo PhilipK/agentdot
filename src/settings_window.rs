@@ -1,4 +1,4 @@
-//! `agentdot settings`: the settings as a normal desktop window (winit), painted in software
+//! `agentimals settings`: the settings as a normal desktop window (winit), painted in software
 //! and shown through softbuffer, the same on every platform.
 
 use crate::render::{Fonts, Painter};
@@ -38,11 +38,11 @@ pub fn run() -> Result<(), String> {
 impl App {
     fn create(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let attrs = Window::default_attributes()
-            .with_title("agentdot settings")
+            .with_title("agentimals settings")
             .with_inner_size(LogicalSize::new(settings::W as f64, settings::height() as f64))
             .with_resizable(false);
         #[cfg(target_os = "linux")]
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentdot", "agentdot");
+        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentimals", "agentimals");
         let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         let ctx = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&ctx, window.clone()).map_err(|e| e.to_string())?;

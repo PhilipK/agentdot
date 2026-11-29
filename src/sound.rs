@@ -4,7 +4,7 @@ use crate::critters::Species;
 use crate::state::Alert;
 use std::path::Path;
 
-/// Runtime choice from `agentdot mute`. Muted silences every sound; false when never toggled.
+/// Runtime choice from `agentimals mute`. Muted silences every sound; false when never toggled.
 pub fn load_muted(path: &Path) -> bool {
     std::fs::read_to_string(path)
         .ok()
@@ -47,10 +47,10 @@ fn voice_file(dir: &Path, species: Species, alert: Alert) -> std::io::Result<std
 /// Play a voice with `player`, which takes a path; the system sound if it can't be written.
 #[cfg(not(windows))]
 fn play_file(species: Species, alert: Alert, volume: f32, player: fn(&str, f32)) {
-    match voice_file(&crate::ipc::runtime_dir().join("agentdot-voices"), species, alert) {
+    match voice_file(&crate::ipc::runtime_dir().join("agentimals-voices"), species, alert) {
         Ok(path) => player(&path.to_string_lossy(), volume),
         Err(e) => {
-            eprintln!("agentdot: critter voice: {e}");
+            eprintln!("agentimals: critter voice: {e}");
             imp::play(alert, volume);
         }
     }
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn voice_files_are_written_once_and_replaced_when_stale() {
-        let dir = std::env::temp_dir().join(format!("agentdot-voice-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-voice-test-{}", std::process::id()));
         let cat = Species::by_name("cat").unwrap();
         let path = voice_file(&dir, cat, Alert::NeedsInput).unwrap();
         let wav = crate::voice::wav(cat, Alert::NeedsInput, 1.0);
@@ -130,9 +130,9 @@ mod tests {
 
     #[test]
     fn mute_round_trips() {
-        let dir = std::env::temp_dir().join(format!("agentdot-mute-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-mute-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("agentdot-mute.json");
+        let path = dir.join("agentimals-mute.json");
         let _ = std::fs::remove_file(&path);
         assert!(!load_muted(&path));
         save_muted(&path, true);

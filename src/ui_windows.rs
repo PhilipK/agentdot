@@ -31,7 +31,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-const WM_AGENTDOT: u32 = WM_APP + 1;
+const WM_AGENTIMALS: u32 = WM_APP + 1;
 const TIMER: usize = 1;
 
 /// Logical size, scale and origin of the last presented frame.
@@ -176,7 +176,7 @@ impl Win {
 
     fn message(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_AGENTDOT => {
+            WM_AGENTIMALS => {
                 while let Ok((req, conn)) = self.rx.try_recv() {
                     self.core.handle(req, conn);
                 }
@@ -265,7 +265,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub fn run() -> Result<(), String> {
     let cfg = crate::config::load();
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let class = wide("agentdot");
+    let class = wide("agentimals");
     let hwnd = unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
         let wc = WNDCLASSW {
@@ -302,7 +302,7 @@ pub fn run() -> Result<(), String> {
         if let Ok(t) = tx.lock()
             && t.send((req, conn)).is_ok()
         {
-            unsafe { PostMessageW(target as HWND, WM_AGENTDOT, 0, 0) };
+            unsafe { PostMessageW(target as HWND, WM_AGENTIMALS, 0, 0) };
         }
     }))?;
 

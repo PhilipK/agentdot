@@ -88,7 +88,7 @@ pub fn nearest(origin: (f64, f64), size: (f64, f64), screen: (f64, f64)) -> (Cor
     (corner, Offset { x: gx.max(0.0).round() as i32, y: gy.max(0.0).round() as i32 })
 }
 
-/// `~/.config/agentdot/config.json`; every field optional.
+/// `~/.config/agentimals/config.json`; every field optional.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -114,7 +114,7 @@ pub struct Config {
     pub opacity: f32,
     /// Hide the pill entirely when no sessions run.
     pub hide_when_empty: bool,
-    /// Stay hidden until a session finishes, asks something or fails. `agentdot autohide` overrides.
+    /// Stay hidden until a session finishes, asks something or fails. `agentimals autohide` overrides.
     pub auto_hide: bool,
     /// In auto hide mode, how long an unseen finished turn keeps the pill shown.
     pub auto_hide_linger_secs: u64,
@@ -192,14 +192,14 @@ pub fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// `$XDG_CONFIG_HOME/agentdot/config.json` (default `~/.config`), `%APPDATA%\agentdot\config.json` on Windows.
+/// `$XDG_CONFIG_HOME/agentimals/config.json` (default `~/.config`), `%APPDATA%\agentimals\config.json` on Windows.
 pub fn path() -> PathBuf {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
     };
-    base.unwrap_or_else(|| home().join(".config")).join("agentdot").join("config.json")
+    base.unwrap_or_else(|| home().join(".config")).join("agentimals").join("config.json")
 }
 
 /// The config, or why config.json could not be read. A missing file is all defaults.
@@ -213,7 +213,7 @@ pub fn try_load() -> Result<Config, String> {
 
 pub fn load() -> Config {
     try_load().unwrap_or_else(|e| {
-        eprintln!("agentdot: bad config, using defaults: {e}");
+        eprintln!("agentimals: bad config, using defaults: {e}");
         Config::default()
     })
 }
@@ -269,9 +269,9 @@ mod tests {
 
     #[test]
     fn repo_critters_by_name() {
-        let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"agentdot": "ghost"}}"#).unwrap();
-        assert_eq!(cfg.repo_critters["agentdot"].name(), "ghost");
-        assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"agentdot": "gohst"}}"#).is_err());
+        let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"agentimals": "ghost"}}"#).unwrap();
+        assert_eq!(cfg.repo_critters["agentimals"].name(), "ghost");
+        assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"agentimals": "gohst"}}"#).is_err());
     }
 
     #[test]
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn set_keeps_other_fields_in_order() {
-        let dir = std::env::temp_dir().join(format!("agentdot-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-cfg-{}", std::process::id()));
         let path = dir.join("config.json");
         let _ = std::fs::remove_dir_all(&dir);
         // Missing file and directory: created with just the one field.

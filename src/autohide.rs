@@ -23,7 +23,7 @@ pub fn should_show(sessions: &[&Session], now: u64, linger_ms: u64) -> bool {
         .any(|s| wants_attention(s.status, s.seen, s.since, now, linger_ms))
 }
 
-/// Runtime choice from `agentdot autohide`, overriding the config. None when never toggled.
+/// Runtime choice from `agentimals autohide`, overriding the config. None when never toggled.
 pub fn load(path: &Path) -> Option<bool> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str::<serde_json::Value>(&text).ok()?.get("auto_hide")?.as_bool()
@@ -121,9 +121,9 @@ mod tests {
 
     #[test]
     fn runtime_choice_round_trips() {
-        let dir = std::env::temp_dir().join(format!("agentdot-autohide-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-autohide-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("agentdot-autohide.json");
+        let path = dir.join("agentimals-autohide.json");
         let _ = std::fs::remove_file(&path);
         assert_eq!(load(&path), None);
         save(&path, true);

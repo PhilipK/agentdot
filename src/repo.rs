@@ -113,7 +113,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("agentdot-repo-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-repo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::canonicalize(dir).unwrap()
@@ -127,14 +127,14 @@ mod tests {
         let wt_git = main.join(".git/worktrees/task");
         std::fs::create_dir_all(&wt_git).unwrap();
         std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
-        std::fs::write(main.join(".git/config"), "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:me/agentdot.git\n").unwrap();
-        let wt = t.join("agentdot-task");
+        std::fs::write(main.join(".git/config"), "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:me/agentimals.git\n").unwrap();
+        let wt = t.join("agentimals-task");
         std::fs::create_dir_all(wt.join("src")).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
         let repo = Repo::of(&main);
-        assert_eq!(repo.names, ["glance", "agentdot"]);
-        assert!(repo.is_called("Agentdot") && repo.is_called("glance") && repo.is_called(&repo.key));
-        assert!(!repo.is_called("agentdot-task"));
+        assert_eq!(repo.names, ["glance", "agentimals"]);
+        assert!(repo.is_called("Agentimals") && repo.is_called("glance") && repo.is_called(&repo.key));
+        assert!(!repo.is_called("agentimals-task"));
         assert_eq!(Repo::of(&main.join("src/deep")), repo);
         assert_eq!(Repo::of(&wt.join("src")), repo);
         // Each checkout has its own branch.

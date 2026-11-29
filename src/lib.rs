@@ -5,6 +5,7 @@ pub mod focus;
 pub mod install;
 pub mod ipc;
 pub mod limits;
+pub mod migrate;
 pub mod overlay;
 pub mod pet;
 pub mod proc;
@@ -24,13 +25,15 @@ mod ui_macos;
 #[cfg(windows)]
 mod ui_windows;
 
-/// Open the settings window (`agentdot settings`).
+/// Open the settings window (`agentimals settings`).
 pub fn run_settings() -> Result<(), String> {
+    migrate::run();
     settings_window::run()
 }
 
 /// Run the overlay on this platform's backend.
 pub fn run_daemon() -> Result<(), String> {
+    migrate::run();
     #[cfg(target_os = "linux")]
     return ui_wayland::run();
     #[cfg(target_os = "macos")]

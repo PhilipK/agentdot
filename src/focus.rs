@@ -10,7 +10,7 @@ pub fn focus(origin: Origin) {
     std::thread::spawn(move || {
         let target = select_tab(&origin);
         if let Err(e) = imp::activate(&target) {
-            eprintln!("agentdot: focus failed: {e}");
+            eprintln!("agentimals: focus failed: {e}");
         }
     });
 }
@@ -143,7 +143,7 @@ fn iterm_focus(mode: &str, want: &str) {
     let mut cmd = std::process::Command::new("osascript");
     cmd.args(["-e", ITERM_SELECT, mode, want]);
     if !quiet(&mut cmd) {
-        eprintln!("agentdot: could not select the iTerm2 session");
+        eprintln!("agentimals: could not select the iTerm2 session");
     }
 }
 
@@ -287,7 +287,7 @@ if (best) {{
 }}
 "#
         );
-        let name = format!("agentdot-focus-{}", std::process::id());
+        let name = format!("agentimals-focus-{}", std::process::id());
         let path = std::env::temp_dir().join(format!("{name}.js"));
         std::fs::write(&path, script).map_err(|e| e.to_string())?;
         let qdbus = |args: &[&str]| {

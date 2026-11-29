@@ -82,7 +82,7 @@ pub struct Origin {
     pub tmux_pane: Option<String>,
 }
 
-/// One message from `agentdot hook` to the daemon.
+/// One message from `agentimals hook` to the daemon.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HookMsg {
     pub origin: Origin,
@@ -1156,7 +1156,7 @@ mod tests {
 
     #[test]
     fn branch_follows_edits_into_worktrees() {
-        let t = std::env::temp_dir().join(format!("agentdot-branch-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("agentimals-branch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         let (main, wt, other) = (t.join("app"), t.join("app-task"), t.join("other"));
         let wt_git = main.join(".git/worktrees/task");
@@ -1199,7 +1199,7 @@ mod tests {
 
     #[test]
     fn branch_follows_bash_into_worktrees() {
-        let t = std::env::temp_dir().join(format!("agentdot-bash-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("agentimals-bash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         let (main, other) = (t.join("app"), t.join("other"));
         for d in [main.join("src"), main.join(".git"), other.join(".git")] {
@@ -1331,7 +1331,7 @@ mod tests {
 
     #[test]
     fn transcript_writes_count_as_signs_of_life() {
-        let dir = std::env::temp_dir().join(format!("agentdot-quiet-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-quiet-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         std::fs::write(&path, "{}\n").unwrap();
@@ -1348,7 +1348,7 @@ mod tests {
     #[test]
     fn title_follows_the_transcript() {
         use std::io::Write;
-        let dir = std::env::temp_dir().join(format!("agentdot-title-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-title-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         let add = |text: &str| {
@@ -1553,7 +1553,7 @@ mod tests {
     }
 
     fn transcript(name: &str, lines: &[Value]) -> String {
-        let dir = std::env::temp_dir().join(format!("agentdot-state-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-state-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();

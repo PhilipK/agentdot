@@ -172,7 +172,7 @@ pub fn run() -> Result<(), String> {
     let shm = Shm::bind(&globals, &qh).map_err(|e| e.to_string())?;
 
     let surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("agentdot"), None);
+    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("agentimals"), None);
     let placed = (cfg.corner, cfg.gaps());
     place(&layer, placed.0, placed.1);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);

@@ -1,18 +1,18 @@
-# agentdot
+# agentimals
 
-[![CI](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml)
+[![CI](https://github.com/PhilipK/agentimals/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/agentimals/actions/workflows/ci.yml)
 
 **Every Claude Code and Copilot CLI session is a little creature in your screen corner, one species
 per repository. It knocks when it needs you.**
 
 <p align="center">
-  <img src="docs/hero.gif" alt="critters in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
+  <img src="docs/hero.gif" alt="agentimals in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
 Know what all of them are doing without switching windows. Each running `claude` or `copilot`
-session is a critter, sitting above fullscreen video and games. It reads while it works, hops when
+session is an agentimal, sitting above fullscreen video and games. It reads while it works, hops when
 it is done and knocks when it needs you, and everything it does says something about its session.
-Hover the critters for the details, click a row to jump straight to that terminal.
+Hover the agentimals for the details, click a row to jump straight to that terminal.
 
 * **See it at a glance:** working, done, asking, failed, idle, each with its own color and pose.
 * **Know who it is:** each repository has its own species, 32 in all, with a voice of its own.
@@ -22,19 +22,19 @@ Hover the critters for the details, click a row to jump straight to that termina
 * **Plan usage built in:** the pill's border fills up as you spend your 5 hour limit, and a
   countdown shows when you can resume after hitting it.
 * **Jump back in one click** (or one global shortcut) to the right terminal window and kitty tab.
-* **Stays out of the way:** auto hide mode keeps the critters invisible until something needs you.
+* **Stays out of the way:** auto hide mode keeps the agentimals invisible until something needs you.
 
 Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](#platforms)).
 
-## Meet the critters
+## Meet the agentimals
 
 <p align="center">
-  <img src="docs/states.png" alt="a critter in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
+  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
 </p>
 
 Color and fill tell a session's status, and the pose goes with it:
 
-| Critter | Meaning |
+| Agentimal | Meaning |
 | --- | --- |
 | purple, hollow, a bright piece running around it, eyes reading | working |
 | green, hops and smiles | turn finished, your move |
@@ -48,7 +48,7 @@ Color and fill tell a session's status, and the pose goes with it:
 | dim, slow purple, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
 When something happens to one, the others look at it. New sessions hatch from an egg; ended ones
-jump and go up in a puff, dismissed ones sink out of sight. In the panel critters stand at the head
+jump and go up in a puff, dismissed ones sink out of sight. In the panel agentimals stand at the head
 of their row, larger, and follow the pointer with their eyes.
 
 ### A species per repository
@@ -67,7 +67,7 @@ To pick species yourself, name repositories in the [config](#config) by folder, 
 origin URL, or by full path (the rest keep choosing on their own):
 
 ```json
-"repo_critters": { "agentdot": "ghost", "webapp": "cat" }
+"repo_critters": { "agentimals": "ghost", "webapp": "cat" }
 ```
 
 ### Belly and mood
@@ -75,7 +75,7 @@ origin URL, or by full path (the rest keep choosing on their own):
 * **Belly:** it fills as the session's context window does, and empties with a burp when the context
   is compacted. The number comes from the status line, so Copilot sessions stay slim.
 * **Mood:** cheerful, content or grumpy, shown in the mouth and, after a turn, the eyes. Finished
-  turns, finished task lists and quick answers cheer a critter up; failed turns and auto mode
+  turns, finished task lists and quick answers cheer an agentimal up; failed turns and auto mode
   denials do the opposite. It drifts back to content within a couple of hours, slow answers cost
   nothing, and running into the usage limit is not held against anyone.
 
@@ -84,7 +84,7 @@ a resumed session gets its mood back. `/clear` hatches a fresh one of the same s
 
 ### Plain dots
 
-Rather not have faces at work? Turn off Critters in the [settings](#settings) window, or set
+Rather not have faces at work? Turn off Agentimals in the [settings](#settings) window, or set
 `critters` to `false` in the [config](#config), for a smaller pill of plain dots in the same colors.
 
 <p align="center">
@@ -100,7 +100,7 @@ Rather not have faces at work? Turn off Critters in the [settings](#settings) wi
 * **Vertical:** the pill runs down the screen as a column instead of a row, project name and
   countdown reading downwards. Pick it under Layout in the [settings](#settings), or set `layout`
   to `vertical` (default `horizontal`).
-* **Large mode:** the pill is drawn at twice its size, and critters in the panel grow to match; the
+* **Large mode:** the pill is drawn at twice its size, and agentimals in the panel grow to match; the
   panel's text stays as it is. Turn it on in the settings, or set `large` to `true`.
 
 Both go together, and work with plain dots too. The macOS menu bar keeps its row and size.
@@ -111,7 +111,7 @@ Hover the pill to expand it: project and time in that state, the session's title
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
-Drag the pill (or the open panel) to put the critters anywhere on screen. The panel shuts while you
+Drag the pill (or the open panel) to put the agentimals anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
 it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
 puts it back into that corner.
@@ -156,11 +156,11 @@ countdown to when you can resume (`1:23:45`), the session's row says `Usage limi
 in auto hide mode. When the limit lifts it flashes "limit reset" (with the done sound if
 `sound_done` is on).
 
-Claude Code only hands usage to status line commands, not to hooks, so `agentdot install` puts
-`agentdot statusline` in front of your status line: it forwards `rate_limits` and the session's context use to the daemon and
-then runs your original command (kept in `~/.config/agentdot/statusline.json`) with the same
+Claude Code only hands usage to status line commands, not to hooks, so `agentimals install` puts
+`agentimals statusline` in front of your status line: it forwards `rate_limits` and the session's context use to the daemon and
+then runs your original command (kept in `~/.config/agentimals/statusline.json`) with the same
 input, so the status line looks the same. Without a status line of your own it prints nothing.
-`agentdot uninstall` restores the original. Usage needs a Claude subscription (API key sessions
+`agentimals uninstall` restores the original. Usage needs a Claude subscription (API key sessions
 have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
 panel line can be turned off with `show_session_limit`; the countdown always shows. Set
 `session_limit_levels` to `false` to keep the ring and bar one steady color (`usage`) instead of
@@ -169,8 +169,8 @@ changing with the level.
 ## How it works
 
 * Claude Code hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
-  `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `agentdot hook`, which forwards the event JSON plus the terminal's
-  process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/agentdot.sock` on Linux). It
+  `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `agentimals hook`, which forwards the event JSON plus the terminal's
+  process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/agentimals.sock` on Linux). It
   takes about 2 ms and exits silently when the daemon is down.
 * The daemon draws in software with tiny-skia and fontdue. On Linux it is a wlr layer shell
   surface on the overlay layer, so it draws above fullscreen windows.
@@ -186,13 +186,13 @@ changing with the level.
 A session that is working but shows no sign of life for `stuck_after_mins` minutes (default 10:
 no hook event, and no write to its transcript) goes dim and stares at the wall, and its panel row
 says how long it has been quiet (`quiet 12m`). That catches a turn that hangs, a command waiting
-for input, or a Copilot interrupt agentdot could not see. It is only a hint: no sound, and auto
+for input, or a Copilot interrupt agentimals could not see. It is only a hint: no sound, and auto
 hide stays hidden. A long build legitimately shows up too; the row's tool line says which. Any
 new event clears it. Set `stuck_after_mins` to `0` to turn it off.
 
 ## Copilot CLI
 
-`agentdot install` also writes `~/.copilot/hooks/agentdot.json` (or `$COPILOT_HOME/hooks/`) when that
+`agentimals install` also writes `~/.copilot/hooks/agentimals.json` (or `$COPILOT_HOME/hooks/`) when that
 directory exists; run it again after installing Copilot CLI. Copilot sessions show in the same
 pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event names
 (`PreToolUse`, `Stop`, ...), which make it send Claude shaped payloads. Differences from Claude Code:
@@ -201,21 +201,28 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
 * Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
 * Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
   hooked since Copilot fires it before deciding whether a prompt is needed.
-* Esc interrupts are not detected (agentdot only knows Claude's transcript format), so an
+* Esc interrupts are not detected (agentimals only knows Claude's transcript format), so an
   interrupted session stays "working" until its next event.
 * Only errors Copilot cannot retry past (`recoverable: false`) turn a session red.
 
-`agentdot uninstall` removes the file again.
+`agentimals uninstall` removes the file again.
+
+## Upgrading from agentdot
+
+agentimals was called agentdot up to 0.4.0. Install it as below; `agentimals install` stops agentdot,
+takes over its hooks, status line and autostart, and copies its settings, species and moods. Then
+delete the old `agentdot` binary (on Windows `agentdotd.exe` too) and config folder, and point global
+shortcuts at `agentimals`.
 
 ## Install (Linux)
 
 ```sh
 cargo build --release
-install -Dm755 target/release/agentdot ~/.local/bin/agentdot
-~/.local/bin/agentdot install     # hooks + status line wrapper in ~/.claude/settings.json, systemd user service
+install -Dm755 target/release/agentimals ~/.local/bin/agentimals
+~/.local/bin/agentimals install     # hooks + status line wrapper in ~/.claude/settings.json, systemd user service
 ```
 
-`agentdot uninstall` removes them again. Running sessions pick up the hooks without a restart.
+`agentimals uninstall` removes them again. Running sessions pick up the hooks without a restart.
 
 Optional, for tab switching in kitty, add to `kitty.conf` and restart kitty:
 
@@ -226,7 +233,7 @@ listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}
 
 ## Platforms
 
-The same binary builds on all three; `agentdot install` sets up hooks and login autostart for each.
+The same binary builds on all three; `agentimals install` sets up hooks and login autostart for each.
 
 | | Linux (KDE Wayland) | Windows 10/11 | macOS |
 | --- | --- | --- | --- |
@@ -234,17 +241,17 @@ The same binary builds on all three; `agentdot install` sets up hooks and login 
 | Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces (as the corner pill) |
 | Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab, except in kitty and iTerm2 |
 | kitty tab switching | yes | n/a | yes |
-| iTerm2 tab switching | n/a | n/a | yes, through AppleScript; macOS asks once to let agentdot control iTerm2 |
+| iTerm2 tab switching | n/a | n/a | yes, through AppleScript; macOS asks once to let agentimals control iTerm2 |
 | tmux pane switching | yes | n/a | yes |
-| Autostart | systemd user service | `HKCU\…\Run` value starting `agentdotd.exe` | LaunchAgent `net.local.agentdot` |
-| Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentdot-<user>`, state in `%LOCALAPPDATA%\agentdot` | `~/Library/Caches/agentdot` |
-| Config | `~/.config/agentdot/config.json` | `%APPDATA%\agentdot\config.json` | `~/.config/agentdot/config.json` |
-| Sounds | `pw-play`, critter voices or freedesktop sounds | critter voices or Windows Media sounds (`volume` ignored) | `afplay`, critter voices or system sounds |
+| Autostart | systemd user service | `HKCU\…\Run` value starting `agentimalsd.exe` | LaunchAgent `net.local.agentimals` |
+| Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentimals-<user>`, state in `%LOCALAPPDATA%\agentimals` | `~/Library/Caches/agentimals` |
+| Config | `~/.config/agentimals/config.json` | `%APPDATA%\agentimals\config.json` | `~/.config/agentimals/config.json` |
+| Sounds | `pw-play`, agentimal voices or freedesktop sounds | agentimal voices or Windows Media sounds (`volume` ignored) | `afplay`, agentimal voices or system sounds |
 
 Other catches: Windows and macOS builds are compile checked but less tested than Linux. On
 macOS, hover is polled from the mouse position (AppKit sends no mouse moves to an inactive app),
 so expanding can lag by up to 80 ms, and on macOS 14+ activating another app from the background
-can be refused, in which case agentdot falls back to `open -a`. Sessions only get reaped when the
+can be refused, in which case agentimals falls back to `open -a`. Sessions only get reaped when the
 `claude` or `copilot` process is found in the hook's process chain, which needs a native binary
 (`claude`, `copilot`, or their `.exe`), not an npm install running under `node`.
 
@@ -253,37 +260,37 @@ can be refused, in which case agentdot falls back to `open -a`. Sessions only ge
 ```powershell
 cargo build --release
 mkdir $HOME\.local\bin -Force
-copy target\release\agentdot.exe, target\release\agentdotd.exe $HOME\.local\bin\
-& $HOME\.local\bin\agentdot.exe install
+copy target\release\agentimals.exe, target\release\agentimalsd.exe $HOME\.local\bin\
+& $HOME\.local\bin\agentimals.exe install
 ```
 
-`agentdotd.exe` is the same daemon built as a GUI program, so starting it at login opens no
-console window; keep it next to `agentdot.exe`. Hooks are written with forward slashes since
-Claude Code runs them through Git Bash. `agentdot quit` stops the daemon, `agentdot uninstall`
+`agentimalsd.exe` is the same daemon built as a GUI program, so starting it at login opens no
+console window; keep it next to `agentimals.exe`. Hooks are written with forward slashes since
+Claude Code runs them through Git Bash. `agentimals quit` stops the daemon, `agentimals uninstall`
 removes hooks and autostart.
 
 Global shortcuts: Windows has none built in for running commands; PowerToys Keyboard Manager
-("Remap a shortcut" → Run program) can bind Win+J etc. to `agentdot.exe toggle`, `jump` and
+("Remap a shortcut" → Run program) can bind Win+J etc. to `agentimals.exe toggle`, `jump` and
 `autohide`.
 
 ### macOS
 
 ```sh
 cargo build --release
-install -m755 target/release/agentdot ~/.local/bin/agentdot
-~/.local/bin/agentdot install     # hooks + LaunchAgent
+install -m755 target/release/agentimals ~/.local/bin/agentimals
+~/.local/bin/agentimals install     # hooks + LaunchAgent
 ```
 
-Global shortcuts: a Shortcuts.app shortcut with a "Run Shell Script" action (`~/.local/bin/agentdot
+Global shortcuts: a Shortcuts.app shortcut with a "Run Shell Script" action (`~/.local/bin/agentimals
 jump`), bound under its details, or skhd / Hammerspoon.
 
 #### Menu bar
 
 <p align="center">
-  <img src="docs/menubar.png" alt="critters in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
+  <img src="docs/menubar.png" alt="agentimals in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
 </p>
 
-On macOS the critters live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
+On macOS the agentimals live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
 fit its height. They sit on the bare bar,
 with Catppuccin Latte colors on a light one (colors you set yourself stay as they are), and the
 5 hour usage becomes a small ring after them. Up to 8 show, then `+N`. Hovering the item
@@ -299,20 +306,20 @@ float the pill on screen as on Linux, at full size and draggable.
 ## Commands
 
 ```
-agentdot status     # sessions the daemon knows, as JSON
-agentdot statusline # status line wrapper set up by install: forwards usage limits
-agentdot toggle     # expand/collapse the panel; bind to a global shortcut
-agentdot jump       # focus the session that most needs you; bind to a global shortcut
-agentdot autohide   # toggle auto hide mode; bind to a global shortcut
-agentdot mute       # mute or unmute all sounds; bind to a global shortcut
-agentdot settings   # open the settings window (same as the cog in the panel)
-agentdot quit       # stop the daemon
+agentimals status     # sessions the daemon knows, as JSON
+agentimals statusline # status line wrapper set up by install: forwards usage limits
+agentimals toggle     # expand/collapse the panel; bind to a global shortcut
+agentimals jump       # focus the session that most needs you; bind to a global shortcut
+agentimals autohide   # toggle auto hide mode; bind to a global shortcut
+agentimals mute       # mute or unmute all sounds; bind to a global shortcut
+agentimals settings   # open the settings window (same as the cog in the panel)
+agentimals quit       # stop the daemon
 ```
 
-KDE global shortcuts: put a `net.local.agentdot-jump.desktop` (Exec `agentdot jump`,
+KDE global shortcuts: put a `net.local.agentimals-jump.desktop` (Exec `agentimals jump`,
 `X-KDE-GlobalAccel-CommandShortcut=true`) in `~/.local/share/applications`, then bind it in
 System Settings → Shortcuts. Make one such file per command, e.g.
-`net.local.agentdot-autohide.desktop` with Exec `agentdot autohide`. Here: Meta+J toggles the list,
+`net.local.agentimals-autohide.desktop` with Exec `agentimals autohide`. Here: Meta+J toggles the list,
 Meta+Shift+J jumps, Meta+Ctrl+Shift+J toggles auto hide, Meta+Alt+J mutes.
 
 ## Auto hide
@@ -321,11 +328,11 @@ In auto hide mode the overlay stays fully hidden (and click through) until a ses
 something for you: a finished turn, a permission prompt or question, or a failure. It then shows
 the normal pill with all sessions. A finished turn hides again once you jump to it, dismiss it, or
 after `auto_hide_linger_secs`; questions and failures stay until you look at them or they resolve.
-`agentdot toggle` still opens the panel while hidden.
+`agentimals toggle` still opens the panel while hidden.
 
-`agentdot autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
+`agentimals autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
 pill. That choice overrides `auto_hide` in the config and survives daemon restarts (it is kept in
-`agentdot-autohide.json` next to the socket/state file; delete it to fall back to the config).
+`agentimals-autohide.json` next to the socket/state file; delete it to fall back to the config).
 
 ## Sounds
 
@@ -333,23 +340,23 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
-With critters on, each species has its own voice, so you can hear which repository it is. The
-melody says what happened, the same for every critter: a finished turn falls and settles, a
+With agentimals on, each species has its own voice, so you can hear which repository it is. The
+melody says what happened, the same for every agentimal: a finished turn falls and settles, a
 question or permission prompt rises twice, a failed turn is three low thuds. Accessories make no
-difference. If two repositories sound too much alike, give one another critter with
-`repo_critters`. `critter_sounds: false` plays the system's sounds instead, as with critters off.
+difference. If two repositories sound too much alike, give one another agentimal with
+`repo_critters`. `critter_sounds: false` plays the system's sounds instead, as with agentimals off.
 
-`agentdot mute` silences all sounds at runtime and flashes "sound off"; run it again for
-"sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentdot-mute.json`
+`agentimals mute` silences all sounds at runtime and flashes "sound off"; run it again for
+"sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentimals-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
 
 ## Settings
 
-Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
-option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), critters,
+Click the cog in the expanded panel (or run `agentimals settings`) for a settings window with every
+option the overlay reacts to: sounds, agentimal voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), agentimals,
 the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
-`agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
+`agentimals mute` and `agentimals autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
 shows it and saves nothing until it is fixed.
 
@@ -359,7 +366,7 @@ shows it and saves nothing until it is fixed.
 
 ## Config
 
-`~/.config/agentdot/config.json` (`%APPDATA%\agentdot\config.json` on Windows), all fields optional:
+`~/.config/agentimals/config.json` (`%APPDATA%\agentimals\config.json` on Windows), all fields optional:
 
 ```json
 {
@@ -403,7 +410,7 @@ color the sessions (purple, green, orange and red in the table above); `attentio
 colors the question border and label, `error` the limit countdown. The usage ring and bar go
 `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
 with `session_limit_levels` off. `text`, `subtle` and
-`faint` are the panel's text shades, `faint` also idle sessions. A malformed color, an unknown critter name or layout makes the whole
+`faint` are the panel's text shades, `faint` also idle sessions. A malformed color, an unknown agentimal name or layout makes the whole
 config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
 until the file is fixed, with the reason in the daemon log.
 

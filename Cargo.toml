@@ -1,11 +1,11 @@
 [package]
-name = "agentdot"
+name = "agentimals"
 version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Every Claude Code and Copilot CLI session as a little creature in your screen corner"
 license = "MIT"
-repository = "https://github.com/PhilipK/agentdot"
+repository = "https://github.com/PhilipK/agentimals"
 readme = "README.md"
 keywords = ["claude-code", "copilot", "overlay", "wayland", "statusbar"]
 categories = ["command-line-utilities", "gui"]
@@ -14,20 +14,20 @@ categories = ["command-line-utilities", "gui"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "agentdot"
+name = "agentimals"
 path = "src/main.rs"
 
 # Windows only: GUI subsystem build of the daemon, so autostart opens no console window.
 [[bin]]
-name = "agentdotd"
-path = "src/bin/agentdotd.rs"
+name = "agentimalsd"
+path = "src/bin/agentimalsd.rs"
 
 [dependencies]
 fontdue = "0.9.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tiny-skia = "0.12.0"
-# The settings window (`agentdot settings`): a normal desktop window on every platform.
+# The settings window (`agentimals settings`): a normal desktop window on every platform.
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 softbuffer = { version = "0.4.6", default-features = false, features = ["wayland", "wayland-dlopen"] }
 

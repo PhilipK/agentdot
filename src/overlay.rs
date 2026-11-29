@@ -317,7 +317,7 @@ pub struct Core {
     hover_since: Option<Instant>,
     left_at: Option<Instant>,
     expanded: bool,
-    /// Expanded by `agentdot toggle`; stays open until toggled or hovered and left.
+    /// Expanded by `agentimals toggle`; stays open until toggled or hovered and left.
     pinned: bool,
     /// Sessions the user dismissed, hidden until their status changes.
     dismissed: HashMap<String, u64>,
@@ -325,9 +325,9 @@ pub struct Core {
     leaving: Vec<Session>,
     /// Auto hide mode: stay hidden until a session needs the user.
     auto_hide: bool,
-    /// `agentdot mute`: silence every sound regardless of the config.
+    /// `agentimals mute`: silence every sound regardless of the config.
     muted: bool,
-    /// Brief text pill confirming a `agentdot autohide` or `agentdot mute` toggle.
+    /// Brief text pill confirming an `agentimals autohide` or `agentimals mute` toggle.
     flash: Option<(Instant, &'static str)>,
     /// Seconds left on the drawn limit countdown, to redraw as it ticks.
     countdown_key: Option<u64>,
@@ -734,7 +734,7 @@ impl Core {
         self.config_mtime = config_mtime();
         match crate::config::try_load() {
             Ok(cfg) => self.cfg = cfg,
-            Err(e) => eprintln!("agentdot: bad config, keeping the last good one: {e}"),
+            Err(e) => eprintln!("agentimals: bad config, keeping the last good one: {e}"),
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
@@ -856,12 +856,12 @@ impl Core {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentdot.exe.
+            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
             cmd.creation_flags(0x0800_0000);
         }
         match cmd.spawn() {
             Ok(child) => self.settings = Some(child),
-            Err(e) => eprintln!("agentdot: could not open settings: {e}"),
+            Err(e) => eprintln!("agentimals: could not open settings: {e}"),
         }
     }
 
@@ -980,7 +980,7 @@ impl Core {
             .and_then(|_| crate::config::set("offset", offset.unwrap_or_default()));
         match saved {
             Ok(()) => self.config_mtime = config_mtime(),
-            Err(e) => eprintln!("agentdot: could not save the position: {e}"),
+            Err(e) => eprintln!("agentimals: could not save the position: {e}"),
         }
     }
 
@@ -1750,17 +1750,17 @@ fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
 }
 
 fn state_path() -> std::path::PathBuf {
-    ipc::runtime_dir().join("agentdot-state.json")
+    ipc::runtime_dir().join("agentimals-state.json")
 }
 
-/// Runtime `agentdot autohide` choice, kept next to the state file so it survives restarts.
+/// Runtime `agentimals autohide` choice, kept next to the state file so it survives restarts.
 pub fn autohide_path() -> std::path::PathBuf {
-    state_path().with_file_name("agentdot-autohide.json")
+    state_path().with_file_name("agentimals-autohide.json")
 }
 
-/// Runtime `agentdot mute` choice, kept next to the state file so it survives restarts.
+/// Runtime `agentimals mute` choice, kept next to the state file so it survives restarts.
 pub fn mute_path() -> std::path::PathBuf {
-    state_path().with_file_name("agentdot-mute.json")
+    state_path().with_file_name("agentimals-mute.json")
 }
 
 fn save_state(state: &State) {
@@ -1978,7 +1978,7 @@ mod tests {
 
     #[test]
     fn branch_takes_a_line_unless_turned_off() {
-        let dir = std::env::temp_dir().join(format!("agentdot-line-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentimals-line-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         let mut core = pill_core(2);

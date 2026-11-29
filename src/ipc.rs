@@ -1,4 +1,4 @@
-//! Local socket protocol between `agentdot hook` / `agentdot status` and the daemon: a unix socket
+//! Local socket protocol between `agentimals hook` / `agentimals status` and the daemon: a unix socket
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
 use crate::state::{Agent, HookMsg, Origin};
@@ -21,9 +21,9 @@ pub enum Request {
     AutoHide,
     /// Mute or unmute all sounds (for a global shortcut).
     Mute,
-    /// Plan usage from `agentdot statusline`.
+    /// Plan usage from `agentimals statusline`.
     Limits(crate::limits::Update),
-    /// Context window use of a session, in percent, from `agentdot statusline`.
+    /// Context window use of a session, in percent, from `agentimals statusline`.
     Context { session: String, used: u8 },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
@@ -39,10 +39,10 @@ pub fn runtime_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
     // launchd agents and terminals can see different TMPDIRs, so use a fixed path.
     #[cfg(target_os = "macos")]
-    let dir = crate::config::home().join("Library/Caches/agentdot");
+    let dir = crate::config::home().join("Library/Caches/agentimals");
     #[cfg(windows)]
     let dir = std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("agentdot"))
+        .map(|d| PathBuf::from(d).join("agentimals"))
         .unwrap_or_else(std::env::temp_dir);
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -124,7 +124,7 @@ pub fn allow_foreground() {
     }
 }
 
-/// `agentdot hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
+/// `agentimals hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
 /// a missing daemon must not disturb the agent.
 pub fn run_hook() {
     let mut input = String::new();
@@ -141,14 +141,23 @@ pub fn run_hook() {
 
 /// Send a request to the daemon, returning the connected stream for a reply.
 pub fn send(req: &Request) -> Result<Conn, String> {
-    let mut stream = imp::connect().map_err(|e| format!("daemon not running: {e}"))?;
+    let stream = imp::connect().map_err(|e| format!("daemon not running: {e}"))?;
+    send_on(stream, req)
+}
+
+/// Stop a running agentdot daemon. Returns false when there is none.
+pub fn quit_agentdot() -> bool {
+    imp::connect_agentdot().is_ok_and(|stream| send_on(stream, &Request::Quit).is_ok())
+}
+
+fn send_on(mut stream: Conn, req: &Request) -> Result<Conn, String> {
     let mut line = serde_json::to_vec(req).map_err(|e| e.to_string())?;
     line.push(b'\n');
     stream.write_all(&line).map_err(|e| e.to_string())?;
     Ok(stream)
 }
 
-/// `agentdot status`: print the daemon's session table.
+/// `agentimals status`: print the daemon's session table.
 pub fn run_status() -> Result<(), String> {
     let stream = send(&Request::Status)?;
     let mut out = String::new();
@@ -200,15 +209,23 @@ pub type Conn = std::fs::File;
 mod imp {
     use super::Conn;
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     fn socket_path() -> PathBuf {
-        super::runtime_dir().join("agentdot.sock")
+        super::runtime_dir().join("agentimals.sock")
     }
 
     pub fn connect() -> std::io::Result<Conn> {
-        let s = UnixStream::connect(socket_path())?;
+        open(&socket_path())
+    }
+
+    pub fn connect_agentdot() -> std::io::Result<Conn> {
+        open(&crate::migrate::old_runtime_dir().join("agentdot.sock"))
+    }
+
+    fn open(path: &Path) -> std::io::Result<Conn> {
+        let s = UnixStream::connect(path)?;
         s.set_read_timeout(Some(Duration::from_secs(2))).ok();
         s.set_write_timeout(Some(Duration::from_millis(500))).ok();
         Ok(s)
@@ -219,7 +236,7 @@ mod imp {
     pub fn listen() -> Result<UnixListener, String> {
         let path = socket_path();
         if UnixStream::connect(&path).is_ok() {
-            return Err("agentdot is already running".into());
+            return Err("agentimals is already running".into());
         }
         let _ = std::fs::remove_file(&path);
         UnixListener::bind(&path).map_err(|e| format!("bind {}: {e}", path.display()))
@@ -247,9 +264,9 @@ mod imp {
         PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
     };
 
-    fn pipe_name() -> String {
+    fn pipe_name(app: &str) -> String {
         let user = std::env::var("USERNAME").unwrap_or_default();
-        format!(r"\\.\pipe\agentdot-{user}")
+        format!(r"\\.\pipe\{app}-{user}")
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -257,7 +274,14 @@ mod imp {
     }
 
     pub fn connect() -> std::io::Result<Conn> {
-        let name = pipe_name();
+        open(pipe_name("agentimals"))
+    }
+
+    pub fn connect_agentdot() -> std::io::Result<Conn> {
+        open(pipe_name("agentdot"))
+    }
+
+    fn open(name: String) -> std::io::Result<Conn> {
         let mut tries = 0;
         loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(&name) {
@@ -293,10 +317,10 @@ mod imp {
     }
 
     pub fn listen() -> Result<Listener, String> {
-        let name = wide(&pipe_name());
+        let name = wide(&pipe_name("agentimals"));
         match instance(&name, true) {
             Ok(h) => Ok(Listener { name, first: Some(h) }),
-            Err(ERROR_ACCESS_DENIED) => Err("agentdot is already running".into()),
+            Err(ERROR_ACCESS_DENIED) => Err("agentimals is already running".into()),
             Err(e) => Err(format!("create pipe: error {e}")),
         }
     }

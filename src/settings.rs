@@ -1,6 +1,6 @@
 //! The settings window's content: every option the overlay picks up live, as toggles and
 //! choice buttons, drawn with the overlay's painter. Platform neutral; `settings_window` puts
-//! it in a normal desktop window (`agentdot settings`).
+//! it in a normal desktop window (`agentimals settings`).
 
 use crate::autohide;
 use crate::config::{self, Config, Corner, Layout};
@@ -61,7 +61,7 @@ impl Item {
         match self {
             Item::SoundNeedsInput => "Sound when a session needs you",
             Item::SoundDone => "Sound when a turn finishes",
-            Item::CritterSounds => "Critter voices",
+            Item::CritterSounds => "Agentimal voices",
             Item::Volume => "Volume",
             Item::Mute => "Mute all sounds",
             Item::AutoHide => "Auto hide",
@@ -72,7 +72,7 @@ impl Item {
             Item::Layout => "Layout",
             Item::Large => "Large mode",
             Item::MenuBar => "Menu bar",
-            Item::Critters => "Critters",
+            Item::Critters => "Agentimals",
             Item::Branch => "Branch in the panel",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
@@ -84,9 +84,9 @@ impl Item {
             Item::SoundNeedsInput => "Permission prompts, questions, failed turns",
             Item::SoundDone => "A session hands the turn back to you",
             Item::CritterSounds => "Hear which repository it is",
-            Item::Volume if cfg!(windows) => "Loudness of critter voices",
+            Item::Volume if cfg!(windows) => "Loudness of agentimal voices",
             Item::Volume => "Loudness of all sounds",
-            Item::Mute => "Silences everything, like agentdot mute",
+            Item::Mute => "Silences everything, like agentimals mute",
             Item::AutoHide => "Stay hidden until a session needs you",
             Item::Linger => "In auto hide, until you look",
             Item::HideWhenEmpty => "No pill at all while idle",
@@ -180,7 +180,7 @@ pub enum Change {
 /// The settings as the window shows them.
 pub struct Model {
     pub cfg: Config,
-    /// Runtime auto hide (`agentdot autohide`), which overrides the config.
+    /// Runtime auto hide (`agentimals autohide`), which overrides the config.
     pub auto_hide: bool,
     pub muted: bool,
     /// Why config.json could not be read; config changes are refused until it is fixed.
