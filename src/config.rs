@@ -46,6 +46,48 @@ impl Layout {
     }
 }
 
+/// What is drawn large. In config.json also `true` for both and `false` for neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Large {
+    #[default]
+    Off,
+    Pill,
+    Panel,
+    Both,
+}
+
+impl Large {
+    pub const ALL: [Large; 4] = [Large::Off, Large::Pill, Large::Panel, Large::Both];
+
+    pub fn pill(self) -> bool {
+        matches!(self, Large::Pill | Large::Both)
+    }
+
+    pub fn panel(self) -> bool {
+        matches!(self, Large::Panel | Large::Both)
+    }
+
+    /// What `large` takes in config.json. Both and neither stay the booleans earlier versions know.
+    pub fn value(self) -> Value {
+        match self {
+            Large::Off => Value::Bool(false),
+            Large::Pill => Value::from("pill"),
+            Large::Panel => Value::from("panel"),
+            Large::Both => Value::Bool(true),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Large {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Large, D::Error> {
+        let value = Value::deserialize(d)?;
+        Large::ALL
+            .into_iter()
+            .find(|l| l.value() == value)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown large {value}, use one of: true, false, \"pill\", \"panel\"")))
+    }
+}
+
 /// How sessions are drawn, unless `critters` is off.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -161,9 +203,9 @@ pub struct Config {
     pub monitor: Option<String>,
     /// Run the pill as a row or as a column. The macOS menu bar is always a row.
     pub layout: Layout,
-    /// Draw the pill at twice its size, and larger critters in the panel. The macOS menu bar keeps
-    /// its size.
-    pub large: bool,
+    /// Draw the pill at twice its size, larger critters in the panel, or both. The macOS menu bar
+    /// keeps its size.
+    pub large: Large,
     /// Play a sound when a session needs permission or has a question.
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
@@ -215,7 +257,7 @@ impl Default for Config {
             offset: None,
             monitor: None,
             layout: Layout::Horizontal,
-            large: false,
+            large: Large::Off,
             sound_needs_input: true,
             sound_done: false,
             critter_sounds: true,
@@ -382,11 +424,22 @@ mod tests {
     #[test]
     fn large_and_vertical_are_opt_in() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
-        assert_eq!((cfg.large, cfg.layout), (false, Layout::Horizontal));
+        assert_eq!((cfg.large, cfg.layout), (Large::Off, Layout::Horizontal));
         for layout in [Layout::Horizontal, Layout::Vertical] {
             let cfg: Config = serde_json::from_value(serde_json::json!({ "large": true, "layout": layout.name() })).unwrap();
-            assert_eq!((cfg.large, cfg.layout), (true, layout));
+            assert_eq!((cfg.large, cfg.layout), (Large::Both, layout));
         }
+    }
+
+    #[test]
+    fn the_pill_and_the_panel_are_large_on_their_own() {
+        for large in Large::ALL {
+            let cfg: Config = serde_json::from_value(serde_json::json!({ "large": large.value() })).unwrap();
+            assert_eq!(cfg.large, large);
+        }
+        assert_eq!(Large::ALL.map(|l| (l.pill(), l.panel())), [(false, false), (true, false), (false, true), (true, true)]);
+        let err = serde_json::from_str::<Config>(r#"{"large": "huge"}"#).unwrap_err().to_string();
+        assert!(err.contains("huge") && err.contains("panel"), "{err}");
     }
 
     #[test]

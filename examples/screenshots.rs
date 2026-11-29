@@ -3,7 +3,7 @@
 //!     cargo run --release --example screenshots
 
 use agentimals::animals::Animal;
-use agentimals::config::{Art, Config, Layout, Pick};
+use agentimals::config::{Art, Config, Large, Layout, Pick};
 use agentimals::critters::{self, Accessory, Critter, Scene, Species};
 use agentimals::ipc::now_ms;
 use agentimals::limits::{Hit, Window};
@@ -639,16 +639,16 @@ fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     pix
 }
 
-/// The pill as a row and as a column, each at normal size and in large mode.
+/// The pill as a row and as a column, each at normal and at large size.
 fn layouts() {
     let (w, h) = (500.0, 420.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     let cases = [
-        ("horizontal", Layout::Horizontal, false, 22.0, 48.0),
-        ("horizontal, large", Layout::Horizontal, true, 22.0, 150.0),
-        ("vertical", Layout::Vertical, false, 338.0, 48.0),
-        ("vertical, large", Layout::Vertical, true, 410.0, 48.0),
+        ("horizontal", Layout::Horizontal, Large::Off, 22.0, 48.0),
+        ("horizontal, large", Layout::Horizontal, Large::Both, 22.0, 150.0),
+        ("vertical", Layout::Vertical, Large::Off, 338.0, 48.0),
+        ("vertical, large", Layout::Vertical, Large::Both, 410.0, 48.0),
     ];
     for (caption, layout, large, x, y) in cases {
         let mut core = Core::demo(Config { layout, large, ..Config::default() }, busy());

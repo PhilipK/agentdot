@@ -79,8 +79,8 @@ const CRITTER_COL_GAP: f32 = 13.0;
 const CRITTER_COL_TOP: f32 = 11.0;
 const CRITTER_COL_END: f32 = 9.0;
 
-/// Large mode: how much larger the pill is drawn. The panel keeps its text size, but its critters
-/// match those in the pill, and it is wider by what they take.
+/// How much larger a large pill is drawn. A large panel keeps its text size, but its critters match
+/// those in a large pill, and it is wider by what they take.
 const LARGE: f32 = 2.0;
 /// Space at the ends of a large row of critters, to keep task bars clear of the rounded border.
 const LARGE_PAD: f32 = 12.0;
@@ -136,7 +136,7 @@ impl Style {
             (true, true) => (CRITTER_COL_TOP, CRITTER_COL_END, CRITTER_COL_GAP),
             (false, true) => (PAD, PAD, COL_GAP),
             (true, false) => {
-                let pad = match (strip, cfg.large) {
+                let pad = match (strip, cfg.large.pill()) {
                     (true, _) => STRIP_PAD,
                     (false, true) => LARGE_PAD,
                     (false, false) => PAD,
@@ -148,7 +148,7 @@ impl Style {
                 (pad, pad, GAP)
             }
         };
-        let (row_h, row_r, row_x, text_x) = match (critters, cfg.large) {
+        let (row_h, row_r, row_x, text_x) = match (critters, cfg.large.panel()) {
             (false, _) => (ROW_H, DOT / 2.0, DOT_X, 30.0),
             (true, false) => (CRITTER_ROW_H, CRITTER_ROW_R, CRITTER_ROW_X, CRITTER_TEXT_X),
             (true, true) => (LARGE_ROW_H, LARGE_ROW_R, LARGE_ROW_X, LARGE_TEXT_X),
@@ -660,7 +660,7 @@ impl Core {
 
     /// How much larger than its nominal size the window's content is drawn right now.
     fn zoom(&self) -> f32 {
-        if self.cfg.large && !self.expanded && !self.bar { LARGE } else { 1.0 }
+        if self.cfg.large.pill() && !self.expanded && !self.bar { LARGE } else { 1.0 }
     }
 
     /// Window size in logical px.
@@ -1994,7 +1994,7 @@ fn load_state() -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Corner;
+    use crate::config::{Corner, Large};
     use crate::state::Origin;
 
     fn session(i: usize) -> Session {
@@ -2099,13 +2099,18 @@ mod tests {
     }
 
     #[test]
-    fn large_mode_doubles_the_pill() {
+    fn large_doubles_the_pill() {
         let mut core = pill_core(3);
         for (critters, layout) in [(true, Layout::Horizontal), (true, Layout::Vertical), (false, Layout::Horizontal)] {
-            (core.cfg.critters, core.cfg.layout, core.cfg.large) = (critters, layout, false);
+            (core.cfg.critters, core.cfg.layout, core.cfg.large) = (critters, layout, Large::Off);
             let small = core.desired_size();
-            core.cfg.large = true;
+            core.cfg.large = Large::Panel;
+            assert_eq!(core.desired_size(), small);
+            core.cfg.large = Large::Both;
+            let both = core.desired_size();
+            core.cfg.large = Large::Pill;
             let (w, h) = core.desired_size();
+            assert_eq!((w, h), both);
             let pads = if critters && layout == Layout::Horizontal { 4.0 * (LARGE_PAD - PAD) } else { 0.0 };
             assert_eq!((w, h), (small.0 * 2 + pads as u32, small.1 * 2));
             assert!(core.render(w, h, 1.0).is_some());
@@ -2122,13 +2127,18 @@ mod tests {
     }
 
     #[test]
-    fn large_mode_grows_the_panels_critters() {
+    fn large_grows_the_panels_critters() {
         let mut core = pill_core(3);
         core.expanded = true;
         core.cfg.critters = true;
         let (w, h) = core.desired_size();
-        core.cfg.large = true;
+        core.cfg.large = Large::Pill;
+        assert_eq!(core.desired_size(), (w, h));
+        core.cfg.large = Large::Both;
+        let both = core.desired_size();
+        core.cfg.large = Large::Panel;
         let large = core.desired_size();
+        assert_eq!(large, both);
         assert_eq!(large, (w + (LARGE_TEXT_X - CRITTER_TEXT_X) as u32, h + 3 * (LARGE_ROW_H - CRITTER_ROW_H) as u32));
         for i in 0..3 {
             let y = PANEL_PAD + (i as f32 + 0.5) * LARGE_ROW_H;
@@ -2140,11 +2150,11 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_bar_strip_ignores_layout_and_large_mode() {
+    fn the_menu_bar_strip_ignores_layout_and_large() {
         let mut core = bar_core(3);
         core.cfg.critters = true;
         let size = core.strip_size(22.0);
-        (core.cfg.layout, core.cfg.large) = (Layout::Vertical, true);
+        (core.cfg.layout, core.cfg.large) = (Layout::Vertical, Large::Both);
         assert_eq!(core.strip_size(22.0), size);
         let x = STRIP_PAD + STRIP_CRITTER / 2.0 + STRIP_CRITTER + CRITTER_GAP;
         assert_eq!(hit_id(&core, x as f64, 11.0), Some("s1".into()));
@@ -2351,9 +2361,9 @@ mod tests {
         }
         for style in [Art::Burrow, Art::Tiles, Art::Classic] {
             for (layout, large, expanded) in [
-                (Layout::Horizontal, false, false),
-                (Layout::Vertical, false, false),
-                (Layout::Horizontal, true, true),
+                (Layout::Horizontal, Large::Off, false),
+                (Layout::Vertical, Large::Off, false),
+                (Layout::Horizontal, Large::Both, true),
             ] {
                 (core.cfg.style, core.cfg.layout, core.cfg.large, core.expanded) = (style, layout, large, expanded);
                 let (w, h) = core.desired_size();

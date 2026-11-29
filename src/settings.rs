@@ -5,7 +5,7 @@
 
 use crate::animals::{self, Animal};
 use crate::autohide;
-use crate::config::{self, Art, Config, Corner, Layout};
+use crate::config::{self, Art, Config, Corner, Large, Layout};
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Rgba};
 use crate::pet::Book;
@@ -99,7 +99,7 @@ impl Item {
             Item::Opacity => "Opacity",
             Item::Corner => "Corner",
             Item::Layout => "Layout",
-            Item::Large => "Large mode",
+            Item::Large => "Large",
             Item::MenuBar => "Menu bar",
             Item::Critters => "Agentimals",
             Item::Style => "Style",
@@ -124,7 +124,7 @@ impl Item {
             Item::Opacity => "How solid the collapsed pill is while nothing is going on",
             Item::Corner => "Pick one, or drag the pill anywhere",
             Item::Layout => "Run the pill as a row or a column",
-            Item::Large => "Twice the size, easy to see from afar",
+            Item::Large => "Twice the size in the pill, the panel that opens from it, or both",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Style => "Animals in burrows, their portraits, or the classic creatures",
             Item::Accessories => "Hats, scarves and such tell two of a kind apart",
@@ -145,6 +145,7 @@ impl Item {
             Item::Volume => Control::Choice(&["25%", "50%", "75%", "100%"]),
             Item::Opacity => Control::Choice(&["60%", "75%", "90%", "100%"]),
             Item::Linger => Control::Choice(&["10s", "25s", "1m", "2m"]),
+            Item::Large => Control::Choice(&["Off", "Pill", "Panel", "Both"]),
             Item::Layout => Control::Choice(&["Horizontal", "Vertical"]),
             Item::Style => Control::Choice(&["Burrow", "Tiles", "Classic"]),
             Item::Corner => Control::Corner,
@@ -345,14 +346,13 @@ impl Model {
             Item::Mute => self.muted,
             Item::AutoHide => self.auto_hide,
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
-            Item::Large => self.cfg.large,
             Item::MenuBar => self.cfg.menu_bar,
             Item::Critters => self.cfg.critters,
             Item::Accessories => self.cfg.accessories,
             Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
-            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout | Item::Style => false,
+            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout | Item::Large | Item::Style => false,
         }
     }
 
@@ -369,6 +369,8 @@ impl Model {
             // The system's sounds have no volume there.
             Item::Volume if cfg!(windows) && !voices => Some("agentimal voices are off"),
             Item::Style | Item::Accessories if !c.critters => Some("Agentimals are off"),
+            // Plain dots in the panel keep their size.
+            Item::Large if c.large == Large::Panel && !c.critters => Some("Agentimals are off"),
             Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),
             Item::Linger if !self.auto_hide => Some("auto hide is off"),
             Item::LimitLevels if !c.show_session_limit => Some("plan usage is off"),
@@ -383,6 +385,7 @@ impl Model {
             Item::Volume => near(&VOLUMES, self.cfg.volume),
             Item::Opacity => near(&OPACITIES, self.cfg.opacity),
             Item::Linger => LINGERS.iter().position(|&l| l == self.cfg.auto_hide_linger_secs),
+            Item::Large => Large::ALL.iter().position(|&l| l == self.cfg.large),
             Item::Layout => LAYOUTS.iter().position(|&l| l == self.cfg.layout),
             Item::Style => STYLES.iter().position(|&s| s == self.cfg.style),
             Item::Corner => CORNERS.iter().position(|&c| c == self.cfg.corner),
@@ -427,7 +430,6 @@ impl Model {
             Hit::Toggle(Item::SoundDone) => flip("sound_done", &mut c.sound_done),
             Hit::Toggle(Item::CritterSounds) => flip("critter_sounds", &mut c.critter_sounds),
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
-            Hit::Toggle(Item::Large) => flip("large", &mut c.large),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
             Hit::Toggle(Item::Accessories) => flip("accessories", &mut c.accessories),
@@ -449,6 +451,10 @@ impl Model {
             Hit::Choice(Item::Layout, i) => {
                 c.layout = *LAYOUTS.get(i)?;
                 Change::Config("layout", Value::from(c.layout.name()))
+            }
+            Hit::Choice(Item::Large, i) => {
+                c.large = *Large::ALL.get(i)?;
+                Change::Config("large", c.large.value())
             }
             Hit::Choice(Item::Style, i) => {
                 c.style = *STYLES.get(i)?;
@@ -768,8 +774,10 @@ mod tests {
         assert_eq!(m.selected(Item::Layout), Some(0));
         assert_eq!(m.apply(Hit::Choice(Item::Layout, 1)), Some(Change::Config("layout", Value::from("vertical"))));
         assert_eq!(m.selected(Item::Layout), Some(1));
-        assert_eq!(m.apply(Hit::Toggle(Item::Large)), Some(Change::Config("large", Value::Bool(true))));
-        assert!(m.on(Item::Large));
+        assert_eq!(m.selected(Item::Large), Some(0));
+        assert_eq!(m.apply(Hit::Choice(Item::Large, 2)), Some(Change::Config("large", Value::from("panel"))));
+        assert_eq!(m.apply(Hit::Choice(Item::Large, 3)), Some(Change::Config("large", Value::Bool(true))));
+        assert_eq!(m.selected(Item::Large), Some(3));
         m.apply(Hit::Choice(Item::Linger, 2));
         assert_eq!(m.cfg.auto_hide_linger_secs, 60);
         assert_eq!(m.apply(Hit::Choice(Item::Opacity, 9)), None);

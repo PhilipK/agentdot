@@ -135,10 +135,12 @@ orange asking, red failed, gray idle.
 * **Vertical:** the pill runs down the screen as a column instead of a row, project name and
   countdown reading downwards. Pick it under Layout in the [settings](#settings), or set `layout`
   to `vertical` (default `horizontal`).
-* **Large mode:** the pill is drawn at twice its size, and agentimals in the panel grow to match; the
-  panel's text stays as it is. Turn it on in the settings, or set `large` to `true`.
+* **Large:** the pill is drawn at twice its size, agentimals in the panel grow to match, or both; the
+  panel's text stays as it is. Pick Pill, Panel or Both under Large in the settings, or set `large` to
+  `"pill"`, `"panel"` or `true`. With Panel the pill stays small and the animals are large once you
+  hover it.
 
-Both go together, and work with plain dots too. The macOS menu bar keeps its row and size.
+Layout and size go together, and work with plain dots too. The macOS menu bar keeps its row and size.
 
 ## The panel
 
