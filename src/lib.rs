@@ -1,4 +1,6 @@
+pub mod animals;
 pub mod autohide;
+pub mod burrow;
 pub mod config;
 pub mod critters;
 pub mod display;
@@ -17,6 +19,7 @@ mod settings_window;
 mod shell;
 pub mod sound;
 pub mod state;
+pub mod tiles;
 pub mod voice;
 
 #[cfg(target_os = "linux")]

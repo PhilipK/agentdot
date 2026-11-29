@@ -655,6 +655,16 @@ pub fn describe_tool(payload: &Value) -> String {
     }
 }
 
+/// A tool call the user is asked about: for a described command the command as well.
+fn describe_permission(payload: &Value) -> String {
+    let short = describe_tool(payload);
+    let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+    match (s(payload, "tool_name"), s(&input, "description"), s(&input, "command")) {
+        (Some("Bash"), Some(d), Some(cmd)) if !d.trim().is_empty() => format!("{short}: {}", one_line(cmd, 160)),
+        _ => short,
+    }
+}
+
 impl State {
     /// Apply one hook event. Returns an alert when a session newly needs the user.
     pub fn apply(&mut self, msg: HookMsg) -> Option<Alert> {
@@ -824,7 +834,7 @@ impl State {
                 }
             }
             "PermissionRequest" => {
-                set(sess, Status::NeedsInput, format!("Allow? {}", describe_tool(p)));
+                set(sess, Status::NeedsInput, format!("Allow? {}", describe_permission(p)));
             }
             "PermissionDenied" => {
                 // Auto mode refused a call; Claude goes on without it, so the status stays.

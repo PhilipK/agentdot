@@ -75,9 +75,9 @@ impl Default for Palette {
             background: Rgba::hex(0x11111b),
             text: Rgba::hex(0xcdd6f4),
             subtle: Rgba::hex(0x9399b2),
-            faint: Rgba::hex(0x6c7086),
+            faint: Rgba::hex(0x7f849c),
             working: Rgba::hex(0xcba6f7),
-            done: Rgba::hex(0xa6e3a1),
+            done: Rgba::hex(0x94e2d5),
             warning: Rgba::hex(0xbfae8a),
             usage: Rgba::hex(0x9399b2),
             attention: Rgba::hex(0xfab387),
@@ -93,9 +93,9 @@ impl Palette {
             background: Rgba::hex(0xeff1f5),
             text: Rgba::hex(0x4c4f69),
             subtle: Rgba::hex(0x6c6f85),
-            faint: Rgba::hex(0x8c8fa1),
+            faint: Rgba::hex(0x7c7f93),
             working: Rgba::hex(0x8839ef),
-            done: Rgba::hex(0x40a02b),
+            done: Rgba::hex(0x179299),
             warning: Rgba::hex(0x9c8352),
             usage: Rgba::hex(0x6c6f85),
             attention: Rgba::hex(0xfe640b),
@@ -219,6 +219,37 @@ impl Fonts {
             out.push(c);
         }
         format!("{}…", out.trim_end())
+    }
+}
+
+impl Fonts {
+    /// Break `text` into at most `lines` lines of `max` logical px, the last one cut with an
+    /// ellipsis. Words longer than a line are broken.
+    pub fn wrap(&self, text: &str, size: f32, bold: bool, max: f32, lines: usize) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut rest = text.trim();
+        while !rest.is_empty() {
+            if out.len() + 1 >= lines || self.measure(rest, size, bold) <= max {
+                out.push(self.fit(rest, size, bold, max));
+                break;
+            }
+            let (mut w, mut end, mut space) = (0.0, 0, None);
+            for (i, c) in rest.char_indices() {
+                w += self.font(bold).metrics(c, size).advance_width;
+                if w > max && i > 0 {
+                    break;
+                }
+                if c == ' ' {
+                    space = Some(i);
+                }
+                end = i + c.len_utf8();
+            }
+            // A space that starts the next line breaks it just as well.
+            let cut = if rest[end..].starts_with(' ') { end } else { space.unwrap_or(end) };
+            out.push(rest[..cut].trim_end().to_string());
+            rest = rest[cut..].trim_start();
+        }
+        out
     }
 }
 
@@ -476,6 +507,22 @@ mod tests {
         // Half a lap: down the right side to the bottom center.
         let (l, t, r, b) = ring(0.5);
         assert!((15..=17).contains(&l) && t == 0 && r == 33 && b == 89, "{:?}", (l, t, r, b));
+    }
+
+    #[test]
+    fn wraps_at_words_and_cuts_the_last_line() {
+        let f = Fonts::load();
+        let wrap = |text: &str, max, lines| f.wrap(text, 12.0, false, max, lines);
+        let text = "Run database migration: npm run migrate on staging";
+        let lines = wrap(text, 120.0, 9);
+        assert!(lines.len() > 1 && lines.iter().all(|l| f.measure(l, 12.0, false) <= 120.0), "{lines:?}");
+        assert_eq!(lines.join(" "), text);
+        let cut = wrap(text, 120.0, 2);
+        assert!(cut.len() == 2 && cut[1].ends_with('…'));
+        assert_eq!(wrap("short", 120.0, 3), ["short"]);
+        // One long word is broken rather than lost.
+        assert_eq!(wrap(&"x".repeat(60), 100.0, 20).concat(), "x".repeat(60));
+        assert!(wrap("", 100.0, 3).is_empty());
     }
 
     #[test]

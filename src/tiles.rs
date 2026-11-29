@@ -1,0 +1,120 @@
+//! The tile style: an animal's face filling a rounded square of its own color. A badge with a shape
+//! of its own says what the session wants. Used in the macOS menu bar too, where there is no room
+//! for a burrow.
+
+use crate::animals::{Coat, Pen, head};
+use crate::critters::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, Scene, look, over, pose, secs, spring};
+use crate::render::{Painter, Rgba};
+use crate::state::{Session, Status};
+use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
+
+const DUSK: Rgba = Rgba::hex(0x1b1c24);
+const WHITE: Rgba = Rgba::hex(0xffffff);
+
+/// Draw session `i`'s tile in a place of radius `r` around (`cx`, `cy`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, now: u64, t: f32, scene: &Scene) {
+    let (mut size, mut pose) = (r, Pose::still(Eyes::Shut));
+    if let Some(exit) = s.left {
+        let e = (secs(exit.at, now) - LATE).max(0.0) / (LEAVE_SECS - LATE);
+        size *= (1.0 - e).max(0.0);
+        if !exit.dismissed {
+            pose.eyes = Eyes::Happy;
+        }
+    } else {
+        size *= spring((secs(s.started, now) - EGG_SECS * 0.3).max(0.0));
+        pose = self::pose(s, now, t);
+        if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
+            look(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
+        }
+    }
+    if size < r * 0.1 {
+        return;
+    }
+    let (cx, cy) = (cx + pose.dx * r, cy + pose.dy * r * 0.5);
+    tile(p, cx, cy, size, s, &pose, t);
+    if s.left.is_none() {
+        badge(p, cx, cy, size, s);
+    }
+}
+
+/// The face in its square.
+fn tile(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, pose: &Pose, t: f32) {
+    let animal = s.animal();
+    let Coat { ground, .. } = animal.coat();
+    let off = s.status == Status::Idle || (s.status == Status::Working && s.quiet_since.is_some());
+    let dim = if off { 0.55 } else { 0.0 };
+    let scale = p.scale;
+    let side = r * 2.0;
+    let n = ((side * scale).round() as u32).max(1);
+    let (Some(mut pix), Some(mut mask)) = (Pixmap::new(n, n), Mask::new(n, n)) else { return };
+    {
+        let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal: p.pal };
+        q.rrect(0.0, 0.0, side + 1.0, side + 1.0, 0.0, Some(over(ground, DUSK, dim)), None);
+        // As large as fits with its ears.
+        let k = (1.95 / (animal.top() + 0.9)).max(0.8) * 0.86;
+        let (sx, sy) = (pose.sx * (1.0 + 0.1 * s.pet.belly()), 1.0);
+        let mut pen = Pen { p: &mut q, x: r, y: r * 1.31, r: r * k, sx, sy, dim };
+        let worn = s.critter.as_ref().map(|c| c.accessory).unwrap_or_default();
+        head(&mut pen, animal, pose, worn);
+        if s.status == Status::Working && s.left.is_none() {
+            let h = r * 0.24;
+            q.rrect(0.0, side - h, side + 1.0, h + 1.0, 0.0, Some(Rgba(0, 0, 0, 0.45)), None);
+            let speed = if s.quiet_since.is_some() { 0.15 } else if s.awaiting_background() { 0.35 } else { 0.6 };
+            let x = (t * speed).fract() * side * 1.35 - r * 0.7;
+            q.rrect(x, side - h, r * 0.7, h + 1.0, 0.0, Some(WHITE.a(if off { 0.4 } else { 1.0 })), None);
+        }
+    }
+    // Rounded off.
+    let c = r * 0.5;
+    let mut pb = PathBuilder::new();
+    pb.move_to(c, 0.0);
+    for (x, y, a) in [(side - c, c, -90.0f32), (side - c, side - c, 0.0), (c, side - c, 90.0), (c, c, 180.0)] {
+        for i in 0..=6 {
+            let a = (a + i as f32 * 15.0).to_radians();
+            pb.line_to(x + a.cos() * c, y + a.sin() * c);
+        }
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        mask.fill_path(&path, FillRule::Winding, true, Transform::from_scale(scale, scale));
+        pix.apply_mask(&mask);
+    }
+    let (x, y) = (((cx - r) * scale).round() as i32, ((cy - r) * scale).round() as i32);
+    p.pix.draw_pixmap(x, y, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+}
+
+/// A frame and a shape for what the session wants: a tick, an exclamation mark or a cross.
+fn badge(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
+    let pal = p.pal;
+    let back = Rgba::hex(0x11111b);
+    let c = match s.status {
+        Status::NeedsInput => pal.attention,
+        Status::Error => pal.error,
+        Status::Done if !s.seen => WHITE,
+        _ => return,
+    };
+    if s.status != Status::Done {
+        p.rrect(cx - r * 1.1, cy - r * 1.1, r * 2.2, r * 2.2, r * 0.6, None, Some((c, r * 0.2)));
+    }
+    let q = r * 0.46;
+    let (x, y) = (cx + r * 0.84, cy - r * 0.8);
+    p.circle(x, y, q * 1.28, back);
+    let mut pen = Pen { p, x, y, r: q, sx: 1.0, sy: 1.0, dim: 0.0 };
+    match s.status {
+        Status::NeedsInput => {
+            pen.oval(0.0, 0.0, 1.0, 1.0, c);
+            pen.line(&[(0.0, -0.5), (0.0, 0.1)], 0.36, back);
+            pen.oval(0.0, 0.55, 0.2, 0.2, back);
+        }
+        Status::Error => {
+            pen.poly(&[(0.0, -1.1), (1.1, 0.0), (0.0, 1.1), (-1.1, 0.0)], c);
+            pen.line(&[(-0.34, -0.34), (0.34, 0.34)], 0.28, back);
+            pen.line(&[(0.34, -0.34), (-0.34, 0.34)], 0.28, back);
+        }
+        _ => {
+            pen.oval(0.0, 0.0, 1.0, 1.0, c);
+            pen.line(&[(-0.45, 0.0), (-0.1, 0.38), (0.48, -0.38)], 0.32, back);
+        }
+    }
+}

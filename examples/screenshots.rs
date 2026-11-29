@@ -2,7 +2,8 @@
 //!
 //!     cargo run --release --example screenshots
 
-use agentimals::config::{Config, Layout};
+use agentimals::animals::Animal;
+use agentimals::config::{Config, Layout, Pick};
 use agentimals::critters::{self, Accessory, Critter, Scene, Species};
 use agentimals::ipc::now_ms;
 use agentimals::limits::{Hit, Window};
@@ -544,18 +545,19 @@ fn critter_sheets() {
     }
 }
 
-/// The species the made up projects drew.
+/// The animals the made up projects drew.
 fn species_of(project: &str) -> &'static str {
     match project {
-        "webapp" => "alien",
-        "docs" => "heart",
-        "infra" => "hopper",
-        _ => "fox",
+        "webapp" => "fox",
+        "docs" => "bear",
+        "infra" => "owl",
+        _ => "duck",
     }
 }
 
-fn critter(species: &str, accessory: Accessory) -> Critter {
-    Critter { repo: String::new(), species: Species::by_name(species).unwrap(), accessory }
+fn critter(name: &str, accessory: Accessory) -> Critter {
+    let pick = Animal::by_name(name).map(Pick::from).or_else(|| Species::by_name(name).map(Pick::from)).unwrap();
+    Critter { repo: String::new(), species: pick.species, accessory, animal: Some(pick.animal) }
 }
 
 /// Every species with its name, and the accessories that tell siblings apart.

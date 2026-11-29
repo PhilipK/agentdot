@@ -1,3 +1,4 @@
+use crate::animals::Animal;
 use crate::critters::Species;
 use crate::render::Palette;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,62 @@ impl Layout {
             Layout::Horizontal => "horizontal",
             Layout::Vertical => "vertical",
         }
+    }
+}
+
+/// How sessions are drawn, unless `critters` is off.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Art {
+    /// Animals in holes, further out the more they need you.
+    #[default]
+    Burrow,
+    /// Faces on colored squares.
+    Tiles,
+    /// Small creatures in the color of their status.
+    Classic,
+}
+
+impl Art {
+    /// The name `style` takes in config.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Art::Burrow => "burrow",
+            Art::Tiles => "tiles",
+            Art::Classic => "classic",
+        }
+    }
+}
+
+/// Who a repository was given in the config, by the name of an animal or a classic species. The
+/// other one is whatever stands in for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub animal: Animal,
+    pub species: Species,
+}
+
+impl From<Animal> for Pick {
+    fn from(animal: Animal) -> Pick {
+        Pick { animal, species: animal.species() }
+    }
+}
+
+impl From<Species> for Pick {
+    fn from(species: Species) -> Pick {
+        Pick { animal: Animal::of(species), species }
+    }
+}
+
+impl<'de> Deserialize<'de> for Pick {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Pick, D::Error> {
+        let name = String::deserialize(d)?;
+        let animal = Animal::by_name(&name).map(Pick::from);
+        animal.or_else(|| Species::by_name(&name).map(Pick::from)).ok_or_else(|| {
+            let animals = Animal::ALL.map(Animal::name).join(", ");
+            let classic = Species::all().map(Species::name).collect::<Vec<_>>().join(", ");
+            serde::de::Error::custom(format!("unknown critter \"{name}\", use one of: {animals}; or of the classic ones: {classic}"))
+        })
     }
 }
 
@@ -128,9 +185,11 @@ pub struct Config {
     pub session_limit_levels: bool,
     /// Draw sessions as small creatures with a mood and a belly; off draws plain dots.
     pub critters: bool,
-    /// Species picked for repositories, by folder name, origin name or full path. The rest get
+    /// What sessions look like with `critters` on. The macOS menu bar has tiles for a burrow.
+    pub style: Art,
+    /// Animals picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
-    pub repo_critters: std::collections::BTreeMap<String, Species>,
+    pub repo_critters: std::collections::BTreeMap<String, Pick>,
     /// Name each session's branch in the panel.
     pub show_branch: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
@@ -163,6 +222,7 @@ impl Default for Config {
             show_session_limit: true,
             session_limit_levels: true,
             critters: true,
+            style: Art::Burrow,
             repo_critters: Default::default(),
             show_branch: true,
             menu_bar: true,
@@ -275,7 +335,7 @@ mod tests {
     #[test]
     fn repo_critters_by_name() {
         let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"agentimals": "ghost"}}"#).unwrap();
-        assert_eq!(cfg.repo_critters["agentimals"].name(), "ghost");
+        assert_eq!(cfg.repo_critters["agentimals"].species.name(), "ghost");
         assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"agentimals": "gohst"}}"#).is_err());
     }
 

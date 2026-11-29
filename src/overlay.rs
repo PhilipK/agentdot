@@ -4,6 +4,9 @@
 
 use crate::autohide;
 use crate::config::{Config, Layout};
+use crate::animals::{Animal, cub};
+use crate::burrow::{self, Sky};
+use crate::config::Art;
 use crate::critters::{self, Accessory, Critter, Scene, Species};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
@@ -36,6 +39,13 @@ const SUB_TOP: f32 = 35.0;
 const SUB_H: f32 = 16.0;
 const SUB_PAD: f32 = 4.0;
 const SUB_MAX: usize = 4;
+/// Row of a folded session, and the radius of its critter.
+const FOLDED_H: f32 = 26.0;
+const FOLDED_R: f32 = 8.0;
+/// Most lines a question takes, and its size.
+const ASK_MAX: usize = 4;
+const ASK_SIZE: f32 = 11.5;
+const ANSWER: &str = "Answer in terminal";
 /// Between the branch and the activity after it, with a dot in the middle.
 const DETAIL_GAP: f32 = 11.0;
 /// Center of a session's dot in the panel.
@@ -80,7 +90,7 @@ const LARGE_TEXT_X: f32 = 58.0;
 
 /// Sizes of the collapsed dots and the panel's rows, and what drawing a dot needs to know besides
 /// its session.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Style {
     critters: bool,
     /// The pill is a column: lengths along it go down rather than right.
@@ -103,12 +113,16 @@ struct Style {
     text_x: f32,
     now: u64,
     scene: Scene,
+    /// What urgent sessions say in the panel, by id, wrapped to its width.
+    asks: HashMap<String, Vec<String>>,
 }
 
 impl Style {
     fn new(cfg: &Config, strip: bool) -> Style {
         let critters = cfg.critters;
         let vertical = cfg.layout == Layout::Vertical && !strip;
+        // No room for a burrow in a menu bar.
+        let art = if strip && cfg.style == Art::Burrow { Art::Tiles } else { cfg.style };
         let (dot, low) = match (critters, strip) {
             (false, _) => (DOT, 0.0),
             (true, false) => (CRITTER_DOT, CRITTER_LOW),
@@ -152,7 +166,8 @@ impl Style {
             row_x,
             text_x,
             now: 0,
-            scene: Scene::default(),
+            scene: Scene { art, ..Scene::default() },
+            asks: HashMap::new(),
         }
     }
 
@@ -175,10 +190,35 @@ impl Style {
         self.row_h / 2.0 + if self.critters { 2.0 } else { 0.0 }
     }
 
+    /// The lines of an urgent session's question or failure, minus the one that takes the place of
+    /// a missing title.
+    fn ask(&self, s: &Session) -> &[String] {
+        let lines = self.asks.get(&s.id).map(Vec::as_slice).unwrap_or_default();
+        lines.get(usize::from(title(s).is_none())..).unwrap_or_default()
+    }
+
+    /// Whether a session has a third line: its branch, its activity when it has a title, or both.
+    fn has_detail(&self, s: &Session) -> bool {
+        s.branch.is_some() || (title(s).is_some() && !self.asks.contains_key(&s.id))
+    }
+
+    /// Lines under a session's first two, before its subagents: its branch and activity, its
+    /// question with a way to answer, task progress, then auto mode denials.
+    fn info_lines(&self, s: &Session) -> usize {
+        usize::from(self.has_detail(s))
+            + self.ask(s).len()
+            + usize::from(answerable(s))
+            + usize::from(s.task_progress().is_some())
+            + usize::from(!s.denials.is_empty())
+    }
+
     /// Panel height of a session including its task, denial and subagent rows.
     fn session_h(&self, s: &Session) -> f32 {
+        if folded(s) {
+            return FOLDED_H * critters::room(s, self.now);
+        }
         let (rows, more) = sub_rows(s);
-        let lines = info_lines(s) + rows.len() + usize::from(more > 0);
+        let lines = self.info_lines(s) + rows.len() + usize::from(more > 0);
         let full = if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD };
         full * critters::room(s, self.now)
     }
@@ -221,15 +261,28 @@ fn title(s: &Session) -> Option<&str> {
     s.title.as_deref().filter(|t| !t.is_empty())
 }
 
-/// Whether a session has a third line: its branch, its activity when it has a title, or both.
-fn has_detail(s: &Session) -> bool {
-    s.branch.is_some() || title(s).is_some()
+/// Waits for an answer in its terminal.
+fn answerable(s: &Session) -> bool {
+    s.status == Status::NeedsInput && s.left.is_none()
 }
 
-/// Lines under a session's first two, before its subagents: its branch and activity, task
-/// progress, then auto mode denials.
-fn info_lines(s: &Session) -> usize {
-    usize::from(has_detail(s)) + usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
+/// An idle session with nothing to tell takes a single line in the panel.
+fn folded(s: &Session) -> bool {
+    s.status == Status::Idle && s.subagents.is_empty() && s.denials.is_empty() && s.task_progress().is_none()
+}
+
+/// Panel order: whoever needs the user most first, then oldest first.
+fn panel_rank(s: &Session) -> (u8, u64, u64, String) {
+    let group = match s.status {
+        _ if s.status.is_urgent() && !s.seen => 0,
+        Status::Done if !s.seen => 1,
+        Status::NeedsInput | Status::Error => 1,
+        Status::Working => 2,
+        Status::Done => 3,
+        Status::Idle => 4,
+    };
+    // Whoever has waited longest.
+    (group, if group == 0 { s.since } else { 0 }, s.started, s.id.clone())
 }
 
 /// What the pointer is over.
@@ -256,6 +309,16 @@ fn status_color(pal: &Palette, st: Status) -> Rgba {
         Status::NeedsInput => pal.attention,
         Status::Error => pal.error,
     }
+}
+
+/// The session to call out: the most urgent one not seen yet.
+fn most_urgent<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Option<&'a Session> {
+    sessions.into_iter().filter(|s| s.status.is_urgent() && !s.seen && s.left.is_none()).max_by_key(|s| (s.status, s.since))
+}
+
+/// The color to call it out in.
+fn urgent_color(pal: &Palette, sessions: &[Session]) -> Rgba {
+    most_urgent(sessions).map_or(pal.attention, |s| status_color(pal, s.status))
 }
 
 /// Usage level: done color, then warning from 50%, attention from 80%, error from 95%.
@@ -291,6 +354,20 @@ struct LimitView {
 impl LimitView {
     fn color(&self, pal: &Palette, pct: f32) -> Rgba {
         if self.levels { level_color(pal, pct) } else { pal.usage }
+    }
+
+    /// Color of the ring around the pill, which keeps clear of the colors sessions are called out
+    /// in until the limit is close.
+    fn ring_color(&self, pal: &Palette, pct: f32) -> Rgba {
+        if self.levels && pct >= 95.0 { pal.error } else { pal.usage }
+    }
+
+    fn sky(&self) -> Sky {
+        match (self.blocked, self.session) {
+            (Some(_), _) => Sky::Night,
+            (None, Some(pct)) => Sky::Day { used: pct / 100.0, levels: self.levels },
+            (None, None) => Sky::Plain,
+        }
     }
 
     fn countdown(&self) -> Option<String> {
@@ -348,6 +425,8 @@ pub struct Core {
     config_mtime: Option<std::time::SystemTime>,
     /// Left button held on the pill or panel.
     press: Option<Press>,
+    /// Sessions by id in the panel's order when the pointer entered it.
+    order: Vec<String>,
 }
 
 /// Moving this far (logical px) with the button held turns a click into a drag.
@@ -409,6 +488,7 @@ impl Core {
             watch_config: true,
             config_mtime: config_mtime(),
             press: None,
+            order: Vec::new(),
         };
         core.adopt(true);
         core
@@ -442,6 +522,7 @@ impl Core {
             watch_config: false,
             config_mtime: None,
             press: None,
+            order: Vec::new(),
         }
     }
 
@@ -477,7 +558,26 @@ impl Core {
             view.sessions.extend(going);
             view.sessions.sort_by(|a, b| (a.started, &a.id).cmp(&(b.started, &b.id)));
         }
+        if self.expanded && !self.hover_strip {
+            self.sort_panel(&mut view.sessions);
+        }
         view
+    }
+
+    /// The lineup as it is drawn: accessories come out only where two animals are alike.
+    fn cast(&self) -> Vec<Session> {
+        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
+        if self.cfg.style != Art::Classic {
+            let animals: Vec<Animal> = sessions.iter().map(Session::animal).collect();
+            for s in &mut sessions {
+                let animal = s.animal();
+                let alone = animals.iter().filter(|&&a| a == animal).count() == 1;
+                if let Some(c) = s.critter.as_mut().filter(|_| alone) {
+                    c.accessory = Accessory::Plain;
+                }
+            }
+        }
+        sessions
     }
 
     /// Run `change`, and let the critters that drop out of view over it say goodbye.
@@ -513,12 +613,7 @@ impl Core {
     /// usage limit is left out while the countdown stands in for it.
     fn urgent_label(&self, view: &View) -> Option<String> {
         let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
-        view.sessions
-            .iter()
-            .filter(|s| s.status.is_urgent() && !s.seen && s.left.is_none())
-            .filter(|s| !(blocked && s.limited))
-            .max_by_key(|s| (s.status, s.since))
-            .map(|s| s.project())
+        most_urgent(view.sessions.iter().copied().filter(|s| !(blocked && s.limited))).map(|s| s.project())
     }
 
     /// Nothing to show: the backend should make the window invisible and click through.
@@ -567,7 +662,38 @@ impl Core {
     }
 
     fn style(&self) -> Style {
-        Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) }
+        let mut st = Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) };
+        if self.expanded {
+            let room = st.panel_w - 12.0 - st.text_x;
+            for s in self.lineup().sessions {
+                let asks = matches!(s.status, Status::NeedsInput | Status::Error) && !s.limited;
+                if asks && !s.activity.is_empty() {
+                    st.asks.insert(s.id.clone(), self.fonts.wrap(&s.activity, ASK_SIZE, false, room, ASK_MAX));
+                }
+            }
+        }
+        st
+    }
+
+    /// Put the panel's sessions in order. While the pointer is in the panel they stay put, so that
+    /// nothing moves under a click.
+    fn sort_panel(&self, sessions: &mut [&Session]) {
+        let held = self.hover.is_some() && !self.hover_strip;
+        let place = |s: &Session| self.order.iter().position(|id| *id == s.id);
+        match held && !self.order.is_empty() {
+            true => sessions.sort_by_cached_key(|s| (place(s).unwrap_or(usize::MAX), panel_rank(s))),
+            false => sessions.sort_by_cached_key(|s| panel_rank(s)),
+        }
+    }
+
+    /// Remember the panel's order for while the pointer is in it.
+    fn note_order(&mut self) {
+        if self.expanded && self.hover.is_some() && !self.hover_strip {
+            return;
+        }
+        let mut sessions = self.lineup().sessions;
+        sessions.sort_by_cached_key(|s| panel_rank(s));
+        self.order = sessions.into_iter().map(|s| s.id.clone()).collect();
     }
 
     /// How much larger than its nominal size the window's content is drawn right now.
@@ -662,7 +788,11 @@ impl Core {
     /// The voice of a session's critter, unless voices are off.
     fn voice_of(&self, id: Option<&str>) -> Option<Species> {
         let critter = self.state.sessions.get(id?)?.critter.as_ref()?;
-        self.cfg.voice(Some(critter.species))
+        let species = match self.cfg.style {
+            Art::Classic => critter.species,
+            Art::Burrow | Art::Tiles => critter.animal.map_or(critter.species, Animal::species),
+        };
+        self.cfg.voice(Some(species))
     }
 
     /// Sound an alert about the session `id`, or about none in particular.
@@ -765,16 +895,25 @@ impl Core {
             // Where it started counts, not where it went since.
             let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
             let repo = Repo::of(std::path::Path::new(dir));
-            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &s)| s);
-            let running: Vec<Species> = others.iter().map(|o| o.species).collect();
-            let species = picked.unwrap_or_else(|| book.species_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
-            if sess.critter.as_ref().is_some_and(|c| c.species == species) {
-                continue;
+            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &p)| (p.species, p.animal));
+            let running: Vec<(Species, Animal)> =
+                others.iter().map(|o| (o.species, o.animal.unwrap_or_else(|| Animal::of(o.species)))).collect();
+            let (species, animal) =
+                picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
+            match &mut sess.critter {
+                Some(c) if (c.species, c.animal) == (species, Some(animal)) => continue,
+                // The accessory stays with one that only its animal changed for.
+                Some(c) if c.species == species => {
+                    c.animal = Some(animal);
+                    continue;
+                }
+                _ => {}
             }
-            let worn: Vec<Accessory> = others.iter().filter(|o| o.species == species).map(|o| o.accessory).collect();
+            let alike = |o: &&Critter| o.species == species || o.animal == Some(animal);
+            let worn: Vec<Accessory> = others.iter().filter(alike).map(|o| o.accessory).collect();
             // By id alone, so a resumed session usually finds its own again.
             let accessory = Accessory::pick(&worn, critters::seed(&id));
-            sess.critter = Some(Critter { repo: repo.key, species, accessory });
+            sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal) });
         }
         if self.watch_config && self.state.book != before {
             self.state.book.save();
@@ -1036,6 +1175,7 @@ impl Core {
     /// Timers: hover intent, reaping dead sessions, interrupt detection.
     pub fn tick(&mut self) {
         let now = Instant::now();
+        self.note_order();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
             && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120) {
@@ -1133,7 +1273,7 @@ impl Core {
         let opacity = self.cfg.opacity;
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
-        let sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
+        let sessions = self.cast();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
@@ -1219,7 +1359,7 @@ impl Core {
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
         let t = self.start.elapsed().as_secs_f32();
-        let sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
+        let sessions = self.cast();
         let view = View { sessions: sessions.iter().collect() };
         let hidden = self.hidden_in(&view);
         let parts = self.strip_parts(&view);
@@ -1258,7 +1398,7 @@ fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &S
     }
     if let Some(label) = &parts.label {
         let text = p.fonts.fit(label, LABEL_SIZE, true, STRIP_LABEL_MAX);
-        x += p.text(&text, x, cy + 4.0, LABEL_SIZE, true, p.pal.attention) + GAP;
+        x += p.text(&text, x, cy + 4.0, LABEL_SIZE, true, urgent_color(&p.pal, sessions)) + GAP;
     }
     if let Some(c) = &parts.countdown {
         x += draw_countdown(p, x, cy, c, st.vertical, p.pal.error) + GAP;
@@ -1268,7 +1408,7 @@ fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &S
         p.ring(ux, cy, r, 1.5, p.pal.text.a(0.18));
         if pct > 0.0 {
             let sweep = (pct / 100.0).min(1.0) * std::f32::consts::TAU;
-            p.arc(ux, cy, r, -std::f32::consts::FRAC_PI_2, sweep, 1.5, parts.lv.color(&p.pal, pct));
+            p.arc(ux, cy, r, -std::f32::consts::FRAC_PI_2, sweep, 1.5, parts.lv.ring_color(&p.pal, pct));
         }
     }
 }
@@ -1303,7 +1443,8 @@ fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32
     st.scene.news = critters::news(sessions, st.now).map(|i| (i, spots[i].0, spots[i].1));
     for (i, (s, &(cx, cy))) in sessions.iter().zip(&spots).enumerate() {
         draw_dot(p, cx, cy, i, s, t, st);
-        if s.left.is_none() {
+        // Animals bring their young, and the panel has the rest.
+        if s.left.is_none() && (!st.critters || st.scene.art == Art::Classic) {
             draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
             draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
         }
@@ -1384,10 +1525,14 @@ fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) 
 }
 
 /// One compact subagent row centered on `cy`, text starting at `x`.
-fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: f32, st: &Style) {
+fn draw_subagent(p: &mut Painter, (x, cy): (f32, f32), right: f32, a: &Subagent, parent: &Session, t: f32, st: &Style) {
     let now = st.now;
     let dx = x - 8.0;
-    if a.running() && st.critters {
+    if a.running() && st.critters && st.scene.art != Art::Classic {
+        // Neighbors hop one after the other.
+        let hop = ((t * 1.6 - cy * 0.02).fract() * std::f32::consts::PI).sin() * 2.0;
+        cub(p, parent.animal(), dx - 1.0, cy + 1.0 - hop, 4.0);
+    } else if a.running() && st.critters {
         critters::draw_duckling(p, dx, cy, t);
     } else if a.running() {
         p.ring(dx, cy, 3.0, 1.2, p.pal.working.a(0.22));
@@ -1397,8 +1542,8 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: 
     }
     let end = a.finished.unwrap_or(now);
     let time = ago(end.saturating_sub(a.started));
-    let tw = p.fonts.measure(&time, 10.0, false);
-    p.text(&time, right - tw, cy + 3.5, 10.0, false, p.pal.faint);
+    let tw = p.fonts.measure(&time, 10.5, false);
+    p.text(&time, right - tw, cy + 3.5, 10.5, false, p.pal.faint);
 
     let avail = right - tw - 8.0 - x;
     let (name_c, act_c) = if a.running() { (p.pal.text.a(0.85), p.pal.subtle) } else { (p.pal.faint, p.pal.faint) };
@@ -1408,6 +1553,22 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: 
     if rest > 30.0 && !a.activity.is_empty() {
         let act = p.fonts.fit(&format!("· {}", a.activity), 10.5, false, rest);
         p.text(&act, x + used + 4.0, cy + 3.5, 10.5, false, act_c);
+    }
+}
+
+/// The single line of a session that is idle: its project, title and for how long.
+fn draw_folded(p: &mut Painter, x: f32, y: f32, right: f32, s: &Session, now: u64) {
+    let time = ago(now.saturating_sub(s.since));
+    let tw = p.fonts.measure(&time, 10.5, false);
+    p.text(&time, right - tw, y, 10.5, false, p.pal.faint);
+    let avail = right - tw - 8.0 - x;
+    let name = p.fonts.fit(&s.project(), 12.5, true, avail);
+    let used = p.text(&name, x, y, 12.5, true, p.pal.subtle);
+    let rest = avail - used - 8.0;
+    let more = title(s).map_or_else(|| s.activity.clone(), str::to_string);
+    if rest > 30.0 {
+        let more = p.fonts.fit(&more, 11.5, false, rest);
+        p.text(&more, x + used + 8.0, y, 11.5, false, p.pal.faint);
     }
 }
 
@@ -1453,8 +1614,8 @@ fn draw_denials(p: &mut Painter, x: f32, cy: f32, right: f32, denials: &[Denial]
     p.ring(dx, cy, 3.0, 1.1, p.pal.error);
     p.rrect(dx - 1.9, cy - 0.55, 3.8, 1.1, 0.5, Some(p.pal.error), None);
     let time = ago(now.saturating_sub(last.at));
-    let tw = p.fonts.measure(&time, 10.0, false);
-    p.text(&time, right - tw, cy + 3.5, 10.0, false, p.pal.faint);
+    let tw = p.fonts.measure(&time, 10.5, false);
+    p.text(&time, right - tw, cy + 3.5, 10.5, false, p.pal.faint);
     let avail = right - tw - 8.0 - x;
     let head = match denials.len() {
         1 => format!("Denied · {}", last.what),
@@ -1510,18 +1671,32 @@ fn draw_pill(
     // Along the pill, and across it.
     let (len, mid) = if st.vertical { (h, w / 2.0) } else { (w, h / 2.0) };
     let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen && s.left.is_none());
+    let call = urgent_color(&p.pal, sessions);
+    // Critters are drawn for an opaque pill: it only fades while none of them is up to anything.
+    let resting = |s: &Session| s.status == Status::Idle || (s.status == Status::Done && s.seen);
+    let opacity = if st.critters && !sessions.iter().all(resting) { 1.0 } else { opacity };
     let bg = p.pal.background.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
-    // The border doubles as the usage ring, a full lap at 100%. A question or failure takes
-    // the whole border over with a peach pulse until it is seen.
+    let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
     let i = 0.75;
     let (bw, bh, r) = (w - 2.0 * i, h - 2.0 * i, mid - i);
-    if urgent {
-        let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
-        p.rrect(i, i, bw, bh, r, Some(bg), Some((p.pal.attention.a(pulse), 1.5)));
+    let burrow = st.critters && st.scene.art == Art::Burrow && !sessions.is_empty();
+    if burrow {
+        let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
+        // The sun keeps clear of the label and the countdown.
+        let long = st.start + st.dots_len(sessions) + st.end;
+        burrow::landscape(p, (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity);
+        match urgent {
+            true => burrow::border(p, w, h, call.a(pulse), 1.5),
+            false => burrow::border(p, w, h, Rgba(255, 255, 255, 0.14), 1.0),
+        }
+    } else if urgent {
+        // A question or failure takes the whole border over until it is seen.
+        p.rrect(i, i, bw, bh, r, Some(bg), Some((call.a(pulse), 1.5)));
     } else {
+        // The border doubles as the usage ring, a full lap at 100%.
         p.rrect(i, i, bw, bh, r, Some(bg), Some((p.pal.text.a(0.10), 1.0)));
         if let Some(pct) = lv.session {
-            p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, lv.color(&p.pal, pct).a(0.9));
+            p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, lv.ring_color(&p.pal, pct).a(0.9));
         }
     }
     let countdown = lv.countdown();
@@ -1540,10 +1715,27 @@ fn draw_pill(
         let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = len - at - st.end - reserve;
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
-        at += draw_label(p, at, mid, &text, st.vertical, p.pal.attention) + GAP;
+        let long = p.fonts.measure(&text, LABEL_SIZE, true);
+        if burrow {
+            draw_sign(p, at, mid, long, st.vertical);
+        }
+        at += draw_label(p, at, mid, &text, st.vertical, call) + GAP;
     }
     if let Some(c) = &countdown {
+        if burrow {
+            draw_sign(p, at, mid, CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE), st.vertical);
+        }
         draw_countdown(p, at, mid, c, st.vertical, p.pal.error);
+    }
+}
+
+/// A dark board behind a text `long` in front of the landscape.
+fn draw_sign(p: &mut Painter, at: f32, mid: f32, long: f32, vertical: bool) {
+    let (a, b) = (at - 3.5, long + 7.0);
+    let c = Some(p.pal.background.a(0.92));
+    match vertical {
+        true => p.rrect(mid - 8.5, a, 17.0, b, 5.0, c, None),
+        false => p.rrect(a, mid - 8.5, b, 17.0, 5.0, c, None),
     }
 }
 
@@ -1615,16 +1807,21 @@ fn draw_panel(
         let top = next;
         let block = st.session_h(s);
         next += block;
-        if hit == Some(&Target::Session(s.id.clone())) {
-            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
+        let hovered = hit == Some(&Target::Session(s.id.clone()));
+        let call = (s.status.is_urgent() && !s.seen && s.left.is_none()).then(|| status_color(&p.pal, s.status));
+        if hovered || call.is_some() {
+            let fill = call.map_or(p.pal.text.a(0.07), |c| c.a(if hovered { 0.17 } else { 0.11 }));
+            p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(fill), None);
         }
-        let dot_y = top + st.row_y() * critters::room(s, now);
-        let dot_r = st.row_r;
+        let small = folded(s);
+        let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
+        let dot_y = top + middle * critters::room(s, now);
+        let dot_r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
         // Beside a critter saying goodbye the row fades, then closes.
         let fade = critters::fade(s, now);
         let goodbye = |p: &mut Painter| {
             let c = status_color(&p.pal, s.status);
-            critters::draw(p, st.row_x, dot_y, st.row_r, i, s, c, now, t, &st.scene);
+            critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
         };
         if fade <= 0.0 {
             goodbye(p);
@@ -1637,13 +1834,25 @@ fn draw_panel(
             critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
             // Beside the top of its head, however large that is.
             let out = (dot_r - CRITTER_ROW_R) * 0.6;
-            critters::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
+            // Animals in a burrow ask with their arms.
+            if st.scene.art == Art::Classic || !answerable(s) {
+                critters::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
+            }
         } else {
             draw_dot(p, st.row_x, dot_y, i, s, t, &st);
         }
 
         let x = st.text_x;
         let right = w - 12.0;
+        if small {
+            draw_folded(p, x, top + FOLDED_H / 2.0 + 4.0, right, s, now);
+            if s.left.is_some() {
+                let veil = p.pal.background.a(1.0 - fade);
+                p.rrect(PANEL_PAD, top, w - PANEL_PAD * 2.0, block, 0.0, Some(veil), None);
+                goodbye(p);
+            }
+            continue;
+        }
         let (l1, l2) = (top + st.lead() + 16.0, top + st.lead() + 30.5);
         let time = ago(now.saturating_sub(s.since));
         let tw = p.fonts.measure(&time, 10.5, false);
@@ -1684,9 +1893,11 @@ fn draw_panel(
             p.text(&quiet, right - qw, act_y, 10.5, false, p.pal.warning);
             act_right = right - qw - 8.0;
         }
+        // A question or failure has lines of its own, the first one in place of a missing title.
+        let asks = st.asks.get(&s.id);
         let mut act_x = x;
         if let Some(branch) = &s.branch {
-            if title.is_some() {
+            if title.is_some() && asks.is_none() {
                 // A long branch leaves the activity at least half of the line.
                 let act_w = p.fonts.measure(&activity, act_size, false) + DETAIL_GAP;
                 let room = act_right - sx;
@@ -1697,13 +1908,38 @@ fn draw_panel(
                 draw_branch(p, sx, line_y(0), right, branch);
             }
         }
-        let act = p.fonts.fit(&activity, act_size, false, act_right - act_x);
-        p.text(&act, act_x, act_y, act_size, false, act_color);
+        let mut j = usize::from(st.has_detail(s));
+        match asks {
+            None => {
+                let act = p.fonts.fit(&activity, act_size, false, act_right - act_x);
+                p.text(&act, act_x, act_y, act_size, false, act_color);
+            }
+            Some(lines) => {
+                if let (None, Some(first)) = (title, lines.first()) {
+                    p.text(first, x, l2, ASK_SIZE, false, act_color);
+                }
+                for line in st.ask(s) {
+                    p.text(line, x, line_y(j) + 3.5, ASK_SIZE, false, act_color);
+                    j += 1;
+                }
+            }
+        }
+        if answerable(s) {
+            let cy = line_y(j);
+            let long = p.fonts.measure(ANSWER, 10.5, true);
+            let (fill, ink) = match hovered {
+                true => (p.pal.attention, p.pal.background),
+                false => (p.pal.attention.a(0.18), p.pal.attention),
+            };
+            p.rrect(x, cy - 7.0, long + 14.0, 16.0, 5.0, Some(fill), None);
+            p.text(ANSWER, x + 7.0, cy + 4.8, 10.5, true, ink);
+            j += 1;
+        }
 
         let (subs, more) = sub_rows(s);
-        let info = info_lines(s);
+        let info = st.info_lines(s);
         let lines = info + subs.len() + usize::from(more > 0);
-        let mut j = usize::from(has_detail(s));
+        let below = j;
         if s.task_progress().is_some() {
             draw_tasks(p, sx, line_y(j), right, s);
             j += 1;
@@ -1711,14 +1947,14 @@ fn draw_panel(
         if !s.denials.is_empty() {
             draw_denials(p, sx, line_y(j), right, &s.denials, now);
         }
-        if lines > usize::from(has_detail(s)) {
+        if lines > below {
             // Faint guide from the session dot down to its last subagent row.
             let y0 = dot_y + dot_r + 3.0;
             let y1 = top + st.sub_top() + (lines as f32 - 0.5) * SUB_H;
             p.rrect(st.row_x - 0.5, y0, 1.0, y1 - y0, 0.5, Some(p.pal.text.a(0.10)), None);
         }
         for (k, a) in subs.iter().enumerate() {
-            draw_subagent(p, sx, line_y(info + k), right, a, t, &st);
+            draw_subagent(p, (sx, line_y(info + k)), right, a, s, t, &st);
         }
         if more > 0 {
             let cy = line_y(info + subs.len());
@@ -1962,6 +2198,7 @@ mod tests {
         }
         assert_eq!(core.voice_of(Some("s0")), None);
         core.adopt(false);
+        core.cfg.style = Art::Classic;
         let species = core.state.sessions["s0"].critter.as_ref().unwrap().species;
         // Whatever it wears.
         for a in Accessory::ALL {
@@ -1973,6 +2210,10 @@ mod tests {
         assert_eq!(core.voice_of(Some("s0")), None);
         (core.cfg.critter_sounds, core.cfg.critters) = (true, false);
         assert_eq!(core.voice_of(Some("s0")), None);
+        // Animals have voices of their own.
+        (core.cfg.critters, core.cfg.style) = (true, Art::Burrow);
+        core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().animal = Some(Animal::Owl);
+        assert_eq!(core.voice_of(Some("s0")), Some(Animal::Owl.species()));
     }
 
     #[test]
@@ -2050,7 +2291,7 @@ mod tests {
         assert_eq!(of(&core, "s0"), was);
         // The config wins, and dropping it again brings back the repository's own species.
         let other = Species::all().find(|&s| s != was.species && s != of(&core, "s2").species).unwrap();
-        core.cfg.repo_critters.insert("App".into(), other);
+        core.cfg.repo_critters.insert("App".into(), other.into());
         core.adopt(true);
         assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).species), [other; 3]);
         assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).accessory), worn);
@@ -2067,18 +2308,181 @@ mod tests {
             let looks: std::collections::HashSet<Vec<u8>> = Accessory::ALL
                 .into_iter()
                 .map(|accessory| {
-                    s.critter = Some(Critter { repo: String::new(), species, accessory });
+                    s.critter = Some(Critter { repo: String::new(), species, accessory, animal: None });
                     // One session's share of the pill.
                     let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
                     let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
                     let mut p = Painter { pix: &mut pix, scale: 1.0, fonts: &mut fonts, pal };
                     let (x, y) = (w / 2.0, h / 2.0 + CRITTER_LOW);
-                    critters::draw(&mut p, x, y, CRITTER_DOT / 2.0, 0, &s, pal.done, s.since, 0.3, &Scene::default());
+                    critters::draw(&mut p, x, y, CRITTER_DOT / 2.0, 0, &s, pal.done, s.since, 0.3, &Scene { art: Art::Classic, ..Scene::default() });
                     pix.data().to_vec()
                 })
                 .collect();
             assert_eq!(looks.len(), Accessory::ALL.len(), "{} {status:?}", species.name());
         }
+    }
+
+    /// What is drawn of `s` in its share of the pill, as a map from pixel to color.
+    fn portrait(s: &Session, art: Art, fonts: &mut Fonts) -> Vec<[u8; 4]> {
+        let pal = Palette::default();
+        let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
+        let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
+        pix.fill(tiny_skia::Color::from_rgba8(17, 17, 27, 255));
+        let mut p = Painter { pix: &mut pix, scale: 1.0, fonts, pal };
+        let scene = Scene { art, ..Scene::default() };
+        let c = status_color(&pal, s.status);
+        critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, CRITTER_DOT / 2.0, 0, s, c, s.since + 60_000, 0.3, &scene);
+        pix.data().as_chunks::<4>().0.to_vec()
+    }
+
+    fn pixels_apart(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
+        let far = |(x, y): (&[u8; 4], &[u8; 4])| (0..3).any(|k| x[k].abs_diff(y[k]) > 30);
+        a.iter().zip(b).filter(|&p| far(p)).count()
+    }
+
+    #[test]
+    fn animals_and_states_are_told_apart_at_a_glance() {
+        let (mut s, mut fonts) = (session(0), Fonts::load());
+        let wear = |s: &mut Session, animal: Animal| {
+            let species = animal.species();
+            s.critter = Some(Critter { repo: String::new(), species, accessory: Accessory::Plain, animal: Some(animal) });
+        };
+        for art in [Art::Burrow, Art::Tiles] {
+            let cast: Vec<_> = Animal::ALL
+                .into_iter()
+                .map(|animal| {
+                    wear(&mut s, animal);
+                    portrait(&s, art, &mut fonts)
+                })
+                .collect();
+            for i in 0..cast.len() {
+                for j in 0..i {
+                    let n = pixels_apart(&cast[i], &cast[j]);
+                    assert!(n >= 60, "{art:?} {:?} {:?}: {n}", Animal::ALL[i], Animal::ALL[j]);
+                }
+            }
+            for animal in Animal::ALL {
+                wear(&mut s, animal);
+                let states = [(Status::Idle, true), (Status::Working, false), (Status::Done, false), (Status::NeedsInput, false), (Status::Error, false)];
+                let looks = states.map(|(status, seen)| {
+                    (s.status, s.seen) = (status, seen);
+                    portrait(&s, art, &mut fonts)
+                });
+                (s.status, s.seen) = (Status::Working, false);
+                for i in 0..looks.len() {
+                    for j in 0..i {
+                        let n = pixels_apart(&looks[i], &looks[j]);
+                        assert!(n >= 40, "{art:?} {animal:?} {:?} {:?}: {n}", states[i], states[j]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_draws_every_state_everywhere() {
+        let mut core = pill_core(5);
+        core.cfg.critters = true;
+        let all = [Status::Idle, Status::Working, Status::Done, Status::NeedsInput, Status::Error];
+        for (i, status) in all.into_iter().enumerate() {
+            let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
+            (s.status, s.activity) = (status, "Allow? Bash · Run database migration: npm run migrate on staging now".into());
+        }
+        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+            for (layout, large, expanded) in [
+                (Layout::Horizontal, false, false),
+                (Layout::Vertical, false, false),
+                (Layout::Horizontal, true, true),
+            ] {
+                (core.cfg.style, core.cfg.layout, core.cfg.large, core.expanded) = (style, layout, large, expanded);
+                let (w, h) = core.desired_size();
+                for scale in [1.0, 1.25, 2.0] {
+                    assert!(core.render(w, h, scale).is_some());
+                }
+            }
+            core.expanded = false;
+            core.set_bar(true);
+            let (w, h) = core.strip_size(22.0);
+            assert!(core.render_strip(w, h, 2.0, true).is_some());
+            core.set_bar(false);
+        }
+    }
+
+    #[test]
+    fn the_panel_puts_whoever_needs_you_first_and_holds_still_under_the_pointer() {
+        let mut core = pill_core(4);
+        let set = |core: &mut Core, id: &str, status, since: u64| {
+            let s = core.state.sessions.get_mut(id).unwrap();
+            (s.status, s.since) = (status, since);
+        };
+        let now = ipc::now_ms();
+        set(&mut core, "s0", Status::Idle, now);
+        set(&mut core, "s2", Status::NeedsInput, now - 10);
+        set(&mut core, "s3", Status::Error, now - 90);
+        let ids = |core: &Core| core.lineup().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        // The pill keeps its places.
+        assert_eq!(ids(&core), ["s0", "s1", "s2", "s3"]);
+        core.expanded = true;
+        assert_eq!(ids(&core), ["s3", "s2", "s1", "s0"]);
+        core.note_order();
+        core.hover = Some((10.0, 10.0));
+        set(&mut core, "s1", Status::NeedsInput, now - 500);
+        core.note_order();
+        assert_eq!(ids(&core), ["s3", "s2", "s1", "s0"]);
+        assert_eq!(hit_id(&core, 50.0, (PANEL_PAD + 5.0) as f64), Some("s3".into()));
+        core.hover = None;
+        assert_eq!(ids(&core), ["s1", "s3", "s2", "s0"]);
+    }
+
+    #[test]
+    fn questions_wrap_and_idle_sessions_fold() {
+        let mut core = pill_core(2);
+        core.expanded = true;
+        core.cfg.critters = true;
+        let plain = core.desired_size().1 as f32;
+        core.state.sessions.get_mut("s1").unwrap().status = Status::Idle;
+        assert_eq!(core.desired_size().1 as f32, plain - CRITTER_ROW_H + FOLDED_H);
+        let folded = core.desired_size().1 as f32;
+        let s = core.state.sessions.get_mut("s0").unwrap();
+        (s.status, s.title) = (Status::NeedsInput, Some("Add rate limiting".into()));
+        s.activity = "Allow? Bash · Run database migration: npm run migrate on the staging database".into();
+        let st = core.style();
+        let lines = st.asks["s0"].len();
+        assert!(lines >= 2 && st.asks["s0"].iter().all(|l| !l.ends_with('…')));
+        let grown = core.desired_size().1 as f32 - folded;
+        assert_eq!(grown, st.sub_top() + (lines + 1) as f32 * SUB_H + SUB_PAD - CRITTER_ROW_H);
+        // Nothing to answer about one that failed.
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Error;
+        assert_eq!(core.desired_size().1 as f32, folded + grown - SUB_H);
+    }
+
+    #[test]
+    fn animals_dress_up_only_among_their_own() {
+        let mut core = pill_core(3);
+        core.cfg.critters = true;
+        for (id, animal) in [("s0", Animal::Fox), ("s1", Animal::Fox), ("s2", Animal::Owl)] {
+            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Crown, animal: Some(animal) };
+            core.state.sessions.get_mut(id).unwrap().critter = Some(critter);
+        }
+        let worn = |core: &Core| core.cast().iter().map(|s| s.critter.as_ref().unwrap().accessory).collect::<Vec<_>>();
+        assert_eq!(worn(&core), [Accessory::Crown, Accessory::Crown, Accessory::Plain]);
+        core.cfg.style = Art::Classic;
+        assert_eq!(worn(&core), [Accessory::Crown; 3]);
+    }
+
+    #[test]
+    fn borders_tell_failures_and_usage_from_questions() {
+        let pal = Palette::default();
+        let mut a = session(0);
+        let mut b = session(1);
+        a.status = Status::NeedsInput;
+        assert_eq!(urgent_color(&pal, &[a.clone(), b.clone()]), pal.attention);
+        // The color of the one the label names.
+        b.status = Status::Error;
+        let name = most_urgent([&a, &b]).unwrap().project();
+        assert_eq!((name, urgent_color(&pal, &[a, b])), ("p1".into(), pal.error));
+        let lv = LimitView { levels: true, ..LimitView::default() };
+        assert_eq!([50.0, 94.0, 95.0].map(|pct| lv.ring_color(&pal, pct)), [pal.usage, pal.usage, pal.error]);
     }
 
     #[test]

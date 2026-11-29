@@ -2,6 +2,8 @@
 //! sessions of one species apart, and status decides color, fill and pose, so the meaning reads
 //! the same as with plain dots.
 
+use crate::animals::Animal;
+use crate::config::Art;
 use crate::pet::Mood;
 use crate::render::{Painter, Rgba};
 use crate::state::{Exit, Session, Status};
@@ -81,6 +83,11 @@ impl Species {
 
     pub fn name(self) -> &'static str {
         CAST[self.0 as usize].0
+    }
+
+    /// Hard to tell from another species at its size in the pill.
+    pub(crate) fn has_twin(self) -> bool {
+        !["blob", "honey", "seed", "phantom", "radish", "star", "hare", "lynx", "ghost", "cat"].contains(&self.name())
     }
 
     pub(crate) fn body(self) -> (Base, Topper) {
@@ -173,6 +180,9 @@ pub struct Critter {
     pub species: Species,
     #[serde(default)]
     pub accessory: Accessory,
+    /// What it is in the burrow and tile styles; older state files have none.
+    #[serde(default)]
+    pub animal: Option<Animal>,
 }
 
 /// A number that stays the same for a name, to pick things by.
@@ -181,6 +191,16 @@ pub fn seed(name: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
     h.finish()
+}
+
+impl Session {
+    /// Its animal, or one to stand in until it has one.
+    pub(crate) fn animal(&self) -> Animal {
+        match &self.critter {
+            Some(c) => c.animal.unwrap_or_else(|| Animal::of(c.species)),
+            None => Animal::ALL[(seed(&self.id) % Animal::ALL.len() as u64) as usize],
+        }
+    }
 }
 
 /// Stand in until a session has its critter: one by its id.
@@ -301,29 +321,37 @@ pub enum Say {
 /// A critter's stance in one frame. Offsets in radii.
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
-    dx: f32,
-    dy: f32,
-    sx: f32,
-    sy: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub sx: f32,
+    pub sy: f32,
     pub eyes: Eyes,
     pub gaze: (f32, f32),
     pub mouth: Mouth,
     pub say: Option<Say>,
 }
 
+impl Pose {
+    /// Standing still, for one on its way out.
+    pub(crate) fn still(eyes: Eyes) -> Pose {
+        Pose { dx: 0.0, dy: 0.0, sx: 1.0, sy: 1.0, eyes, gaze: (0.0, 0.0), mouth: Mouth::Flat, say: None }
+    }
+}
+
 /// What else is going on that critters look at: positions in logical px.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
+    pub art: Art,
     pub pointer: Option<(f32, f32)>,
     /// Something just happened to this session (by index), here.
     pub news: Option<(usize, f32, f32)>,
 }
 
-const EGG_SECS: f32 = 1.1;
+pub(crate) const EGG_SECS: f32 = 1.1;
 /// Movements start this late, so a backend waking up from a slow tick still shows them whole.
-const LATE: f32 = 0.15;
+pub(crate) const LATE: f32 = 0.15;
 
-fn secs(since: u64, now: u64) -> f32 {
+pub(crate) fn secs(since: u64, now: u64) -> f32 {
     now.saturating_sub(since) as f32 / 1000.0
 }
 
@@ -333,7 +361,7 @@ pub fn lively(s: &Session, now: u64) -> bool {
 }
 
 /// How long a critter takes to leave, until its place has closed up.
-const LEAVE_SECS: f32 = LATE + 1.0;
+pub(crate) const LEAVE_SECS: f32 = LATE + 1.0;
 /// When, after `LATE`, a leaving critter jumps and goes up in a puff, and its place starts closing.
 const JUMP_AT: f32 = 0.22;
 const PUFF_AT: f32 = 0.5;
@@ -372,12 +400,12 @@ fn phase(id: &str) -> f32 {
     id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) as f32 % 89.0 / 89.0
 }
 
-fn spring(t: f32) -> f32 {
+pub(crate) fn spring(t: f32) -> f32 {
     if t <= 0.0 { 0.0 } else { 1.0 - (-7.0 * t).exp() * (13.0 * t).cos() }
 }
 
 /// Two quick bumps every 2.6 s, then quiet: 0 to 1.
-fn knock(e: f32) -> f32 {
+pub(crate) fn knock(e: f32) -> f32 {
     let u = e % 2.6;
     let bump = |at: f32| {
         let x = (u - at) / 0.18;
@@ -470,7 +498,7 @@ pub fn pose(s: &Session, now: u64, t: f32) -> Pose {
 }
 
 /// Look at the pointer, else at whoever just had something happen.
-fn look(pose: &mut Pose, i: usize, cx: f32, cy: f32, scene: &Scene, asking: bool) {
+pub(crate) fn look(pose: &mut Pose, i: usize, cx: f32, cy: f32, scene: &Scene, asking: bool) {
     let mut towards = |x: f32, y: f32| {
         let (dx, dy) = (x - cx, y - cy);
         let d = dx.hypot(dy).max(8.0);
@@ -485,19 +513,19 @@ fn look(pose: &mut Pose, i: usize, cx: f32, cy: f32, scene: &Scene, asking: bool
 }
 
 /// `c` laid over `bg` at `a`, as one opaque color, so overlapping parts do not show through.
-fn over(bg: Rgba, c: Rgba, a: f32) -> Rgba {
+pub(crate) fn over(bg: Rgba, c: Rgba, a: f32) -> Rgba {
     let m = |b: u8, f: u8| (b as f32 + (f as f32 - b as f32) * a).round() as u8;
     Rgba(m(bg.0, c.0), m(bg.1, c.1), m(bg.2, c.2), c.3)
 }
 
 /// Unit space to the canvas for one critter: squashed against the ground, belly swelling out.
-struct Place {
-    cx: f32,
-    cy: f32,
-    r: f32,
-    sx: f32,
-    sy: f32,
-    belly: f32,
+pub(crate) struct Place {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub belly: f32,
 }
 
 const GROUND: f32 = 0.92;
@@ -663,6 +691,11 @@ fn draw_egg(p: &mut Painter, cx: f32, cy: f32, r: f32, age: f32) {
 /// Draw session `i`'s critter around (`cx`, `cy`) with body radius `r`, in its status color `c`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
+    match scene.art {
+        Art::Classic => {}
+        Art::Burrow => return crate::burrow::draw(p, cx, cy, r, i, s, now, t, scene),
+        Art::Tiles => return crate::tiles::draw(p, cx, cy, r, i, s, now, t, scene),
+    }
     if let Some(exit) = s.left {
         match exit.dismissed {
             true => draw_hiding(p, cx, cy, r, s, c, exit.at, now, t),
@@ -773,23 +806,24 @@ fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, po
     let quiet = s.status == Status::Working && s.quiet_since.is_some();
     // Filled once it is the user's turn, hollow otherwise, as with plain dots.
     let (skin, ink, solid) = match s.status {
-        Status::Working => (over(bg, c, if quiet { 0.12 } else { 0.22 }), over(bg, p.pal.text, if quiet { 0.5 } else { 0.95 }), false),
+        Status::Working => (over(bg, c, if quiet { 0.15 } else { 0.4 }), over(bg, p.pal.text, if quiet { 0.5 } else { 0.95 }), false),
         Status::Idle => (over(bg, c, 0.2), p.pal.subtle, false),
         Status::Done if s.seen => (over(bg, c, 0.6), bg, true),
         _ => (c, bg, true),
     };
     let edge = match s.status {
-        Status::Working => over(bg, c, if quiet { 0.3 } else { 0.42 }),
+        Status::Working => over(bg, c, if quiet { 0.35 } else { 0.8 }),
         Status::Idle => over(bg, c, 0.9),
         _ => skin,
     };
+    let wool = cloth(solid);
     let Some(path) = pl.poly(&outline(base), true) else { return };
     if solid && !s.seen {
         p.stroke_shape(&path, r * 0.5, c.a(0.18));
     }
     match accessory {
-        Accessory::Cape => draw_cape(p, &pl, solid),
-        Accessory::Balloon => draw_balloon(p, &pl, base, solid),
+        Accessory::Cape => draw_cape(p, &pl, wool),
+        Accessory::Balloon => draw_balloon(p, &pl, base, wool),
         _ => {}
     }
     if r >= 9.0 && !matches!(base, Base::Heart | Base::Ghost | Base::Star) {
@@ -815,7 +849,7 @@ fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, po
             let (piece, speed) = match () {
                 _ if quiet => (c.a(0.5), 0.3),
                 _ if s.awaiting_background() => (c, 0.6),
-                _ => (c, 1.0),
+                _ => (over(c, p.pal.text, 0.75), 1.0),
             };
             let offset = -(t * 0.7 * speed).fract() * len;
             p.stroke_dash(&path, w, len * 0.3, len * 0.7, offset, piece);
@@ -827,8 +861,8 @@ fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, po
     let face_y = fy - push * full;
     let (fx, fy) = pl.at(0.0, face_y);
     match accessory {
-        Accessory::Scarf => draw_scarf(p, &pl, base, solid),
-        Accessory::Headband => draw_headband(p, &pl, base, face_y, solid),
+        Accessory::Scarf => draw_scarf(p, &pl, base, wool),
+        Accessory::Headband => draw_headband(p, &pl, base, face_y, wool),
         _ => {}
     }
     draw_eyes(p, fx, fy, r, gap, pose, accessory == Accessory::Eyepatch, ink);
@@ -836,13 +870,13 @@ fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, po
         draw_mouth(p, fx, fy + r * 0.38, r, pose.mouth, ink);
     }
     match accessory {
-        Accessory::Bow => draw_bow(p, &pl, base, solid),
+        Accessory::Bow => draw_bow(p, &pl, base, wool),
         Accessory::Glasses => draw_glasses(p, fx, fy, r, gap, ink),
-        Accessory::TopHat => draw_top_hat(p, &pl, base, solid),
-        Accessory::Headphones => draw_headphones(p, &pl, base, face_y, solid),
-        Accessory::Eyepatch => draw_eyepatch(p, &pl, base, face_y, gap, solid),
-        Accessory::Flower => draw_flower(p, &pl, base, skin, solid),
-        Accessory::Crown => draw_crown(p, &pl, base, solid),
+        Accessory::TopHat => draw_top_hat(p, &pl, base, wool),
+        Accessory::Headphones => draw_headphones(p, &pl, base, face_y, wool),
+        Accessory::Eyepatch => draw_eyepatch(p, &pl, base, face_y, gap, wool),
+        Accessory::Flower => draw_flower(p, &pl, base, skin, wool),
+        Accessory::Crown => draw_crown(p, &pl, base, wool),
         Accessory::Plain | Accessory::Scarf | Accessory::Balloon | Accessory::Cape | Accessory::Headband => {}
     }
 }
@@ -852,7 +886,7 @@ fn cloth(solid: bool) -> Rgba {
     if solid { Rgba::hex(0x1e66f5) } else { Rgba::hex(0x89b4fa) }
 }
 
-fn draw_scarf(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+pub(crate) fn draw_scarf(p: &mut Painter, pl: &Place, base: Base, c: Rgba) {
     // Height on the body, and half the body's width there.
     let (y, w) = match base {
         Base::Round => (0.6, 0.68),
@@ -863,27 +897,25 @@ fn draw_scarf(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
         Base::Ghost => (0.5, 0.86),
         Base::Wide => (0.52, 0.8),
     };
-    let c = cloth(solid);
     let band: Vec<(f32, f32)> = (-4..=4).map(|i| i as f32 / 4.0).map(|u| (u * w, y + 0.08 * (1.0 - u * u))).collect();
     stroke(p, pl.poly(&band, false), pl.r * 0.2, c);
     stroke(p, pl.poly(&[(w * 0.55, y + 0.05), (w * 0.72, y + 0.36)], false), pl.r * 0.2, c);
 }
 
-fn draw_bow(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+pub(crate) fn draw_bow(p: &mut Painter, pl: &Place, base: Base, c: Rgba) {
     let (x, y) = match base {
         Base::Star => (0.68, -0.36),
         Base::Drop => (0.32, -0.42),
         Base::Wide => (0.56, -0.62),
         _ => (0.54, -0.68),
     };
-    let c = cloth(solid);
     for d in [-1.0f32, 1.0] {
         fill(p, pl.poly(&[(x, y), (x + 0.42 * d, y - 0.3), (x + 0.42 * d, y + 0.3)], true), c);
     }
     fill(p, pl.oval(x, y, 0.15, 0.15), c);
 }
 
-fn draw_glasses(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, c: Rgba) {
+pub(crate) fn draw_glasses(p: &mut Painter, x: f32, y: f32, r: f32, gap: f32, c: Rgba) {
     let w = (r * 0.1).max(0.8);
     let rim = r * (gap - 0.04).min(0.32);
     for d in [-1.0, 1.0] {
@@ -916,25 +948,23 @@ fn hat_seat(base: Base) -> (f32, f32) {
     }
 }
 
-fn draw_top_hat(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+pub(crate) fn draw_top_hat(p: &mut Painter, pl: &Place, base: Base, c: Rgba) {
     let (y, w) = hat_seat(base);
-    let c = cloth(solid);
     let top = y - 0.66;
     fill(p, pl.poly(&[(-w * 0.72, y), (-w * 0.82, top), (w * 0.82, top), (w * 0.72, y)], true), c);
     stroke(p, pl.poly(&[(-w * 1.3, y), (w * 1.3, y)], false), pl.r * 0.2, c);
 }
 
-fn draw_crown(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
+pub(crate) fn draw_crown(p: &mut Painter, pl: &Place, base: Base, c: Rgba) {
     let (y, w) = hat_seat(base);
     let (y, top) = (y + 0.08, y - 0.58);
     let dip = y - 0.26;
     let pts =
         [(-w, y), (-w * 1.25, top), (-w * 0.5, dip), (0.0, top), (w * 0.5, dip), (w * 1.25, top), (w, y)];
-    fill(p, pl.poly(&pts, true), cloth(solid));
+    fill(p, pl.poly(&pts, true), c);
 }
 
-fn draw_headphones(p: &mut Painter, pl: &Place, base: Base, face_y: f32, solid: bool) {
-    let c = cloth(solid);
+pub(crate) fn draw_headphones(p: &mut Painter, pl: &Place, base: Base, face_y: f32, c: Rgba) {
     let w = half_width(base, face_y).max(0.6) + 0.04;
     let top = head_top(base) - 0.1;
     let band: Vec<(f32, f32)> = (0..=16)
@@ -947,15 +977,13 @@ fn draw_headphones(p: &mut Painter, pl: &Place, base: Base, face_y: f32, solid: 
     }
 }
 
-fn draw_balloon(p: &mut Painter, pl: &Place, base: Base, solid: bool) {
-    let c = cloth(solid);
+pub(crate) fn draw_balloon(p: &mut Painter, pl: &Place, base: Base, c: Rgba) {
     let hand = (-half_width(base, 0.3) + 0.06, 0.3);
     stroke(p, pl.poly(&[hand, (-1.1, -0.1), (-1.06, -0.7)], false), (pl.r * 0.09).max(0.8), c);
     fill(p, pl.oval(-1.06, -0.96, 0.33, 0.4), c);
 }
 
-fn draw_eyepatch(p: &mut Painter, pl: &Place, base: Base, face_y: f32, gap: f32, solid: bool) {
-    let c = cloth(solid);
+pub(crate) fn draw_eyepatch(p: &mut Painter, pl: &Place, base: Base, face_y: f32, gap: f32, c: Rgba) {
     // The strap clears the left eye, however wide open.
     let (up, down) = ((face_y - 0.6).max(head_top(base) + 0.14), face_y + 0.06);
     let strap = [(-half_width(base, up) + 0.05, up), (gap, face_y - 0.16), (half_width(base, down) - 0.05, down)];
@@ -963,12 +991,12 @@ fn draw_eyepatch(p: &mut Painter, pl: &Place, base: Base, face_y: f32, gap: f32,
     fill(p, pl.oval(gap, face_y, 0.29, 0.32), c);
 }
 
-fn draw_cape(p: &mut Painter, pl: &Place, solid: bool) {
+pub(crate) fn draw_cape(p: &mut Painter, pl: &Place, c: Rgba) {
     let cape = [(-0.5, -0.4), (0.5, -0.4), (0.95, 0.1), (1.28, 0.98), (0.0, 0.86), (-1.28, 0.98), (-0.95, 0.1)];
-    fill(p, pl.poly(&cape, true), cloth(solid));
+    fill(p, pl.poly(&cape, true), c);
 }
 
-fn draw_flower(p: &mut Painter, pl: &Place, base: Base, skin: Rgba, solid: bool) {
+pub(crate) fn draw_flower(p: &mut Painter, pl: &Place, base: Base, skin: Rgba, c: Rgba) {
     // On the other side than the bow.
     let (x, y) = match base {
         Base::Star => (-0.62, -0.5),
@@ -976,15 +1004,13 @@ fn draw_flower(p: &mut Painter, pl: &Place, base: Base, skin: Rgba, solid: bool)
         Base::Wide => (-0.64, -0.68),
         _ => (-0.6, -0.74),
     };
-    let c = cloth(solid);
     for a in (0..5).map(|i| i as f32 / 5.0 * TAU) {
         fill(p, pl.oval(x + a.sin() * 0.25, y - a.cos() * 0.25, 0.19, 0.19), c);
     }
     fill(p, pl.oval(x, y, 0.14, 0.14), skin);
 }
 
-fn draw_headband(p: &mut Painter, pl: &Place, base: Base, face_y: f32, solid: bool) {
-    let c = cloth(solid);
+pub(crate) fn draw_headband(p: &mut Painter, pl: &Place, base: Base, face_y: f32, c: Rgba) {
     let y = (face_y - 0.48).max(head_top(base) + 0.2);
     let w = half_width(base, y).max(0.3) - 0.04;
     let band: Vec<(f32, f32)> = (-4..=4).map(|i| i as f32 / 4.0).map(|u| (u * w, y - 0.05 * (1.0 - u * u))).collect();
