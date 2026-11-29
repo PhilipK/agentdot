@@ -15,6 +15,66 @@ pub fn focus(origin: Origin) {
     });
 }
 
+/// Type `text` into the session's terminal and press Enter, raising the terminal as `focus` does.
+/// Fails right away, before anything moves, when there is no terminal to type into.
+pub fn send(origin: Origin, text: String) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    {
+        let hwnd = imp::window_for(&origin).ok_or("no terminal window for this session")?;
+        if imp::is_claude_app(hwnd) {
+            return Err("can't type into the Claude app");
+        }
+        let target = hwnd as usize;
+        std::thread::spawn(move || {
+            if let Err(e) = imp::activate(&origin).and_then(|_| imp::type_into(target, &text)) {
+                eprintln!("agentimals: message not sent: {e}");
+            }
+        });
+        Ok(())
+    }
+    #[cfg(unix)]
+    {
+        let tmux = origin.tmux.is_some() && origin.tmux_pane.is_some();
+        let kitty = origin.kitty_listen_on.is_some() && origin.kitty_window_id.is_some();
+        if !tmux && !kitty {
+            return Err("can only type into tmux and kitty");
+        }
+        std::thread::spawn(move || {
+            // Into the pane or window itself, so it lands even if raising the window fails.
+            let sent = if tmux { tmux::send(&origin, &text) } else { kitty_send(&origin, &text) };
+            if !sent {
+                eprintln!("agentimals: message not sent");
+            }
+            let target = select_tab(&origin);
+            if let Err(e) = imp::activate(&target) {
+                eprintln!("agentimals: focus failed: {e}");
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Type `text` and Enter into the session's kitty window through remote control.
+#[cfg(unix)]
+fn kitty_send(origin: &Origin, text: &str) -> bool {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (Some(to), Some(id)) = (&origin.kitty_listen_on, &origin.kitty_window_id) else { return false };
+    let matcher = format!("id:{id}");
+    bins("kitty").into_iter().any(|bin| {
+        // With --stdin kitty sends the text as is, without reading escapes in it.
+        let child = std::process::Command::new(bin)
+            .args(["@", "--to", to, "send-text", "--match", &matcher, "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { return false };
+        let wrote = child.stdin.take().is_some_and(|mut i| i.write_all(format!("{text}\r").as_bytes()).is_ok());
+        child.wait().is_ok_and(|s| s.success()) && wrote
+    })
+}
+
 #[cfg(windows)]
 fn select_tab(origin: &Origin) -> Origin {
     origin.clone()
@@ -224,6 +284,14 @@ mod tmux {
         picked.map(|(c, _)| c)
     }
 
+    /// Type `text` into the session's pane, then Enter.
+    pub fn send(origin: &Origin, text: &str) -> bool {
+        let (Some(tmux), Some(pane)) = (&origin.tmux, &origin.tmux_pane) else { return false };
+        let Some(socket) = socket(tmux) else { return false };
+        run(socket, &["send-keys", "-t", pane, "-l", "--", text]).is_some()
+            && run(socket, &["send-keys", "-t", pane, "Enter"]).is_some()
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -379,8 +447,12 @@ mod imp {
     use crate::state::Origin;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VK_RETURN,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+        BringWindowToTop, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow,
+        GetWindowThreadProcessId,
         IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
@@ -406,16 +478,63 @@ mod imp {
         1
     }
 
-    /// Raise the top level window of the nearest ancestor (Windows Terminal, VS Code, ...),
-    /// falling back to the console window the hook saw. Picks the window, not the tab.
-    pub fn activate(origin: &Origin) -> Result<(), String> {
+    /// The top level window of the nearest ancestor (Windows Terminal, VS Code, ...), falling
+    /// back to the console window the hook saw.
+    pub fn window_for(origin: &Origin) -> Option<HWND> {
         let mut s = Search { pids: &origin.ancestors, best: None };
         unsafe { EnumWindows(Some(each), &mut s as *mut Search as LPARAM) };
-        let hwnd = s
-            .best
-            .map(|(_, h)| h)
-            .or_else(|| origin.console_window.map(|h| h as usize as HWND))
-            .ok_or("no window for session")?;
+        s.best.map(|(_, h)| h).or_else(|| {
+            // Under Windows Terminal the console window is a hidden pseudo console window owned
+            // by the terminal's own window; that one is what comes to the front.
+            origin.console_window.map(|h| {
+                let h = h as usize as HWND;
+                let root = unsafe { GetAncestor(h, GA_ROOTOWNER) };
+                if root.is_null() { h } else { root }
+            })
+        })
+    }
+
+    /// The window belongs to the Claude desktop app, whose sessions have no terminal: typing
+    /// there would land in whatever chat it shows.
+    pub fn is_claude_app(hwnd: HWND) -> bool {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        crate::proc::name_of(pid).is_some_and(|n| crate::proc::is_named(&n, "claude"))
+    }
+
+    /// Wait for `target` (an HWND) to come to the front, then type `text` and Enter into it.
+    /// Types nothing when another window holds the foreground, so keys never go astray.
+    pub fn type_into(target: usize, text: &str) -> Result<(), String> {
+        let hwnd = target as HWND;
+        let start = std::time::Instant::now();
+        while unsafe { GetForegroundWindow() } != hwnd {
+            if start.elapsed() > std::time::Duration::from_secs(1) {
+                return Err("the terminal did not come to the front".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let mut keys: Vec<INPUT> = Vec::new();
+        for unit in text.encode_utf16() {
+            for up in [false, true] {
+                keys.push(key(0, unit, KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 }));
+            }
+        }
+        keys.push(key(VK_RETURN, 0, 0));
+        keys.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
+        let sent = unsafe { SendInput(keys.len() as u32, keys.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize == keys.len() { Ok(()) } else { Err("SendInput was blocked".into()) }
+    }
+
+    fn key(vk: u16, scan: u16, flags: u32) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        }
+    }
+
+    /// Raise the session's window (see `window_for`). Picks the window, not the tab.
+    pub fn activate(origin: &Origin) -> Result<(), String> {
+        let hwnd = window_for(origin).ok_or("no window for session")?;
         unsafe {
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);

@@ -11,6 +11,12 @@ pub fn chain_from(pid: u32, max: usize) -> Vec<(u32, String)> {
     imp::chain_from(pid, max)
 }
 
+/// The exe name of a running process.
+#[cfg(windows)]
+pub fn name_of(pid: u32) -> Option<String> {
+    imp::table().remove(&pid).map(|(_, name)| name)
+}
+
 /// True while a process with this pid exists.
 pub fn alive(pid: u32) -> bool {
     imp::alive(pid)
@@ -117,7 +123,7 @@ mod imp {
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     /// pid -> (parent pid, exe name) for every process.
-    fn table() -> HashMap<u32, (u32, String)> {
+    pub(super) fn table() -> HashMap<u32, (u32, String)> {
         let mut map = HashMap::new();
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

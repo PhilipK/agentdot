@@ -28,6 +28,15 @@ const FOOT_H: f32 = 22.0;
 /// Settings cog: its center's distance from the panel's right edge, and the click target size.
 const COG_X: f32 = 17.0;
 const COG_HIT: f32 = 24.0;
+/// Room the speech bubble takes beside a hovered row's time, and its click target size.
+const BUBBLE_ROOM: f32 = 20.0;
+const BUBBLE_HIT: f32 = 22.0;
+
+/// Center of the speech bubble of the row whose block starts at `top`, at the right end of the
+/// row's first line.
+fn bubble_at(panel_w: f32, top: f32, lead: f32) -> (f32, f32) {
+    (panel_w - 12.0 - 7.0, top + lead + 12.0)
+}
 /// Clock icon in front of the countdown.
 const CLOCK: f32 = 9.0;
 const LABEL_SIZE: f32 = 11.5;
@@ -237,6 +246,8 @@ fn info_lines(s: &Session) -> usize {
 enum Target {
     /// A session by id: its dot in the pill, its block in the panel.
     Session(String),
+    /// The speech bubble on a hovered panel row: write the session a message.
+    Message(String),
     /// The cog in the panel footer.
     Settings,
 }
@@ -337,6 +348,8 @@ pub struct Core {
     dirty: bool,
     /// The settings window started from the cog, so a second click does not open another.
     settings: Option<std::process::Child>,
+    /// The message window, while open.
+    message: Option<std::process::Child>,
     /// macOS menu bar mode: the collapsed dots live in a status item strip (`render_strip`),
     /// the backend window only carries the panel.
     bar: bool,
@@ -360,6 +373,19 @@ struct Press {
     /// The point of the window held under the pointer, window logical px.
     grab: (f64, f64),
     dragging: bool,
+}
+
+/// Run this binary again with `args`, as a window of its own (settings, message).
+fn spawn_self(args: &[&str]) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn()
 }
 
 fn config_mtime() -> Option<std::time::SystemTime> {
@@ -404,6 +430,7 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            message: None,
             bar: false,
             hover_strip: false,
             watch_config: true,
@@ -437,6 +464,7 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            message: None,
             bar: false,
             hover_strip: false,
             watch_config: false,
@@ -723,6 +751,7 @@ impl Core {
                 }
             }
             Request::Reload => self.reload(),
+            Request::Send { session, text } => self.send(&session, text),
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
@@ -822,7 +851,14 @@ impl Core {
                 let h = st.session_h(s);
                 if y >= top && y < top + h {
                     // One on its way out cannot be clicked any more.
-                    return s.left.is_none().then(|| Target::Session(s.id.clone()));
+                    if s.left.is_some() {
+                        return None;
+                    }
+                    let (bx, by) = bubble_at(st.panel_w, top, st.lead());
+                    if (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
+                        return Some(Target::Message(s.id.clone()));
+                    }
+                    return Some(Target::Session(s.id.clone()));
                 }
                 top += h;
             }
@@ -848,21 +884,40 @@ impl Core {
             && matches!(child.try_wait(), Ok(None)) {
                 return;
             }
-        let Ok(exe) = std::env::current_exe() else { return };
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg("settings")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
-            cmd.creation_flags(0x0800_0000);
-        }
-        match cmd.spawn() {
+        match spawn_self(&["settings"]) {
             Ok(child) => self.settings = Some(child),
             Err(e) => eprintln!("agentimals: could not open settings: {e}"),
         }
+    }
+
+    /// Open the message window for a session, closing one still open for another.
+    fn open_message(&mut self, id: &str) {
+        // Demo cores (tests, screenshots) start no windows.
+        if !self.watch_config {
+            return;
+        }
+        if let Some(mut child) = self.message.take()
+            && matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+            }
+        match spawn_self(&["message", id]) {
+            Ok(child) => self.message = Some(child),
+            Err(e) => eprintln!("agentimals: could not open the message window: {e}"),
+        }
+    }
+
+    /// Type a message into a session's terminal, raising it.
+    fn send(&mut self, id: &str, text: String) {
+        let Some(s) = self.state.sessions.get_mut(id) else {
+            self.flash = Some((Instant::now(), "session is gone"));
+            self.dirty = true;
+            return;
+        };
+        s.mark_seen();
+        if let Err(why) = focus::send(s.origin.clone(), text) {
+            self.flash = Some((Instant::now(), why));
+        }
+        self.changed();
     }
 
     /// Focus the session that most needs the user: questions first, then finished turns.
@@ -997,6 +1052,11 @@ impl Core {
         let Some((x, y)) = self.hover else { return };
         let id = match self.hit(x, y) {
             Some(Target::Session(id)) => id,
+            Some(Target::Message(id)) if button == Button::Left => {
+                self.open_message(&id);
+                return;
+            }
+            Some(Target::Message(id)) => id,
             Some(Target::Settings) => {
                 if button == Button::Left {
                     self.open_settings();
@@ -1603,7 +1663,9 @@ fn draw_panel(
         let top = next;
         let block = st.session_h(s);
         next += block;
-        if hit == Some(&Target::Session(s.id.clone())) {
+        let on_bubble = hit == Some(&Target::Message(s.id.clone()));
+        let hovered = on_bubble || hit == Some(&Target::Session(s.id.clone()));
+        if hovered {
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
         let dot_y = top + st.row_y() * critters::room(s, now);
@@ -1634,10 +1696,18 @@ fn draw_panel(
         let right = w - 12.0;
         let (l1, l2) = (top + st.lead() + 16.0, top + st.lead() + 30.5);
         let time = ago(now.saturating_sub(s.since));
+        // A hovered row offers a message bubble at the end of its first line.
+        let time_right = if hovered && s.left.is_none() {
+            let (bx, by) = bubble_at(w, top, st.lead());
+            draw_bubble(p, bx, by, on_bubble);
+            right - BUBBLE_ROOM
+        } else {
+            right
+        };
         let tw = p.fonts.measure(&time, 10.5, false);
-        p.text(&time, right - tw, l1, 10.5, false, p.pal.faint);
+        p.text(&time, time_right - tw, l1, 10.5, false, p.pal.faint);
 
-        let avail = right - tw - 8.0 - x;
+        let avail = time_right - tw - 8.0 - x;
         let project = s.project();
         let name = p.fonts.fit(&project, 12.5, true, avail);
         let used = p.text(&name, x, l1, 12.5, true, p.pal.text);
@@ -1722,6 +1792,29 @@ fn draw_panel(
     p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
     draw_limit_row(p, w - COG_HIT, foot, lv);
     draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
+}
+
+/// The message button: a speech bubble with three dots, brighter with a soft backdrop on hover.
+fn draw_bubble(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
+    if hover {
+        p.circle(cx, cy, 10.0, p.pal.text.a(0.10));
+    }
+    let c = if hover { p.pal.text } else { p.pal.subtle };
+    let (bw, bh) = (13.0, 9.5);
+    let (x, y) = (cx - bw / 2.0, cy - bh / 2.0 - 1.0);
+    p.rrect(x, y, bw, bh, 3.5, Some(c), None);
+    // The tail, under the bubble's left side.
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x + 2.5, y + bh - 0.5);
+    pb.line_to(x + 2.5, y + bh + 3.0);
+    pb.line_to(x + 6.5, y + bh - 0.5);
+    pb.close();
+    if let Some(path) = pb.finish() {
+        p.fill_shape(&path, c);
+    }
+    for k in -1..=1 {
+        p.circle(cx + k as f32 * 3.2, y + bh / 2.0, 0.95, p.pal.background);
+    }
 }
 
 /// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
@@ -1961,6 +2054,33 @@ mod tests {
         assert_eq!(core.voice_of(Some("s0")), None);
         (core.cfg.critter_sounds, core.cfg.critters) = (true, false);
         assert_eq!(core.voice_of(Some("s0")), None);
+    }
+
+    #[test]
+    fn the_bubble_on_a_row_writes_that_session_a_message() {
+        for critters in [false, true] {
+            let mut core = pill_core(3);
+            core.expanded = true;
+            core.cfg.critters = critters;
+            let st = core.style();
+            let mut top = PANEL_PAD;
+            for s in core.lineup().sessions {
+                let (bx, by) = bubble_at(st.panel_w, top, st.lead());
+                assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Message(s.id.clone())));
+                // The rest of the row still jumps.
+                assert_eq!(hit_id(&core, st.row_x as f64, (top + st.session_h(s) / 2.0) as f64), Some(s.id.clone()));
+                top += st.session_h(s);
+            }
+        }
+        // Clicking it starts the message window, not a jump; a demo core opens nothing.
+        let mut core = pill_core(1);
+        core.expanded = true;
+        let st = core.style();
+        let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+        core.pointer_enter(bx as f64, by as f64);
+        core.click(Button::Left);
+        assert!(core.message.is_none());
+        assert!(!core.state.sessions["s0"].seen);
     }
 
     #[test]

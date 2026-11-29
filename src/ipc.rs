@@ -27,6 +27,9 @@ pub enum Request {
     Context { session: String, used: u8 },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
+    /// Type `text` into a session's terminal and press Enter (from the message window or
+    /// `agentimals message`).
+    Send { session: String, text: String },
     /// Stop the daemon.
     Quit,
 }

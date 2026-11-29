@@ -5,6 +5,7 @@ pub mod focus;
 pub mod install;
 pub mod ipc;
 pub mod limits;
+mod message_window;
 pub mod migrate;
 pub mod overlay;
 pub mod pet;
@@ -29,6 +30,15 @@ mod ui_windows;
 pub fn run_settings() -> Result<(), String> {
     migrate::run();
     settings_window::run()
+}
+
+/// `agentimals message <session> [text]`: send `text` to the session, or open a small window to
+/// type it in (also the speech bubble on a panel row).
+pub fn run_message(session: &str, text: Option<String>) -> Result<(), String> {
+    match text {
+        Some(text) => message_window::send(session, &text),
+        None => message_window::run(session),
+    }
 }
 
 /// Run the overlay on this platform's backend.

@@ -111,6 +111,14 @@ Hover the pill to expand it: project and time in that state, the session's title
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
+A hovered row also shows a speech bubble next to its time. Click it to write that session a
+message: a small window opens, and Enter types the message into the session's terminal and
+presses Enter there, raising the terminal as a jump does (Esc cancels, Ctrl+V pastes). On Windows
+agentimals types only once the session's terminal window is in front, so the keys never land
+anywhere else, and it refuses sessions in the Claude desktop app, which have no terminal. On Linux
+and macOS it types into the session's tmux pane or kitty window (kitty needs remote control, see
+below); other terminals there are not supported yet.
+
 Drag the pill (or the open panel) to put the agentimals anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
 it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
@@ -313,6 +321,7 @@ agentimals jump       # focus the session that most needs you; bind to a global 
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)
+agentimals message <session id> [text]  # type text into that session's terminal; no text opens the message window
 agentimals quit       # stop the daemon
 ```
 
