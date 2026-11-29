@@ -5,7 +5,7 @@
 use crate::pet::Mood;
 use crate::render::{Painter, Rgba};
 use crate::shapes::{self, Shape};
-use crate::state::{Session, Status};
+use crate::state::{Exit, Session, Status};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Path, PathBuilder, Rect};
@@ -317,19 +317,19 @@ const CLOSE_AT: f32 = 0.65;
 
 /// Done leaving: nothing of it is left to draw.
 pub fn gone(s: &Session, now: u64) -> bool {
-    s.left.is_some_and(|at| secs(at, now) >= LEAVE_SECS)
+    s.left.is_some_and(|x| secs(x.at, now) >= LEAVE_SECS)
 }
 
 /// How much of its place a session still takes up: 1, closing to 0 at the end of leaving.
 pub fn room(s: &Session, now: u64) -> f32 {
-    let Some(at) = s.left else { return 1.0 };
+    let Some(Exit { at, .. }) = s.left else { return 1.0 };
     let u = ((secs(at, now) - LATE - CLOSE_AT) / (LEAVE_SECS - LATE - CLOSE_AT)).clamp(0.0, 1.0);
     1.0 - u * u * (3.0 - 2.0 * u)
 }
 
 /// How visible the text beside a critter still is: one that leaves fades out before its row closes.
 pub fn fade(s: &Session, now: u64) -> f32 {
-    s.left.map_or(1.0, |at| 1.0 - ((secs(at, now) - LATE) / CLOSE_AT).clamp(0.0, 1.0))
+    s.left.map_or(1.0, |x| 1.0 - ((secs(x.at, now) - LATE) / CLOSE_AT).clamp(0.0, 1.0))
 }
 
 /// The session to look at: one that is leaving, else the one something happened to most recently,
@@ -639,8 +639,11 @@ fn draw_egg(p: &mut Painter, cx: f32, cy: f32, r: f32, age: f32) {
 /// Draw session `i`'s critter around (`cx`, `cy`) with body radius `r`, in its status color `c`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
-    if let Some(at) = s.left {
-        draw_leaving(p, cx, cy, r, s, c, at, now, t);
+    if let Some(exit) = s.left {
+        match exit.dismissed {
+            true => draw_hiding(p, cx, cy, r, s, c, exit.at, now, t),
+            false => draw_leaving(p, cx, cy, r, s, c, exit.at, now, t),
+        }
         return;
     }
     let age = secs(s.started, now);
@@ -657,7 +660,38 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c:
     draw_body(p, cx, cy, r, s, c, &pose, t);
 }
 
-/// A critter on its way out since `at`: it ducks, jumps while shrinking, and goes up in a puff.
+/// A critter going into hiding since `at`, its session still running: it stretches, shuts its eyes
+/// and sinks into the ground.
+#[allow(clippy::too_many_arguments)]
+fn draw_hiding(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, at: u64, now: u64, t: f32) {
+    let e = (secs(at, now) - LATE).max(0.0);
+    let stretch = 0.1 * ((e / JUMP_AT).min(1.0) * PI).sin();
+    let sink = ((e - JUMP_AT) / (CLOSE_AT - JUMP_AT)).clamp(0.0, 1.0);
+    let sink = sink * sink * (3.0 - 2.0 * sink);
+    let size = r * (1.0 - sink);
+    if size < r * 0.15 {
+        return;
+    }
+    // Down to its feet.
+    let y = cy + GROUND * (r - size);
+    if secs(s.started, at) < EGG_SECS {
+        draw_egg(p, cx, y, size, 0.0);
+        return;
+    }
+    let pose = Pose {
+        dx: 0.0,
+        dy: 0.0,
+        sx: 1.0 - stretch + 0.25 * sink,
+        sy: 1.0 + stretch - 0.25 * sink,
+        eyes: Eyes::Shut,
+        gaze: (0.0, 0.0),
+        mouth: Mouth::Flat,
+        say: None,
+    };
+    draw_body(p, cx, y, size, s, c, &pose, t);
+}
+
+/// A critter whose session ended at `at`: it ducks, jumps while shrinking, and goes up in a puff.
 #[allow(clippy::too_many_arguments)]
 fn draw_leaving(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, at: u64, now: u64, t: f32) {
     let e = (secs(at, now) - LATE).max(0.0);

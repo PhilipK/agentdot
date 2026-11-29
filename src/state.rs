@@ -92,6 +92,14 @@ pub struct HookMsg {
     pub ts: u64,
 }
 
+/// How and when (millis) a session left the overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exit {
+    pub at: u64,
+    /// Only hidden by the user, the agent is still running.
+    pub dismissed: bool,
+}
+
 /// A subagent the session spawned (Agent tool), tracked through its own hook events.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -285,9 +293,9 @@ pub struct Session {
     /// Branch it works on, filled in for the panel while that shows branches.
     #[serde(skip)]
     pub branch: Option<String>,
-    /// When it left the overlay, on the copy that plays its goodbye.
+    /// Set on the copy that plays its goodbye once it left the overlay.
     #[serde(skip)]
-    pub left: Option<u64>,
+    pub left: Option<Exit>,
     /// Where `title` comes from, see `State::check_titles`.
     #[serde(skip)]
     pub titles: Titles,

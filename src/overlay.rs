@@ -12,7 +12,7 @@ use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
 use crate::shapes::{self, Shape};
-use crate::state::{Agent, Alert, Denial, Session, State, Status, Subagent};
+use crate::state::{Agent, Alert, Denial, Exit, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -422,8 +422,10 @@ impl Core {
         let now = ipc::now_ms();
         let live: std::collections::HashSet<String> = self.view().sessions.iter().map(|s| s.id.clone()).collect();
         self.leaving.retain(|s| !live.contains(&s.id));
-        let left = before.into_iter().filter(|s| !live.contains(&s.id));
-        self.leaving.extend(left.map(|s| Session { left: Some(now), ..s }));
+        for s in before.into_iter().filter(|s| !live.contains(&s.id)) {
+            let dismissed = self.state.sessions.contains_key(&s.id);
+            self.leaving.push(Session { left: Some(Exit { at: now, dismissed }), ..s });
+        }
         out
     }
 
@@ -1971,7 +1973,7 @@ mod tests {
 
     /// As if `ms` had passed since the critters that are leaving left.
     fn age_leavers(core: &mut Core, ms: u64) {
-        core.leaving.iter_mut().for_each(|s| s.left = s.left.map(|at| at - ms));
+        core.leaving.iter_mut().for_each(|s| s.left = s.left.map(|x| Exit { at: x.at - ms, ..x }));
     }
 
     #[test]
@@ -2032,7 +2034,9 @@ mod tests {
         core.cfg.critters = true;
         let since = core.state.sessions["s0"].since;
         core.parting(|c| c.dismissed.insert("s0".into(), since));
+        let exits = |core: &Core| core.leaving.iter().map(|s| s.left.unwrap().dismissed).collect::<Vec<_>>();
         assert_eq!(core.lineup().sessions.iter().filter(|s| s.left.is_some()).count(), 1);
+        assert_eq!(exits(&core), [true]);
         // Its status changes while it is on its way out.
         core.parting(|c| c.state.sessions.get_mut("s0").unwrap().since += 1);
         assert!(core.leaving.is_empty() && core.lineup().sessions.len() == 2);
@@ -2041,6 +2045,7 @@ mod tests {
         (s.status, s.seen) = (Status::NeedsInput, false);
         assert!(core.urgent_label(&core.lineup()).is_some());
         core.parting(|c| c.state.sessions.remove("s0"));
+        assert_eq!(exits(&core), [false]);
         assert_eq!(core.urgent_label(&core.lineup()), None);
     }
 
