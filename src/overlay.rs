@@ -11,7 +11,6 @@ use crate::limits::{self, Hit};
 use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
-use crate::shapes::{self, Shape};
 use crate::state::{Agent, Alert, Denial, Exit, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -774,7 +773,7 @@ impl Core {
             }
             let worn: Vec<Accessory> = others.iter().filter(|o| o.species == species).map(|o| o.accessory).collect();
             // By id alone, so a resumed session usually finds its own again.
-            let accessory = Accessory::pick(&worn, shapes::seed(&id, 0));
+            let accessory = Accessory::pick(&worn, critters::seed(&id));
             sess.critter = Some(Critter { repo: repo.key, species, accessory });
         }
         if self.watch_config && self.state.book != before {
@@ -800,7 +799,7 @@ impl Core {
         if self.cfg.critters && self.watch_config {
             let now = ipc::now_ms();
             let State { sessions, book, .. } = &mut self.state;
-            if sessions.values().fold(false, |acc, s| book.keep(&s.id, s.shape, s.pet, now) | acc) {
+            if sessions.values().fold(false, |acc, s| book.keep(&s.id, s.pet, now) | acc) {
                 book.save();
             }
         }
@@ -1122,11 +1121,7 @@ impl Core {
         let opacity = self.cfg.opacity;
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
-        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
-        if !self.cfg.session_shapes && !self.cfg.critters {
-            // No shape means the plain round dot.
-            sessions.iter_mut().for_each(|s| s.shape = None);
-        }
+        let sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
@@ -1212,10 +1207,7 @@ impl Core {
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
         let t = self.start.elapsed().as_secs_f32();
-        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
-        if !self.cfg.session_shapes && !self.cfg.critters {
-            sessions.iter_mut().for_each(|s| s.shape = None);
-        }
+        let sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
         let view = View { sessions: sessions.iter().collect() };
         let hidden = self.hidden_in(&view);
         let parts = self.strip_parts(&view);
@@ -1312,55 +1304,10 @@ fn draw_dot(p: &mut Painter, cx: f32, cy: f32, i: usize, s: &Session, t: f32, st
         critters::draw(p, cx, cy, st.dot / 2.0, i, s, c, st.now, t, &st.scene);
         return;
     }
-    match s.shape {
-        Some(shape) => draw_shape_dot(p, cx, cy, s, shape, t),
-        None => draw_round_dot(p, cx, cy, s, t),
-    }
+    draw_round_dot(p, cx, cy, s, t);
 }
 
-/// A session's dot drawn as its shape: outline while idle or working, filled once it is the
-/// user's turn, with the same colors and motion as the round dot.
-fn draw_shape_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, shape: Shape, t: f32) {
-    let c = status_color(&p.pal, s.status);
-    let r = DOT / 2.0;
-    let at = |rad: f32| shapes::path(shape, cx, cy, rad);
-    match s.status {
-        Status::Idle => p.stroke_shape(&at(r - 0.8), 1.3, c),
-        Status::Working if s.compacting.is_some() => {
-            // Compacting: the outline squeezes in onto a solid core.
-            for k in 0..2 {
-                let phase = (t * 0.9 + k as f32 * 0.5).fract();
-                let rad = (r + 1.0 - phase * (r - 0.5)).max(1.5);
-                p.stroke_shape(&at(rad), 1.2, c.a(0.25 + 0.6 * phase));
-            }
-            p.circle(cx, cy, 1.6, c);
-        }
-        Status::Working => {
-            let outline = at(r - 0.8);
-            p.stroke_shape(&outline, 1.6, c.a(0.22));
-            // A bright piece runs around the outline, the shape's spinner.
-            let len = shapes::outline_len(&outline);
-            let (c, speed) = spinner(s, c);
-            let offset = -(t * 0.8 * speed).fract() * len;
-            p.stroke_dash(&outline, 1.6, len * 0.35, len * 0.65, offset, c);
-        }
-        Status::Done => {
-            if !s.seen {
-                p.fill_shape(&at(r + 2.0), c.a(0.18));
-            }
-            p.fill_shape(&at(r - 0.3), if s.seen { c.a(0.55) } else { c });
-        }
-        Status::NeedsInput | Status::Error => {
-            if !s.seen {
-                let phase = (t * 1.1).fract();
-                p.fill_shape(&at(r + 0.5 + phase * 5.0), c.a(0.45 * (1.0 - phase)));
-            }
-            p.fill_shape(&at(r - 0.3), c);
-        }
-    }
-}
-
-/// The plain round dot, used with `session_shapes` off.
+/// The plain round dot, used with critters off.
 fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
     let c = status_color(&p.pal, s.status);
     let r = DOT / 2.0;
@@ -1862,7 +1809,6 @@ mod tests {
             tasks: Vec::new(),
             denials: Vec::new(),
             compacting: None,
-            shape: None,
             quiet_since: None,
             pet: Default::default(),
             critter: None,

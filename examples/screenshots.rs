@@ -10,7 +10,6 @@ use agentdot::overlay::Core;
 use agentdot::pet::Pet;
 use agentdot::render::{Fonts, Painter, Palette, Rgba};
 use agentdot::settings::{self, Model};
-use agentdot::shapes::{Shape, ALL};
 use agentdot::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
@@ -50,7 +49,6 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         tasks: Vec::new(),
         denials: Vec::new(),
         compacting: None,
-        shape: None,
         quiet_since: None,
         pet: Pet::default(),
         critter: Some(critter(species_of(project), Accessory::Plain)),
@@ -94,11 +92,6 @@ fn tasks(subjects: &[&str], done: usize) -> Vec<Task> {
 
 fn denial(what: &str, reason: &str, ago: u64) -> Denial {
     Denial { what: what.into(), reason: Some(reason.into()), at: now_ms() - ago }
-}
-
-fn shaped(mut s: Session, shape: Shape) -> Session {
-    s.shape = Some(shape);
-    s
 }
 
 fn state(sessions: Vec<Session>, used: Option<f32>) -> State {
@@ -504,57 +497,6 @@ fn limits() {
     save_png(&scene, "limits.png");
 }
 
-/// Every shape, one pill per status, to judge whether they stay apart at size.
-fn shapes_sheet() {
-    let rows: [(&str, Status, bool, f32); 4] = [
-        ("idle", Status::Idle, true, 0.0),
-        ("working", Status::Working, true, 0.3),
-        ("your move", Status::Done, true, 0.0),
-        ("question", Status::NeedsInput, true, 0.0),
-    ];
-    let (label_w, row_h) = (78.0, 34.0);
-    let mut cores: Vec<Core> = rows
-        .iter()
-        .map(|&(_, status, seen, _)| {
-            let sessions = ALL
-                .iter()
-                .enumerate()
-                .map(|(i, &sh)| shaped(session(&format!("{i:02}"), "p", "Demo", status, "x", 20_000, seen), sh))
-                .collect();
-            let cfg = Config { critters: false, session_shapes: true, ..Config::default() };
-            Core::demo(cfg, state(sessions, None))
-        })
-        .collect();
-    let pill_w = cores[0].desired_size().0 as f32;
-    let (w, h) = (label_w + pill_w + 16.0, rows.len() as f32 * row_h + 12.0);
-    let mut scene = backdrop_plain(w, h);
-    let mut fonts = Fonts::load();
-    for (i, (core, &(caption, _, _, t))) in cores.iter_mut().zip(rows.iter()).enumerate() {
-        core.demo_pose(false, None, None, t);
-        let (_, pix) = overlay(core);
-        let top = 10.0 + i as f32 * row_h;
-        place(&mut scene, &pix, label_w, top);
-        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-        p.text(caption, 12.0, top + 15.0, 11.0, false, SUBTLE);
-    }
-    save_png(&scene, "shapes.png");
-    // The same pills at 1x, stacked, for checking legibility at the size most desktops use.
-    let pills: Vec<Pixmap> = cores
-        .iter_mut()
-        .map(|core| {
-            let (w, h) = core.desired_size();
-            core.render(w, h, 1.0).unwrap()
-        })
-        .collect();
-    let mut sheet = Pixmap::new(pills[0].width() + 8, pills.len() as u32 * 26 + 4).unwrap();
-    sheet.fill(c(0x1e1e2e, 1.0));
-    for (i, pill) in pills.iter().enumerate() {
-        let paint = tiny_skia::PixmapPaint::default();
-        sheet.draw_pixmap(4, 4 + i as i32 * 26, pill.as_ref(), &paint, Transform::identity(), None);
-    }
-    sheet.save_png("target/shapes-1x.png").unwrap();
-}
-
 /// Close ups for checking critters by eye; nothing the README uses.
 fn critter_sheets() {
     let cfg = Config::default;
@@ -757,7 +699,6 @@ fn main() {
     settings_window();
     states(true);
     states(false);
-    shapes_sheet();
     critter_sheets();
     cast();
     limits();

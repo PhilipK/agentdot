@@ -12,7 +12,6 @@ pub mod render;
 pub mod repo;
 pub mod settings;
 mod settings_window;
-pub mod shapes;
 mod shell;
 pub mod sound;
 pub mod state;

@@ -2,9 +2,8 @@
 //! repository has. Purely for show; the mood never changes what a status looks like, and drifts
 //! back to content on its own.
 
-use crate::critters::Species;
+use crate::critters::{self, Species};
 use crate::repo::Repo;
-use crate::shapes::{self, Shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -102,7 +101,6 @@ impl Pet {
 /// A critter kept for when its session is resumed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
-    pub shape: Option<Shape>,
     pub pet: Pet,
     /// Unix millis it was last written down.
     pub saved: u64,
@@ -158,14 +156,12 @@ impl Book {
     }
 
     /// Write a critter down. Returns true when that changed anything worth saving.
-    pub fn keep(&mut self, id: &str, shape: Option<Shape>, pet: Pet, now: u64) -> bool {
-        let same = |k: &Kept| {
-            (k.shape, k.pet.cheer, k.pet.at, k.pet.context) == (shape, pet.cheer, pet.at, pet.context)
-        };
+    pub fn keep(&mut self, id: &str, pet: Pet, now: u64) -> bool {
+        let same = |k: &Kept| (k.pet.cheer, k.pet.at, k.pet.context) == (pet.cheer, pet.at, pet.context);
         if self.sessions.get(id).is_some_and(same) {
             return false;
         }
-        self.sessions.insert(id.to_string(), Kept { shape, pet, saved: now });
+        self.sessions.insert(id.to_string(), Kept { pet, saved: now });
         while self.sessions.len() > BOOK_MAX {
             let Some(oldest) = self.sessions.iter().min_by_key(|(_, k)| k.saved).map(|(id, _)| id.clone()) else { break };
             self.sessions.remove(&oldest);
@@ -193,7 +189,7 @@ impl Book {
         let rank = |s: Species| (others(s), running.contains(&s));
         let best = Species::all().map(rank).min().unwrap_or_default();
         let free: Vec<Species> = Species::all().filter(|&s| rank(s) == best).collect();
-        let species = free[(shapes::seed(repo, 0) % free.len() as u64) as usize];
+        let species = free[(critters::seed(repo) % free.len() as u64) as usize];
         self.repos.insert(repo.to_string(), Home { species, seen: now });
         while self.repos.len() > REPOS_MAX {
             let Some(oldest) = self.repos.iter().min_by_key(|(_, h)| h.seen).map(|(r, _)| r.clone()) else { break };
@@ -300,11 +296,11 @@ mod tests {
     fn book_keeps_changes_and_caps() {
         let mut b = Book::default();
         let pet = Pet::default();
-        assert!(b.keep("a", Some(Shape::Star), pet, 1));
-        assert!(!b.keep("a", Some(Shape::Star), pet, 2));
-        assert!(b.keep("a", Some(Shape::Star), Pet { context: Some(40), ..pet }, 3));
+        assert!(b.keep("a", pet, 1));
+        assert!(!b.keep("a", pet, 2));
+        assert!(b.keep("a", Pet { context: Some(40), ..pet }, 3));
         for i in 0..BOOK_MAX {
-            b.keep(&format!("n{i}"), None, pet, 10 + i as u64);
+            b.keep(&format!("n{i}"), pet, 10 + i as u64);
         }
         assert_eq!(b.sessions.len(), BOOK_MAX);
         assert_eq!(b.get("a"), None);

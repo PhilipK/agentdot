@@ -11,7 +11,6 @@ use crate::critters::Critter;
 use crate::limits::{Hit, Limits};
 use crate::pet::{Book, Moment, Pet};
 use crate::repo::{self, Repo};
-use crate::shapes::{self, Shape};
 use crate::shell;
 
 /// What a session is doing, ordered from least to most urgent.
@@ -269,9 +268,6 @@ pub struct Session {
     pub denials: Vec<Denial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting: Option<Compaction>,
-    /// The dot's shape, telling this session apart from the others.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shape: Option<Shape>,
     /// Working, but nothing happened for a while (no hook event, no transcript write): unix
     /// millis of the last sign of life. Possibly stuck; see `State::check_quiet`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -393,10 +389,6 @@ impl Session {
     fn forget_work(&mut self) {
         self.edits = None;
         self.feature = None;
-    }
-
-    pub fn shape(&self) -> Shape {
-        self.shape.unwrap_or(Shape::Circle)
     }
 
     /// The user opened this session. Once its turn is over, its denials have been looked at too.
@@ -587,17 +579,10 @@ pub struct State {
     /// Plan usage, shared by all sessions of the account.
     #[serde(default)]
     pub limits: Limits,
-    /// Shapes of sessions that just ended, with when. `/clear` ends a session and starts one
-    /// under a new id, which should not get the old shape back.
-    #[serde(skip)]
-    released: Vec<(Shape, u64)>,
     /// Critters of earlier sessions, to give a resumed one its own back.
     #[serde(skip)]
     pub book: Book,
 }
-
-/// How long an ended session's shape stays off limits for a new one.
-const RELEASE_MS: u64 = 10_000;
 
 /// PostCompact and SessionStart both report the same compaction; burp once.
 const BURP_MS: u64 = 10_000;
@@ -679,18 +664,14 @@ impl State {
         let now = msg.ts;
 
         if event == "SessionEnd" {
-            if let Some(shape) = self.sessions.remove(&id).and_then(|s| s.shape) {
-                self.released.push((shape, now));
-            }
+            self.sessions.remove(&id);
             return None;
         }
 
-        // A new job (startup, /clear) gets a new shape and critter; a resumed one its own back.
+        // A new job (startup, /clear) gets a new critter; a resumed one its own back.
         let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
         let known = self.sessions.contains_key(&id);
         let kept = if known || new_job { None } else { self.book.get(&id) };
-        let kept_shape =
-            kept.and_then(|k| k.shape).filter(|&sh| !self.sessions.values().any(|o| o.shape == Some(sh)));
         self.sessions.entry(id.clone()).or_insert_with(|| Session {
             id: id.clone(),
             cwd: s(p, "cwd").unwrap_or("?").to_string(),
@@ -710,7 +691,6 @@ impl State {
             tasks: Vec::new(),
             denials: Vec::new(),
             compacting: None,
-            shape: kept_shape,
             quiet_since: None,
             pet: kept.map(|k| k.pet).unwrap_or_default(),
             critter: None,
@@ -720,19 +700,6 @@ impl State {
             left: None,
             titles: Titles::default(),
         });
-        // The new shape avoids the one it had.
-        if new_job || self.sessions[&id].shape.is_none() {
-            self.released.retain(|&(_, at)| now.saturating_sub(at) < RELEASE_MS);
-            let in_use: Vec<Shape> = self
-                .sessions
-                .values()
-                .filter(|o| o.id != id || new_job)
-                .filter_map(|o| o.shape)
-                .chain(self.released.iter().filter(|_| new_job).map(|&(shape, _)| shape))
-                .collect();
-            let shape = shapes::pick(&in_use, shapes::seed(&id, now));
-            self.sessions.get_mut(&id).expect("just inserted").shape = Some(shape);
-        }
         let sess = self.sessions.get_mut(&id).expect("just inserted");
         if new_job {
             sess.pet = Pet::default();
@@ -1326,11 +1293,11 @@ mod tests {
         let mut st = State::default();
         ev(&mut st, "SessionStart", json!({"source": "startup"}), 1_000);
         ev(&mut st, "Stop", json!({}), 2_000);
-        let (shape, pet) = (st.sessions["s1"].shape, st.sessions["s1"].pet);
-        st.book.keep("s1", shape, pet, 2_000);
+        let pet = st.sessions["s1"].pet;
+        st.book.keep("s1", pet, 2_000);
         ev(&mut st, "SessionEnd", json!({}), 3_000);
         ev(&mut st, "SessionStart", json!({"source": "resume"}), 4_000);
-        assert_eq!((st.sessions["s1"].shape, st.sessions["s1"].pet), (shape, pet));
+        assert_eq!(st.sessions["s1"].pet, pet);
         // A fresh start under the same id does not.
         ev(&mut st, "SessionStart", json!({"source": "clear"}), 5_000);
         assert_eq!(st.sessions["s1"].pet, Pet::default());
@@ -1802,65 +1769,13 @@ mod tests {
         assert_eq!(s1.current_task().map(Task::label), Some("Fixing bug"));
     }
 
-    fn ev_in(state: &mut State, sid: &str, event: &str, extra: Value, ts: u64) {
-        let mut p = json!({"hook_event_name": event, "session_id": sid, "cwd": "/home/x/proj"});
-        if let Value::Object(m) = extra {
-            for (k, v) in m {
-                p[k] = v;
-            }
-        }
-        state.apply(msg(p, ts));
-    }
-
     #[test]
-    fn sessions_get_distinct_shapes() {
-        let mut st = State::default();
-        for i in 0..15 {
-            ev_in(&mut st, &format!("s{i}"), "SessionStart", json!({"source": "startup"}), 1);
-        }
-        let shapes: std::collections::HashSet<_> = st.sessions.values().map(|s| s.shape).collect();
-        assert_eq!(shapes.len(), 15);
-        assert!(shapes.iter().all(Option::is_some));
-    }
-
-    #[test]
-    fn clear_gets_new_shape_resume_keeps() {
-        let mut st = State::default();
-        ev(&mut st, "SessionStart", json!({"source": "startup"}), 1);
-        let first = st.sessions["s1"].shape;
-        assert!(first.is_some());
-        ev(&mut st, "SessionStart", json!({"source": "resume"}), 2);
-        ev(&mut st, "SessionStart", json!({"source": "compact"}), 3);
-        assert_eq!(st.sessions["s1"].shape, first);
-        ev(&mut st, "SessionStart", json!({"source": "clear"}), 4);
-        let after = st.sessions["s1"].shape;
-        assert!(after.is_some() && after != first);
-    }
-
-    #[test]
-    fn clear_with_new_session_id_avoids_old_shape() {
-        // /clear ends the old session and starts one with a new id.
-        for i in 0..60u64 {
-            let mut st = State::default();
-            ev_in(&mut st, "old", "SessionStart", json!({"source": "startup"}), i);
-            let old = st.sessions["old"].shape;
-            ev_in(&mut st, "old", "SessionEnd", json!({"reason": "clear"}), 1_000 + i);
-            ev_in(&mut st, &format!("new{i}"), "SessionStart", json!({"source": "clear"}), 1_100 + i);
-            assert_ne!(st.sessions[&format!("new{i}")].shape, old, "run {i}");
-        }
-    }
-
-    #[test]
-    fn old_state_without_shape_loads() {
+    fn state_with_a_shape_from_older_versions_loads() {
         let old = json!({"sessions": {"s1": {"id": "s1", "cwd": "/x", "title": null, "status": "Working",
-            "activity": "Edit", "origin": {"ancestors": []}, "transcript": null,
+            "activity": "Edit", "origin": {"ancestors": []}, "transcript": null, "shape": "Star",
             "started": 1, "since": 1, "last_event": 1, "subagents": [], "seen": false}}});
-        let mut st: State = serde_json::from_value(old).unwrap();
-        assert_eq!(st.sessions["s1"].shape, None);
-        ev(&mut st, "PreToolUse", json!({"tool_name": "Read"}), 2);
-        assert!(st.sessions["s1"].shape.is_some());
-        let round: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
-        assert_eq!(round.sessions["s1"].shape, st.sessions["s1"].shape);
+        let st: State = serde_json::from_value(old).unwrap();
+        assert!(st.sessions.contains_key("s1"));
     }
 
     #[test]

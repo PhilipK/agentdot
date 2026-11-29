@@ -2,38 +2,39 @@
 
 [![CI](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml/badge.svg)](https://github.com/PhilipK/agentdot/actions/workflows/ci.yml)
 
-**Know what every Claude Code and Copilot CLI session is doing without switching windows.**
+**Every Claude Code and Copilot CLI session is a little creature in your screen corner, one species
+per repository. It knocks when it needs you.**
 
 <p align="center">
-  <img src="docs/hero.gif" alt="agentdot in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
+  <img src="docs/hero.gif" alt="critters in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
-Every running `claude` or `copilot` session is an agentdot: a cute little dot with eyes, sitting in
-a screen corner above fullscreen video and games. It reads while it works, hops when it is done and
-knocks when it needs you. Hover it for the details, click a row to jump straight to that terminal.
+Know what all of them are doing without switching windows. Each running `claude` or `copilot`
+session is a critter, sitting above fullscreen video and games. It reads while it works, hops when
+it is done and knocks when it needs you, and everything it does says something about its session.
+Hover the critters for the details, click a row to jump straight to that terminal.
 
 * **See it at a glance:** working, done, asking, failed, idle, each with its own color and pose.
-* **Know who it is:** each repository has its own creature, 32 in all.
+* **Know who it is:** each repository has its own species, 32 in all, with a voice of its own.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
   play a sound.
 * **Subagents included:** small dots orbit a session while its subagents run, ducklings in the panel.
 * **Plan usage built in:** the pill's border fills up as you spend your 5 hour limit, and a
   countdown shows when you can resume after hitting it.
 * **Jump back in one click** (or one global shortcut) to the right terminal window and kitty tab.
-* **Stays out of the way:** auto hide mode keeps it invisible until something needs you. Not into
-  faces? [Plain dots](#plain-dots) are one switch away.
+* **Stays out of the way:** auto hide mode keeps the critters invisible until something needs you.
 
 Built for KDE Plasma (Wayland); also runs on Windows and macOS (see [Platforms](#platforms)).
 
-## Meet the agentdots
+## Meet the critters
 
 <p align="center">
-  <img src="docs/states.png" alt="an agentdot in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
+  <img src="docs/states.png" alt="a critter in each state: working, subagents, your move, question, failed, idle, compacting, task list, auto mode denied, quiet" width="370">
 </p>
 
 Color and fill tell a session's status, and the pose goes with it:
 
-| Agentdot | Meaning |
+| Critter | Meaning |
 | --- | --- |
 | purple, hollow, a bright piece running around it, eyes reading | working |
 | green, hops and smiles | turn finished, your move |
@@ -47,7 +48,7 @@ Color and fill tell a session's status, and the pose goes with it:
 | dim, slow purple, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
 When something happens to one, the others look at it. New sessions hatch from an egg; ended ones
-jump and go up in a puff, dismissed ones sink out of sight. In the panel agentdots stand at the head
+jump and go up in a puff, dismissed ones sink out of sight. In the panel critters stand at the head
 of their row, larger, and follow the pointer with their eyes.
 
 ### A species per repository
@@ -74,7 +75,7 @@ origin URL, or by full path (the rest keep choosing on their own):
 * **Belly:** it fills as the session's context window does, and empties with a burp when the context
   is compacted. The number comes from the status line, so Copilot sessions stay slim.
 * **Mood:** cheerful, content or grumpy, shown in the mouth and, after a turn, the eyes. Finished
-  turns, finished task lists and quick answers cheer an agentdot up; failed turns and auto mode
+  turns, finished task lists and quick answers cheer a critter up; failed turns and auto mode
   denials do the opposite. It drifts back to content within a couple of hours, slow answers cost
   nothing, and running into the usage limit is not held against anyone.
 
@@ -83,19 +84,11 @@ a resumed session gets its mood back. `/clear` hatches a fresh one of the same s
 
 ### Plain dots
 
-Turn off Critters in the [settings](#settings) window, or set `critters` to `false` in the
-[config](#config), for a smaller pill of plain round dots with the same colors.
+Rather not have faces at work? Turn off Critters in the [settings](#settings) window, or set
+`critters` to `false` in the [config](#config), for a smaller pill of plain dots in the same colors.
 
 <p align="center">
   <img src="docs/dots.png" alt="plain dots in each state" width="370">
-</p>
-
-With critters off, `session_shapes` draws each session as its own shape (one of 15), so two sessions
-in the same repository are easy to tell apart. A session gets a shape no other running session has
-when it starts, and a new one after `/clear`; resuming keeps it.
-
-<p align="center">
-  <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
 </p>
 
 ## Layout and size
@@ -118,7 +111,7 @@ Hover the pill to expand it: project and time in that state, the session's title
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
-Drag the pill (or the open panel) to put the agentdots anywhere on screen. The panel shuts while you
+Drag the pill (or the open panel) to put the critters anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
 it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
 puts it back into that corner.
@@ -287,10 +280,10 @@ jump`), bound under its details, or skhd / Hammerspoon.
 #### Menu bar
 
 <p align="center">
-  <img src="docs/menubar.png" alt="agentdots in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
+  <img src="docs/menubar.png" alt="critters in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
 </p>
 
-On macOS the agentdots live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
+On macOS the critters live in the menu bar instead of a screen corner, smaller (13 px, no mouth) to
 fit its height. They sit on the bare bar,
 with Catppuccin Latte colors on a light one (colors you set yourself stay as they are), and the
 5 hour usage becomes a small ring after them. Up to 8 show, then `+N`. Hovering the item
@@ -354,7 +347,7 @@ next to the socket/state file) and leaves the config flags as they are.
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
 option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), critters,
-session shapes, the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
+the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
@@ -386,7 +379,6 @@ shows it and saves nothing until it is fixed.
   "session_limit_levels": true,
   "critters": true,
   "repo_critters": {},
-  "session_shapes": false,
   "show_branch": true,
   "menu_bar": true,
   "stuck_after_mins": 10,

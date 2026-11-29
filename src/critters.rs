@@ -4,11 +4,10 @@
 
 use crate::pet::Mood;
 use crate::render::{Painter, Rgba};
-use crate::shapes::{self, Shape};
 use crate::state::{Exit, Session, Status};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::f32::consts::{PI, TAU};
-use tiny_skia::{Path, PathBuilder, Rect};
+use tiny_skia::{Path, PathBuilder, PathSegment, Point, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Base {
@@ -176,10 +175,17 @@ pub struct Critter {
     pub accessory: Accessory,
 }
 
-/// Stand in until a session has its critter: one by its shape.
-fn stand_in(shape: Shape) -> Species {
-    let i = shapes::ALL.iter().position(|&s| s == shape).unwrap_or(0);
-    Species((i * 2) as u8)
+/// A number that stays the same for a name, to pick things by.
+pub fn seed(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish()
+}
+
+/// Stand in until a session has its critter: one by its id.
+fn stand_in(id: &str) -> Species {
+    Species((seed(id) % CAST.len() as u64) as u8)
 }
 
 /// Outline in unit space, y down.
@@ -214,6 +220,24 @@ fn outline(base: Base) -> Vec<(f32, f32)> {
             v
         }
     }
+}
+
+/// Length of an outline made of straight pieces, as `Place::poly` makes them.
+fn outline_len(path: &Path) -> f32 {
+    let (mut len, mut cur, mut start) = (0.0, Point::zero(), Point::zero());
+    for seg in path.segments() {
+        let to = match seg {
+            PathSegment::MoveTo(p) => {
+                (cur, start) = (p, p);
+                continue;
+            }
+            PathSegment::LineTo(p) | PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => p,
+            PathSegment::Close => start,
+        };
+        len += cur.distance(to);
+        cur = to;
+    }
+    len
 }
 
 /// How far below the center the face sits, and half the gap between the eyes.
@@ -735,7 +759,7 @@ fn draw_leaving(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba,
 #[allow(clippy::too_many_arguments)]
 fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, pose: &Pose, t: f32) {
     let critter = s.critter.as_ref();
-    let (base, topper) = critter.map_or_else(|| stand_in(s.shape()), |c| c.species).body();
+    let (base, topper) = critter.map_or_else(|| stand_in(&s.id), |c| c.species).body();
     let accessory = critter.map(|c| c.accessory).unwrap_or_default();
     let pl = Place {
         cx: cx + pose.dx * r,
@@ -787,7 +811,7 @@ fn draw_body(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session, c: Rgba, po
         let w = (r * 0.2).max(1.2);
         p.stroke_shape(&path, w, edge);
         if s.status == Status::Working && s.compacting.is_none() {
-            let len = shapes::outline_len(&path);
+            let len = outline_len(&path);
             let (piece, speed) = match () {
                 _ if quiet => (c.a(0.5), 0.3),
                 _ if s.awaiting_background() => (c, 0.6),
@@ -990,8 +1014,8 @@ pub fn draw_say(p: &mut Painter, x: f32, y: f32, s: &Session, now: u64, t: f32) 
         }
         Some(Say::Heart) => {
             let u = (secs(s.since, now) - LATE).clamp(0.0, 4.0) / 4.0;
-            let heart = shapes::path(Shape::Heart, x + 10.0, y + 8.0 - u * 7.0, 3.6);
-            p.fill_shape(&heart, pal.error.a((u * PI).sin()));
+            let pl = Place { cx: x + 10.0, cy: y + 8.0 - u * 7.0, r: 3.6, sx: 1.0, sy: 1.0, belly: 0.0 };
+            fill(p, pl.poly(&outline(Base::Heart), true), pal.error.a((u * PI).sin()));
         }
         Some(Say::Burp) => {
             let u = (secs(s.pet.burped, now) - LATE).clamp(0.0, 1.2) / 1.2;
@@ -1025,7 +1049,13 @@ mod tests {
         let names: std::collections::HashSet<_> = Species::all().map(Species::name).collect();
         let bodies: std::collections::HashSet<_> = Species::all().map(Species::body).collect();
         assert_eq!((names.len(), bodies.len()), (CAST.len(), CAST.len()));
-        assert!(shapes::ALL.iter().all(|&s| (stand_in(s).0 as usize) < CAST.len()));
+    }
+
+    #[test]
+    fn outlines_are_measured_closed() {
+        let pl = Place { cx: 0.0, cy: 0.0, r: 5.0, sx: 1.0, sy: 1.0, belly: 0.0 };
+        let square = pl.poly(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], true).unwrap();
+        assert!((outline_len(&square) - 20.0).abs() < 0.01);
     }
 
     #[test]
@@ -1045,7 +1075,7 @@ mod tests {
         // No look comes twice before all are worn.
         let mut worn = Vec::new();
         for i in 0..n {
-            let a = Accessory::pick(&worn, shapes::seed("s", i));
+            let a = Accessory::pick(&worn, seed(&format!("s{i}")));
             assert!(!worn.contains(&a));
             worn.push(a);
         }

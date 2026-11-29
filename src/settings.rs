@@ -44,7 +44,6 @@ pub enum Item {
     Layout,
     Large,
     MenuBar,
-    Shapes,
     Critters,
     Branch,
     Limit,
@@ -73,7 +72,6 @@ impl Item {
             Item::Layout => "Layout",
             Item::Large => "Large mode",
             Item::MenuBar => "Menu bar",
-            Item::Shapes => "Session shapes",
             Item::Critters => "Critters",
             Item::Branch => "Branch in the panel",
             Item::Limit => "Usage ring",
@@ -97,8 +95,7 @@ impl Item {
             Item::Layout => "A row or a column",
             Item::Large => "Twice the size, easy to see from afar",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
-            Item::Shapes => "With critters off, a shape per session",
-            Item::Critters => "Little creatures, one kind per repository",
+            Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
@@ -127,7 +124,6 @@ fn sections() -> Vec<(&'static str, Vec<Item>)> {
         Item::Layout,
         Item::Large,
         Item::Critters,
-        Item::Shapes,
         Item::Branch,
         Item::Limit,
         Item::LimitLevels,
@@ -215,7 +211,6 @@ impl Model {
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
             Item::Large => self.cfg.large,
             Item::MenuBar => self.cfg.menu_bar,
-            Item::Shapes => self.cfg.session_shapes,
             Item::Critters => self.cfg.critters,
             Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
@@ -264,7 +259,6 @@ impl Model {
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
             Hit::Toggle(Item::Large) => flip("large", &mut c.large),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
-            Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
             Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
@@ -500,8 +494,8 @@ mod tests {
         let mut m = model();
         assert_eq!(m.apply(Hit::Toggle(Item::SoundDone)), Some(Change::Config("sound_done", Value::Bool(true))));
         assert!(m.cfg.sound_done);
-        assert_eq!(m.apply(Hit::Toggle(Item::Shapes)), Some(Change::Config("session_shapes", Value::Bool(true))));
-        assert!(m.cfg.session_shapes);
+        assert_eq!(m.apply(Hit::Toggle(Item::Critters)), Some(Change::Config("critters", Value::Bool(false))));
+        assert!(!m.cfg.critters);
         assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
