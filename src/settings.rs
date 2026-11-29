@@ -73,6 +73,7 @@ pub enum Item {
     MenuBar,
     Critters,
     Style,
+    Accessories,
     Branch,
     Limit,
     LimitLevels,
@@ -102,6 +103,7 @@ impl Item {
             Item::MenuBar => "Menu bar",
             Item::Critters => "Agentimals",
             Item::Style => "Style",
+            Item::Accessories => "Accessories",
             Item::Branch => "Git branch",
             Item::Limit => "Plan usage",
             Item::LimitLevels => "Color usage by level",
@@ -125,6 +127,7 @@ impl Item {
             Item::Large => "Twice the size, easy to see from afar",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Style => "Animals in burrows, their portraits, or the classic creatures",
+            Item::Accessories => "Hats, scarves and such tell two of a kind apart",
             Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on, in the panel",
             Item::Limit => "5 hour usage: the time of day in a burrow, else a ring around the pill",
@@ -134,7 +137,7 @@ impl Item {
 
     /// Sits under the row above, which switches it on.
     fn indented(self) -> bool {
-        matches!(self, Item::Linger | Item::LimitLevels | Item::Style)
+        matches!(self, Item::Linger | Item::LimitLevels | Item::Style | Item::Accessories)
     }
 
     fn control(self) -> Control {
@@ -154,7 +157,7 @@ impl Item {
 fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     let sounds = vec![Item::Mute, Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume];
     let show = vec![Item::HideWhenEmpty, Item::AutoHide, Item::Linger];
-    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style];
+    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style, Item::Accessories];
     // Only macOS has the menu bar mode.
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
@@ -345,6 +348,7 @@ impl Model {
             Item::Large => self.cfg.large,
             Item::MenuBar => self.cfg.menu_bar,
             Item::Critters => self.cfg.critters,
+            Item::Accessories => self.cfg.accessories,
             Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
@@ -364,7 +368,7 @@ impl Model {
             Item::CritterSounds if !c.critters => Some("Agentimals are off"),
             // The system's sounds have no volume there.
             Item::Volume if cfg!(windows) && !voices => Some("agentimal voices are off"),
-            Item::Style if !c.critters => Some("Agentimals are off"),
+            Item::Style | Item::Accessories if !c.critters => Some("Agentimals are off"),
             Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),
             Item::Linger if !self.auto_hide => Some("auto hide is off"),
             Item::LimitLevels if !c.show_session_limit => Some("plan usage is off"),
@@ -426,6 +430,7 @@ impl Model {
             Hit::Toggle(Item::Large) => flip("large", &mut c.large),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
+            Hit::Toggle(Item::Accessories) => flip("accessories", &mut c.accessories),
             Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
@@ -741,6 +746,9 @@ mod tests {
         assert!(m.cfg.sound_done);
         assert_eq!(m.apply(Hit::Toggle(Item::Critters)), Some(Change::Config("critters", Value::Bool(false))));
         assert!(!m.cfg.critters);
+        assert!(m.on(Item::Accessories) && m.inert(Item::Accessories).is_some());
+        assert_eq!(m.apply(Hit::Toggle(Item::Accessories)), Some(Change::Config("accessories", Value::Bool(false))));
+        assert!(!m.on(Item::Accessories));
         assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));

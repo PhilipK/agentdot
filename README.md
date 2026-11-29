@@ -68,6 +68,7 @@ A repository gets an animal the first time a session runs there and keeps it, wo
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
 With more than twelve repositories some share. Each session also has one of 12 looks (plain, or an
 accessory such as a scarf, a top hat or a balloon), worn only while two of a kind are on screen.
+Turn Accessories off in the settings, or set `accessories` to `false`, and nobody wears any.
 
 To pick animals yourself, click one in the field guide of the [settings](#settings) window and then
 a repository, or name repositories in the [config](#config) by folder, by the name in their origin
@@ -428,6 +429,7 @@ shows it and saves nothing until it is fixed.
   "session_limit_levels": true,
   "critters": true,
   "style": "burrow",
+  "accessories": true,
   "status_face": false,
   "repo_critters": {},
   "show_branch": true,

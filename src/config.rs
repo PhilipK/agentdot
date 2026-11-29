@@ -188,6 +188,8 @@ pub struct Config {
     pub critters: bool,
     /// What sessions look like with `critters` on. The macOS menu bar has tiles for a burrow.
     pub style: Art,
+    /// Let critters of a kind wear something to tell them apart.
+    pub accessories: bool,
     /// Put the animal's face in front of the status line, as plain text.
     pub status_face: bool,
     /// Animals picked for repositories, by folder name, origin name or full path. The rest get
@@ -226,6 +228,7 @@ impl Default for Config {
             session_limit_levels: true,
             critters: true,
             style: Art::Burrow,
+            accessories: true,
             status_face: false,
             repo_critters: Default::default(),
             show_branch: true,

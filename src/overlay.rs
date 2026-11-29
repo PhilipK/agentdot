@@ -568,17 +568,17 @@ impl Core {
         view
     }
 
-    /// The lineup as it is drawn: accessories come out only where two animals are alike.
+    /// The lineup as it is drawn: accessories, unless turned off, come out only where two animals
+    /// are alike, or on every classic creature.
     fn cast(&self) -> Vec<Session> {
         let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
-        if self.cfg.style != Art::Classic {
-            let animals: Vec<Animal> = sessions.iter().map(Session::animal).collect();
-            for s in &mut sessions {
-                let animal = s.animal();
-                let alone = animals.iter().filter(|&&a| a == animal).count() == 1;
-                if let Some(c) = s.critter.as_mut().filter(|_| alone) {
-                    c.accessory = Accessory::Plain;
-                }
+        let animals: Vec<Animal> = sessions.iter().map(Session::animal).collect();
+        for s in &mut sessions {
+            let animal = s.animal();
+            let alone = || animals.iter().filter(|&&a| a == animal).count() == 1;
+            let bare = !self.cfg.accessories || self.cfg.style != Art::Classic && alone();
+            if let Some(c) = s.critter.as_mut().filter(|_| bare) {
+                c.accessory = Accessory::Plain;
             }
         }
         sessions
@@ -2499,6 +2499,13 @@ mod tests {
         let worn = |core: &Core| core.cast().iter().map(|s| s.critter.as_ref().unwrap().accessory).collect::<Vec<_>>();
         assert_eq!(worn(&core), [Accessory::Crown, Accessory::Crown, Accessory::Plain]);
         core.cfg.style = Art::Classic;
+        assert_eq!(worn(&core), [Accessory::Crown; 3]);
+        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+            (core.cfg.style, core.cfg.accessories) = (style, false);
+            assert_eq!(worn(&core), [Accessory::Plain; 3]);
+        }
+        // Turned on again, each has its own back.
+        core.cfg.accessories = true;
         assert_eq!(worn(&core), [Accessory::Crown; 3]);
     }
 
