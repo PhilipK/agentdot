@@ -304,7 +304,7 @@ fn hero() {
     // then off the bottom.
     let pill_w = Core::demo(Config::default(), busy()).desired_size().0 as f32;
     let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
-    let row = (w - MARGIN - 34.0, MARGIN + 40.0);
+    let row = (w - MARGIN - 34.0, MARGIN + 134.0);
     let away = (w - 150.0, h + 10.0);
     let start = (190.0, 240.0);
     let ease = |a: f32| {
@@ -398,7 +398,7 @@ fn panel() {
     let mut core = Core::demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
-    let (px, py) = (w0 as f32 - 34.0, 40.0);
+    let (px, py) = (w0 as f32 - 34.0, 134.0);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
     let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px, y + py);

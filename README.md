@@ -20,7 +20,7 @@ Hover the agentimals for the details, click a row to jump straight to that termi
 * **See it at a glance:** working, done, asking, failed, idle, each further out of its hole than the last.
 * **Know who it is:** each repository has its own animal, twelve in all, with a coat and a voice of its own.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
-  play a sound; the panel shows the whole question first.
+  play a sound; the panel shows the whole question.
 * **Subagents included:** the young of their parent, in front of its hole and in the panel.
 * **Plan usage built in:** the sky goes from morning to dusk as you spend your 5 hour limit, and at night
   a countdown shows when you can resume.
@@ -142,8 +142,8 @@ Both go together, and work with plain dots too. The macOS menu bar keeps its row
 
 ## The panel
 
-Hover the pill to expand it. Whoever needs you comes first, then finished turns, then those at
-work; the order holds still while the pointer is in the panel. A question or failure shows in full
+Hover the pill to expand it. The sessions come in the same order as in the pill, and whoever needs
+you has a tinted row. A question or failure shows in full
 with the command it is about, and an idle session takes a single line. Each row has the project and time in that state, the session's title (the one in its
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.

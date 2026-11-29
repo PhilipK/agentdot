@@ -275,20 +275,6 @@ fn folded(s: &Session) -> bool {
     s.status == Status::Idle && s.subagents.is_empty() && s.denials.is_empty() && s.task_progress().is_none()
 }
 
-/// Panel order: whoever needs the user most first, then oldest first.
-fn panel_rank(s: &Session) -> (u8, u64, u64, String) {
-    let group = match s.status {
-        _ if s.status.is_urgent() && !s.seen => 0,
-        Status::Done if !s.seen => 1,
-        Status::NeedsInput | Status::Error => 1,
-        Status::Working => 2,
-        Status::Done => 3,
-        Status::Idle => 4,
-    };
-    // Whoever has waited longest.
-    (group, if group == 0 { s.since } else { 0 }, s.started, s.id.clone())
-}
-
 /// What the pointer is over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Target {
@@ -429,8 +415,6 @@ pub struct Core {
     config_mtime: Option<std::time::SystemTime>,
     /// Left button held on the pill or panel.
     press: Option<Press>,
-    /// Sessions by id in the panel's order when the pointer entered it.
-    order: Vec<String>,
 }
 
 /// Moving this far (logical px) with the button held turns a click into a drag.
@@ -492,7 +476,6 @@ impl Core {
             watch_config: true,
             config_mtime: config_mtime(),
             press: None,
-            order: Vec::new(),
         };
         core.adopt(true);
         core
@@ -526,7 +509,6 @@ impl Core {
             watch_config: false,
             config_mtime: None,
             press: None,
-            order: Vec::new(),
         }
     }
 
@@ -561,9 +543,6 @@ impl Core {
             let going: Vec<&Session> = going.collect();
             view.sessions.extend(going);
             view.sessions.sort_by(|a, b| (a.started, &a.id).cmp(&(b.started, &b.id)));
-        }
-        if self.expanded && !self.hover_strip {
-            self.sort_panel(&mut view.sessions);
         }
         view
     }
@@ -677,27 +656,6 @@ impl Core {
             }
         }
         st
-    }
-
-    /// Put the panel's sessions in order. While the pointer is in the panel they stay put, so that
-    /// nothing moves under a click.
-    fn sort_panel(&self, sessions: &mut [&Session]) {
-        let held = self.hover.is_some() && !self.hover_strip;
-        let place = |s: &Session| self.order.iter().position(|id| *id == s.id);
-        match held && !self.order.is_empty() {
-            true => sessions.sort_by_cached_key(|s| (place(s).unwrap_or(usize::MAX), panel_rank(s))),
-            false => sessions.sort_by_cached_key(|s| panel_rank(s)),
-        }
-    }
-
-    /// Remember the panel's order for while the pointer is in it.
-    fn note_order(&mut self) {
-        if self.expanded && self.hover.is_some() && !self.hover_strip {
-            return;
-        }
-        let mut sessions = self.lineup().sessions;
-        sessions.sort_by_cached_key(|s| panel_rank(s));
-        self.order = sessions.into_iter().map(|s| s.id.clone()).collect();
     }
 
     /// How much larger than its nominal size the window's content is drawn right now.
@@ -1178,7 +1136,6 @@ impl Core {
     /// Timers: hover intent, reaping dead sessions, interrupt detection.
     pub fn tick(&mut self) {
         let now = Instant::now();
-        self.note_order();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
             && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120) {
@@ -2413,29 +2370,19 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_puts_whoever_needs_you_first_and_holds_still_under_the_pointer() {
+    fn the_panel_keeps_the_pills_order_whatever_happens() {
         let mut core = pill_core(4);
-        let set = |core: &mut Core, id: &str, status, since: u64| {
-            let s = core.state.sessions.get_mut(id).unwrap();
-            (s.status, s.since) = (status, since);
-        };
-        let now = ipc::now_ms();
-        set(&mut core, "s0", Status::Idle, now);
-        set(&mut core, "s2", Status::NeedsInput, now - 10);
-        set(&mut core, "s3", Status::Error, now - 90);
         let ids = |core: &Core| core.lineup().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-        // The pill keeps its places.
-        assert_eq!(ids(&core), ["s0", "s1", "s2", "s3"]);
-        core.expanded = true;
-        assert_eq!(ids(&core), ["s3", "s2", "s1", "s0"]);
-        core.note_order();
-        core.hover = Some((10.0, 10.0));
-        set(&mut core, "s1", Status::NeedsInput, now - 500);
-        core.note_order();
-        assert_eq!(ids(&core), ["s3", "s2", "s1", "s0"]);
-        assert_eq!(hit_id(&core, 50.0, (PANEL_PAD + 5.0) as f64), Some("s3".into()));
-        core.hover = None;
-        assert_eq!(ids(&core), ["s1", "s3", "s2", "s0"]);
+        let order = ["s0", "s1", "s2", "s3"];
+        for (id, status) in [("s0", Status::Idle), ("s2", Status::NeedsInput), ("s3", Status::Error), ("s1", Status::Done)] {
+            core.state.sessions.get_mut(id).unwrap().status = status;
+            for (expanded, hover) in [(false, None), (true, None), (true, Some((10.0, 10.0)))] {
+                (core.expanded, core.hover) = (expanded, hover);
+                assert_eq!(ids(&core), order);
+            }
+        }
+        // Rows are hit in that order, the first one from the top.
+        assert_eq!(hit_id(&core, 50.0, (PANEL_PAD + 5.0) as f64), Some("s0".into()));
     }
 
     #[test]
