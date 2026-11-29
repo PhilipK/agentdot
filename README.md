@@ -240,6 +240,7 @@ The same binary builds on all three; `agentimals install` sets up hooks and logi
 | Window | wlr layer shell, overlay layer | topmost layered window, no taskbar button, never takes focus | menu bar item, panel in a borderless window at status level on all Spaces, no Dock icon |
 | Above fullscreen | yes, also games | borderless/windowed fullscreen only; exclusive fullscreen games cover it | yes, including fullscreen Spaces (as the corner pill) |
 | Jump | KWin script raises the terminal window | raises the terminal window (Windows Terminal, VS Code, conhost); no tab switching | activates the terminal app; picks the app, not the exact window/tab, except in kitty and iTerm2 |
+| Multiple displays | the compositor picks the output | drag the pill to any display; remembered by device name | primary display |
 | kitty tab switching | yes | n/a | yes |
 | iTerm2 tab switching | n/a | n/a | yes, through AppleScript; macOS asks once to let agentimals control iTerm2 |
 | tmux pane switching | yes | n/a | yes |
@@ -418,6 +419,9 @@ until the file is fixed, with the reason in the daemon log.
 the margin is measured from the work area, so it keeps clear of the taskbar, menu bar and Dock.
 Dragging the pill sets `corner` and `offset`, `{"x": 300, "y": 14}`: the gaps from the pill to
 that corner's side edge and its top or bottom edge, used in place of `margin`.
+On Windows with more than one display, drag the pill onto any of them: the drop also sets
+`monitor`, that display's device name (`"\\\\.\\DISPLAY2"`), and the pill stays there. Unset, or
+while that display is unplugged, the pill sits on the primary display.
 The daemon watches the file, so changes apply within about two seconds, whether made in the
 settings window or by hand. A save that leaves the file invalid (say, halfway through an edit)
 keeps the last good config and logs why.
