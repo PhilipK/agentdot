@@ -37,6 +37,8 @@ const SUB_TOP: f32 = 35.0;
 const SUB_H: f32 = 16.0;
 const SUB_PAD: f32 = 4.0;
 const SUB_MAX: usize = 4;
+/// Between the branch and the activity after it, with a dot in the middle.
+const DETAIL_GAP: f32 = 11.0;
 /// Center of a session's dot in the panel.
 const DOT_X: f32 = 16.0;
 /// Menu bar strip: side padding, dots shown before "+N", label cap, usage glyph diameter.
@@ -123,10 +125,21 @@ fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
     (v, more)
 }
 
-/// Lines under a session's activity, before its subagents: its branch, task progress, then auto
-/// mode denials.
+/// The session's title, if it has one. It takes the line under the project, and the activity moves
+/// down next to the branch.
+fn title(s: &Session) -> Option<&str> {
+    s.title.as_deref().filter(|t| !t.is_empty())
+}
+
+/// Whether a session has a third line: its branch, its activity when it has a title, or both.
+fn has_detail(s: &Session) -> bool {
+    s.branch.is_some() || title(s).is_some()
+}
+
+/// Lines under a session's first two, before its subagents: its branch and activity, task
+/// progress, then auto mode denials.
 fn info_lines(s: &Session) -> usize {
-    usize::from(s.branch.is_some()) + usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
+    usize::from(has_detail(s)) + usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
 }
 
 /// What the pointer is over.
@@ -904,14 +917,17 @@ impl Core {
             }
             let ms = ipc::now_ms();
             let quiet_after = self.cfg.stuck_after_mins.saturating_mul(60_000);
-            let interrupted = self.state.check_interrupts(ms) | self.state.check_limits(ms) | self.state.check_quiet(ms, quiet_after);
+            let news = self.state.check_interrupts(ms)
+                | self.state.check_limits(ms)
+                | self.state.check_quiet(ms, quiet_after)
+                | self.state.check_titles();
             // Reap a closed settings window.
             if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
                 self.settings = None;
             }
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
-            if reaped || interrupted {
+            if reaped || news {
                 self.changed();
             }
             // Elapsed times in the panel tick over, and branches get switched without an event.
@@ -1287,8 +1303,9 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: 
     }
 }
 
-/// Branch line: two commits on a trunk with a third branching off, and the name.
-fn draw_branch(p: &mut Painter, x: f32, cy: f32, right: f32, branch: &str) {
+/// Branch line: two commits on a trunk with a third branching off, and the name. Returns the width
+/// of the name.
+fn draw_branch(p: &mut Painter, x: f32, cy: f32, right: f32, branch: &str) -> f32 {
     let (dx, c) = (x - 8.0, p.pal.subtle);
     p.rrect(dx - 2.9, cy - 2.6, 1.0, 5.2, 0.5, Some(c), None);
     p.arc(dx - 2.4, cy - 2.2, 4.6, 0.25, std::f32::consts::FRAC_PI_2 - 0.25, 1.0, c);
@@ -1296,7 +1313,7 @@ fn draw_branch(p: &mut Painter, x: f32, cy: f32, right: f32, branch: &str) {
         p.circle(x, y, 1.5, c);
     }
     let name = p.fonts.fit(branch, 10.5, false, right - x);
-    p.text(&name, x, cy + 3.5, 10.5, false, c);
+    p.text(&name, x, cy + 3.5, 10.5, false, c)
 }
 
 /// Task list line: a progress pie, "done/total", and the task in progress (or next up).
@@ -1511,14 +1528,15 @@ fn draw_panel(
         let project = s.project();
         let name = p.fonts.fit(&project, 12.5, true, avail);
         let used = p.text(&name, x, l1, 12.5, true, p.pal.text);
-        let title = s.title.clone().filter(|t| !t.is_empty());
-        let title = title.or_else(|| (s.origin.agent == Agent::Copilot).then(|| "Copilot".to_string()));
-        if let Some(title) = &title {
-            let rest = avail - used - 4.0;
-            if rest > 40.0 {
-                let tt = p.fonts.fit(&format!("· {title}"), 11.5, false, rest);
-                p.text(&tt, x + used + 4.0, l1, 11.5, false, p.pal.subtle);
-            }
+        let title = title(s);
+        let rest = avail - used - 4.0;
+        if title.is_none() && s.origin.agent == Agent::Copilot && rest > 40.0 {
+            let tt = p.fonts.fit("· Copilot", 11.5, false, rest);
+            p.text(&tt, x + used + 4.0, l1, 11.5, false, p.pal.subtle);
+        }
+        if let Some(title) = title {
+            let tt = p.fonts.fit(title, 11.5, false, right - x);
+            p.text(&tt, x, l2, 11.5, false, p.pal.text);
         }
 
         let act_color = match s.status {
@@ -1530,26 +1548,37 @@ fn draw_panel(
             (true, None) => "Usage limit lifted · ready to resume".into(),
             _ => s.activity.clone(),
         };
+        let sx = x + 10.0;
+        let line_y = |j: usize| top + st.sub_top() + (j as f32 + 0.5) * SUB_H;
+        // With a title the activity shares the third line with the branch.
+        let (act_y, act_size) = if title.is_some() { (line_y(0) + 3.5, 10.5) } else { (l2, 11.5) };
         let mut act_right = right;
         if let Some(q) = s.quiet_since.filter(|_| s.status == Status::Working) {
             let quiet = format!("quiet {}", ago(now.saturating_sub(q)));
             let qw = p.fonts.measure(&quiet, 10.5, false);
-            p.text(&quiet, right - qw, l2, 10.5, false, p.pal.warning);
+            p.text(&quiet, right - qw, act_y, 10.5, false, p.pal.warning);
             act_right = right - qw - 8.0;
         }
-        let act = p.fonts.fit(&activity, 11.5, false, act_right - x);
-        p.text(&act, x, l2, 11.5, false, act_color);
+        let mut act_x = x;
+        if let Some(branch) = &s.branch {
+            if title.is_some() {
+                // A long branch leaves the activity at least half of the line.
+                let act_w = p.fonts.measure(&activity, act_size, false) + DETAIL_GAP;
+                let room = act_right - sx;
+                let used = draw_branch(p, sx, line_y(0), sx + (room - act_w).max(room / 2.0), branch);
+                p.text("·", sx + used + 4.0, act_y, act_size, false, p.pal.subtle);
+                act_x = sx + used + DETAIL_GAP;
+            } else {
+                draw_branch(p, sx, line_y(0), right, branch);
+            }
+        }
+        let act = p.fonts.fit(&activity, act_size, false, act_right - act_x);
+        p.text(&act, act_x, act_y, act_size, false, act_color);
 
         let (subs, more) = sub_rows(s);
         let info = info_lines(s);
         let lines = info + subs.len() + usize::from(more > 0);
-        let sx = x + 10.0;
-        let line_y = |j: usize| top + st.sub_top() + (j as f32 + 0.5) * SUB_H;
-        let mut j = 0;
-        if let Some(branch) = &s.branch {
-            draw_branch(p, sx, line_y(j), right, branch);
-            j += 1;
-        }
+        let mut j = usize::from(has_detail(s));
         if s.task_progress().is_some() {
             draw_tasks(p, sx, line_y(j), right, s);
             j += 1;
@@ -1557,7 +1586,7 @@ fn draw_panel(
         if !s.denials.is_empty() {
             draw_denials(p, sx, line_y(j), right, &s.denials, now);
         }
-        if lines > usize::from(s.branch.is_some()) {
+        if lines > usize::from(has_detail(s)) {
             // Faint guide from the session dot down to its last subagent row.
             let y0 = dot_y + dot_r + 3.0;
             let y1 = top + st.sub_top() + (lines as f32 - 0.5) * SUB_H;
@@ -1668,6 +1697,7 @@ mod tests {
             critter: None,
             edits: None,
             branch: None,
+            titles: Default::default(),
         }
     }
 
@@ -1771,6 +1801,25 @@ mod tests {
         core.find_branches();
         assert_eq!(core.desired_size().1, plain);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn title_moves_the_activity_to_the_branch_line() {
+        let mut core = pill_core(2);
+        core.expanded = true;
+        let plain = core.desired_size().1;
+        let s0 = |core: &mut Core, title: Option<&str>, branch: Option<&str>| {
+            let s = core.state.sessions.get_mut("s0").unwrap();
+            s.title = title.map(Into::into);
+            s.branch = branch.map(Into::into);
+            core.desired_size().1
+        };
+        let branch = s0(&mut core, None, Some("main"));
+        assert!(branch > plain);
+        // They share the line, and the activity keeps it without a branch.
+        assert_eq!(s0(&mut core, Some("Fix the login"), Some("main")), branch);
+        assert_eq!(s0(&mut core, Some("Fix the login"), None), branch);
+        assert_eq!(s0(&mut core, Some(""), None), plain);
     }
 
     #[test]

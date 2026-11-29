@@ -209,6 +209,12 @@ pub struct Compaction {
 /// Give up on a compaction that never reported back (blocked by another hook) after this long.
 const COMPACT_STALE_MS: u64 = 10 * 60_000;
 
+const TITLE_MAX: usize = 60;
+
+/// How far back to look for a title in a transcript not read before. Claude Code repeats it now
+/// and then, but one long turn can write megabytes in between.
+const TITLE_BACKLOG: u64 = 16 * 1024 * 1024;
+
 /// How long finished subagents stay listed.
 pub const SUBAGENT_LINGER_MS: u64 = 20_000;
 
@@ -274,6 +280,55 @@ pub struct Session {
     /// Branch it works on, filled in for the panel while that shows branches.
     #[serde(skip)]
     pub branch: Option<String>,
+    /// Where `title` comes from, see `State::check_titles`.
+    #[serde(skip)]
+    pub titles: Titles,
+}
+
+/// Names a session's transcript gave it, the way Claude Code titles its terminal tab.
+#[derive(Clone, Debug, Default)]
+pub struct Titles {
+    /// Transcript read so far, and up to which byte.
+    path: String,
+    pos: u64,
+    /// Given by the user (`/rename`), wins over the generated one.
+    custom: Option<String>,
+    generated: Option<String>,
+}
+
+impl Titles {
+    /// Read what was added to the transcript at `path` since the last time.
+    fn read(&mut self, path: &str) -> Option<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let len = std::fs::metadata(path).ok()?.len();
+        if self.path != path || len < self.pos {
+            *self = Titles { path: path.to_string(), pos: len.saturating_sub(TITLE_BACKLOG), ..Titles::default() };
+        }
+        if len == self.pos {
+            return None;
+        }
+        let mut f = std::fs::File::open(path).ok()?;
+        f.seek(SeekFrom::Start(self.pos)).ok()?;
+        let mut buf = Vec::new();
+        f.take(len - self.pos).read_to_end(&mut buf).ok()?;
+        // The last line may still be being written.
+        let end = buf.iter().rposition(|&b| b == b'\n')? + 1;
+        self.pos += end as u64;
+        for line in buf[..end].split(|&b| b == b'\n') {
+            // Messages can be huge, title entries are not.
+            if line.len() > 4096 || !line.windows(8).any(|w| w == b"-title\",") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+            let title = |key| s(&v, key).map(|t| one_line(t, TITLE_MAX)).filter(|t| !t.is_empty());
+            match s(&v, "type") {
+                Some("custom-title") => self.custom = title("customTitle"),
+                Some("ai-title") => self.generated = title("aiTitle"),
+                _ => {}
+            }
+        }
+        Some(())
+    }
 }
 
 impl Session {
@@ -628,6 +683,7 @@ impl State {
             critter: None,
             edits: None,
             branch: None,
+            titles: Titles::default(),
         });
         // The new shape avoids the one it had.
         if new_job || self.sessions[&id].shape.is_none() {
@@ -665,7 +721,9 @@ impl State {
                 sess.transcript = Some(t.to_string());
             }
         if let Some(t) = s(p, "session_title") {
-            sess.title = Some(one_line(t, 60));
+            let title = one_line(t, TITLE_MAX);
+            sess.titles.custom = Some(title.clone());
+            sess.title = Some(title);
         }
         if msg.origin.agent_pid.is_some() {
             sess.origin = msg.origin.clone();
@@ -1023,6 +1081,23 @@ impl State {
         }
         changed
     }
+
+    /// Pick up session titles from the transcripts; hooks rarely carry them.
+    pub fn check_titles(&mut self) -> bool {
+        let mut changed = false;
+        for sess in self.sessions.values_mut() {
+            let Some(path) = &sess.transcript else { continue };
+            if sess.titles.read(path).is_none() {
+                continue;
+            }
+            let found = sess.titles.custom.as_ref().or(sess.titles.generated.as_ref());
+            if found.is_some() && sess.title.as_ref() != found {
+                sess.title = found.cloned();
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 /// When a file was last written, in unix millis.
@@ -1221,6 +1296,56 @@ mod tests {
         assert!(st.check_quiet(wrote + 60_000, 60_000));
         assert_eq!(st.sessions["s1"].quiet_since, Some(wrote));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn title_follows_the_transcript() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("agentdot-title-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.jsonl");
+        let add = |text: &str| {
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        };
+        add("{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n");
+        let mut st = State::default();
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path.to_str().unwrap()}), 1_000);
+        let title = |st: &State| st.sessions["s1"].title.clone();
+        assert!(!st.check_titles());
+        assert_eq!(title(&st), None);
+
+        add("{\"type\":\"ai-title\",\"aiTitle\":\"Fix the login\",\"sessionId\":\"s1\"}\n");
+        assert!(st.check_titles());
+        assert_eq!(title(&st).as_deref(), Some("Fix the login"));
+        // Nothing new, or the same title again, changes nothing.
+        assert!(!st.check_titles());
+        add("{\"type\":\"ai-title\",\"aiTitle\":\"Fix the login\",\"sessionId\":\"s1\"}\n");
+        assert!(!st.check_titles());
+
+        // A line still being written waits for its end. Talking about titles sets none.
+        add("{\"type\":\"user\",\"message\":{\"content\":\"ai-title\",\"aiTitle\":\"no\"}}\n{\"type\":\"custom-title\",");
+        assert!(!st.check_titles());
+        add("\"customTitle\":\"Renamed\",\"sessionId\":\"s1\"}\n");
+        assert!(st.check_titles());
+        assert_eq!(title(&st).as_deref(), Some("Renamed"));
+        // The user's name wins over a newer generated one, until it is taken away.
+        add("{\"type\":\"ai-title\",\"aiTitle\":\"Other\",\"sessionId\":\"s1\"}\n");
+        assert!(!st.check_titles());
+        add("{\"type\":\"custom-title\",\"customTitle\":\"\",\"sessionId\":\"s1\"}\n");
+        assert!(st.check_titles());
+        assert_eq!(title(&st).as_deref(), Some("Other"));
+
+        // A title from a hook is the user's too.
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "session_title": "Hooked"}), 2_000);
+        add("{\"type\":\"ai-title\",\"aiTitle\":\"Another\",\"sessionId\":\"s1\"}\n");
+        assert!(!st.check_titles());
+        assert_eq!(title(&st).as_deref(), Some("Hooked"));
+
+        // Without the file the last title stays.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!st.check_titles());
+        assert_eq!(title(&st).as_deref(), Some("Hooked"));
     }
 
     #[test]

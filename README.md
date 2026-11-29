@@ -99,8 +99,8 @@ when it starts, and a new one after `/clear`; resuming keeps it.
 
 ## The panel
 
-Hover the pill to expand it: project, session title, current tool or last answer, and time in
-that state. Left click a row to jump to its terminal window; right click to dismiss it until its
+Hover the pill to expand it: project and time in that state, the session's title (the one in its
+terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
 Drag the pill (or the open panel) to put the agentdots anywhere on screen. The panel shuts while you
@@ -115,7 +115,7 @@ puts it back into that corner.
 In a git repository each row also names the branch, or the short commit when detached. A session
 started in the main checkout whose agent edits files in another worktree of that repository shows
 the worktree's branch. Only the edit tools count; changes made through Bash are not seen. Turn the
-line off with "Branch in the panel" in the settings, or `show_branch`.
+branch off with "Branch in the panel" in the settings, or `show_branch`.
 
 Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
 session lists its subagents as ducklings (up to four, then "+N more") with their type or task,
@@ -338,7 +338,7 @@ next to the socket/state file) and leaves the config flags as they are.
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
 option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
-session shapes, the branch line and the usage ring. Changes apply right away, no restart. They are written to the config file
+session shapes, the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window

@@ -92,7 +92,7 @@ impl Item {
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Shapes => "With critters off, a shape per session",
             Item::Critters => "Little creatures, one kind per repository",
-            Item::Branch => "A line for the git branch a session is on",
+            Item::Branch => "Name the git branch a session is on",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }

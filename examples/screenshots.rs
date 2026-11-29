@@ -56,6 +56,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         critter: Some(critter(species_of(project), Accessory::Plain)),
         edits: None,
         branch: None,
+        titles: Default::default(),
     }
 }
 
