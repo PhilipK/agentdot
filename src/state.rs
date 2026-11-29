@@ -10,8 +10,9 @@ use std::path::Path;
 use crate::critters::Critter;
 use crate::limits::{Hit, Limits};
 use crate::pet::{Book, Moment, Pet};
-use crate::repo::Repo;
+use crate::repo::{self, Repo};
 use crate::shapes::{self, Shape};
+use crate::shell;
 
 /// What a session is doing, ordered from least to most urgent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -273,10 +274,14 @@ pub struct Session {
     /// Its species and accessory, once critters are on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critter: Option<Critter>,
-    /// Folder of the file the main agent last edited, when it is in `cwd`'s repository: sessions
-    /// often stay in the main checkout while working in a worktree.
+    /// Folder the main agent last worked in (edited a file, or took its shell to a worktree), when
+    /// it is in `cwd`'s repository: sessions often stay in the main checkout while working in a
+    /// worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edits: Option<String>,
+    /// Branch of the worktree it works in, kept when that is merged and cleaned up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
     /// Branch it works on, filled in for the panel while that shows branches.
     #[serde(skip)]
     pub branch: Option<String>,
@@ -342,27 +347,44 @@ impl Session {
             .unwrap_or_else(|| self.cwd.clone())
     }
 
-    /// Branch checked out where it last edited, or in its folder.
+    /// Branch checked out where it works, or in its folder. When its worktree is gone, the branch
+    /// that was there.
     pub fn find_branch(&self) -> Option<String> {
-        let edits = self.edits.as_ref().and_then(|d| crate::repo::branch(Path::new(d)));
-        edits.or_else(|| crate::repo::branch(Path::new(&self.cwd)))
+        let edits = self.edits.as_ref().map(Path::new);
+        if self.feature.is_some() && !edits.is_some_and(repo::in_worktree) {
+            return self.feature.clone();
+        }
+        edits.and_then(repo::branch).or_else(|| repo::branch(Path::new(&self.cwd)))
     }
 
-    /// Follow the main agent's edits into other worktrees of its repository.
-    fn track_edit(&mut self, p: &Value) {
+    /// Follow the main agent into other worktrees of its repository: by the files it edits, and by
+    /// where its shell commands go.
+    fn track_work(&mut self, p: &Value) {
         let input = &p["tool_input"];
-        if !matches!(s(p, "tool_name"), Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit")) {
-            return;
-        }
-        let file = s(input, "file_path").or_else(|| s(input, "notebook_path")).or_else(|| s(input, "path"));
-        let Some(file) = file else { return };
         let cwd = Path::new(&self.cwd);
-        let file = cwd.join(file);
-        let Some(dir) = file.parent() else { return };
+        let dir = match s(p, "tool_name") {
+            Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => {
+                let file = s(input, "file_path").or_else(|| s(input, "notebook_path")).or_else(|| s(input, "path"));
+                file.and_then(|f| cwd.join(f).parent().map(Path::to_path_buf))
+            }
+            Some("Bash" | "bash") => {
+                // Commands in the main checkout mostly look around or merge.
+                let visits = shell::visits(s(input, "command").unwrap_or(""), cwd, &crate::config::home());
+                visits.into_iter().rev().find(|d| d.is_dir() && repo::in_worktree(d))
+            }
+            _ => None,
+        };
+        let Some(dir) = dir else { return };
         // Notes elsewhere say nothing about the branch.
-        if Repo::of(dir).key == Repo::of(cwd).key {
+        if Repo::of(&dir).key == Repo::of(cwd).key {
+            self.feature = if repo::in_worktree(&dir) { repo::branch(&dir) } else { None };
             self.edits = Some(dir.to_string_lossy().into_owned());
         }
+    }
+
+    fn forget_work(&mut self) {
+        self.edits = None;
+        self.feature = None;
     }
 
     pub fn shape(&self) -> Shape {
@@ -685,6 +707,7 @@ impl State {
             pet: kept.map(|k| k.pet).unwrap_or_default(),
             critter: None,
             edits: None,
+            feature: None,
             branch: None,
             left: None,
             titles: Titles::default(),
@@ -705,7 +728,7 @@ impl State {
         let sess = self.sessions.get_mut(&id).expect("just inserted");
         if new_job {
             sess.pet = Pet::default();
-            sess.edits = None;
+            sess.forget_work();
         }
         sess.last_event = now;
         sess.quiet_since = None;
@@ -713,9 +736,9 @@ impl State {
         if let Some(cwd) = s(p, "cwd") {
             // Subagents may report a different cwd (worktrees), keep the main one.
             if p.get("agent_id").is_none() {
-                if sess.cwd != cwd {
-                    // Moving says more than the last edit.
-                    sess.edits = None;
+                if sess.cwd != cwd && repo::checkout(Path::new(&sess.cwd)) != repo::checkout(Path::new(cwd)) {
+                    // Moving to another checkout says more than where it worked before.
+                    sess.forget_work();
                 }
                 sess.cwd = cwd.to_string();
             }
@@ -801,9 +824,10 @@ impl State {
             "PostToolUse" | "PostToolUseFailure" => {
                 if event == "PostToolUse" {
                     sess.track_task_tool(p);
-                    if !in_subagent {
-                        sess.track_edit(p);
-                    }
+                }
+                // A failed edit changed nothing, a failed command still says where.
+                if !in_subagent && (event == "PostToolUse" || matches!(s(p, "tool_name"), Some("Bash" | "bash"))) {
+                    sess.track_work(p);
                 }
                 if is_agent_tool(p) {
                     // The launch (background) or the result (foreground) names the agent; use
@@ -1188,12 +1212,56 @@ mod tests {
         // Moving to another folder does.
         assert_eq!(edit(wt.join("a.rs"), &other, None).as_deref(), Some("other"));
         assert_eq!(edit(wt.join("a.rs"), &main, None).as_deref(), Some("task"));
-        // The worktree was cleaned up.
+        // The worktree was cleaned up: still what the session worked on.
         std::fs::remove_dir_all(&wt).unwrap();
-        assert_eq!(st.sessions["s1"].find_branch().as_deref(), Some("main"));
+        assert_eq!(st.sessions["s1"].find_branch().as_deref(), Some("task"));
         // A new job starts over.
         ev(&mut st, "SessionStart", json!({"source": "clear", "cwd": main}), 2);
         assert_eq!(st.sessions["s1"].edits, None);
+        assert_eq!(st.sessions["s1"].find_branch().as_deref(), Some("main"));
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn branch_follows_bash_into_worktrees() {
+        let t = std::env::temp_dir().join(format!("agentdot-bash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (main, other) = (t.join("app"), t.join("other"));
+        for d in [main.join("src"), main.join(".git"), other.join(".git")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(other.join(".git/HEAD"), "ref: refs/heads/other\n").unwrap();
+        // One beside the checkout, one inside it.
+        let (one, two) = (t.join("app-one"), main.join(".worktrees/two"));
+        for (name, wt) in [("one", &one), ("two", &two)] {
+            let git = main.join(".git/worktrees").join(name);
+            std::fs::create_dir_all(&git).unwrap();
+            std::fs::create_dir_all(wt).unwrap();
+            std::fs::write(git.join("HEAD"), format!("ref: refs/heads/{name}\n")).unwrap();
+            std::fs::write(git.join("commondir"), "../..\n").unwrap();
+            std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        }
+
+        let mut st = State::default();
+        let mut run = |event: &str, command: &str, cwd: &Path| {
+            let p = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
+            ev(&mut st, event, p, 1);
+            st.sessions["s1"].find_branch().unwrap_or_default()
+        };
+        assert_eq!(run("PostToolUse", "cargo test", &main), "main");
+        assert_eq!(run("PostToolUse", "cd ../app-one && sed -i s/a/b/ x", &main), "one");
+        // Looking at the main checkout or another repository is not work there.
+        assert_eq!(run("PostToolUse", "cd ../app && git log", &main), "one");
+        assert_eq!(run("PostToolUse", "cd ../other && ls", &main), "one");
+        // Nor is a subfolder another checkout.
+        assert_eq!(run("PostToolUse", "ls", &main.join("src")), "one");
+        // Failing commands went there too.
+        assert_eq!(run("PostToolUseFailure", "cd .worktrees/two && cargo test", &main), "two");
+        std::fs::remove_dir_all(&two).unwrap();
+        assert_eq!(run("PostToolUse", "git status", &main), "two");
+        assert_eq!(run("PostToolUse", "cd ../app-one && ls", &main), "one");
+        assert_eq!(run("PostToolUse", "ls", &other), "other");
         let _ = std::fs::remove_dir_all(t);
     }
 

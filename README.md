@@ -114,9 +114,10 @@ puts it back into that corner.
 </p>
 
 In a git repository each row also names the branch, or the short commit when detached. A session
-started in the main checkout whose agent edits files in another worktree of that repository shows
-the worktree's branch. Only the edit tools count; changes made through Bash are not seen. Turn the
-branch off with "Branch in the panel" in the settings, or `show_branch`.
+started in the main checkout whose agent works in another worktree of that repository (edits files
+there, `cd`s into it or makes it in Bash) shows the worktree's branch, also after the worktree is
+merged and removed, until the agent works elsewhere. Turn the branch off with "Branch in the
+panel" in the settings, or `show_branch`.
 
 Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
 session lists its subagents as ducklings (up to four, then "+N more") with their type or task,

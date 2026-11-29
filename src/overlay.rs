@@ -1776,6 +1776,7 @@ mod tests {
             pet: Default::default(),
             critter: None,
             edits: None,
+            feature: None,
             branch: None,
             left: None,
             titles: Default::default(),

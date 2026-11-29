@@ -46,6 +46,16 @@ pub fn branch(dir: &Path) -> Option<String> {
     }
 }
 
+/// The checkout `dir` is in, told apart by its git directory.
+pub fn checkout(dir: &Path) -> Option<PathBuf> {
+    Some(find(dir)?.git)
+}
+
+/// Whether `dir` is in a worktree rather than the main checkout.
+pub fn in_worktree(dir: &Path) -> bool {
+    find(dir).is_some_and(|f| f.git != f.common)
+}
+
 struct Found {
     /// The main checkout.
     root: PathBuf,
