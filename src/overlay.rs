@@ -592,8 +592,8 @@ impl Core {
     }
 
     /// Give sessions without one their critter: the species of their repository, and an accessory
-    /// when another session already has that species. With `all`, check the others against the
-    /// config too, in case their repository's species changed.
+    /// no other session of that species wears. With `all`, check the others against the config
+    /// too, in case their repository's species changed.
     fn adopt(&mut self, all: bool) {
         if !self.cfg.critters {
             return;
@@ -621,7 +621,9 @@ impl Core {
                 continue;
             }
             let worn: Vec<Accessory> = others.iter().filter(|o| o.species == species).map(|o| o.accessory).collect();
-            sess.critter = Some(Critter { repo: repo.key, species, accessory: Accessory::pick(&worn) });
+            // By id alone, so a resumed session usually finds its own again.
+            let accessory = Accessory::pick(&worn, shapes::seed(&id, 0));
+            sess.critter = Some(Critter { repo: repo.key, species, accessory });
         }
         if self.watch_config && self.state.book != before {
             self.state.book.save();
@@ -1696,8 +1698,7 @@ mod tests {
         assert_eq!(of(&core, "s0").species, of(&core, "s1").species);
         assert_ne!(of(&core, "s0").species, of(&core, "s2").species);
         let worn = ["s0", "s1", "s3"].map(|id| of(&core, id).accessory);
-        assert_eq!(worn, [Accessory::Plain, Accessory::Scarf, Accessory::Bow]);
-        assert_eq!(of(&core, "s2").accessory, Accessory::Plain);
+        assert!(worn[0] != worn[1] && worn[0] != worn[2] && worn[1] != worn[2], "{worn:?}");
         // Moving elsewhere changes nothing.
         let was = of(&core, "s0");
         core.state.sessions.get_mut("s0").unwrap().cwd = "/nowhere/web".into();

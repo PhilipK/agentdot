@@ -106,7 +106,7 @@ impl<'de> Deserialize<'de> for Species {
     }
 }
 
-/// Tells sessions of the same species apart. The first one goes without.
+/// Tells sessions of the same species apart. Going plain is one of the looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Accessory {
     #[default]
@@ -125,7 +125,6 @@ pub enum Accessory {
 }
 
 impl Accessory {
-    /// In the order they are handed out.
     pub const ALL: [Accessory; 12] = [
         Accessory::Plain,
         Accessory::Scarf,
@@ -158,10 +157,12 @@ impl Accessory {
         }
     }
 
-    /// The first of the least worn ones.
-    pub fn pick(worn: &[Accessory]) -> Accessory {
+    /// One of the least worn (so an unworn one while any is left), chosen by `seed`.
+    pub fn pick(worn: &[Accessory], seed: u64) -> Accessory {
         let count = |a: Accessory| worn.iter().filter(|&&w| w == a).count();
-        Accessory::ALL.into_iter().min_by_key(|&a| count(a)).unwrap_or_default()
+        let least = Accessory::ALL.into_iter().map(count).min().unwrap_or(0);
+        let free: Vec<Accessory> = Accessory::ALL.into_iter().filter(|&a| count(a) == least).collect();
+        free[(seed % free.len() as u64) as usize]
     }
 }
 
@@ -926,12 +927,18 @@ mod tests {
 
     #[test]
     fn accessories_go_round() {
-        use Accessory::*;
-        assert_eq!(Accessory::pick(&[]), Plain);
-        assert_eq!(Accessory::pick(&[Plain]), Scarf);
-        assert_eq!(Accessory::pick(&[Plain, Bow]), Scarf);
-        assert_eq!(Accessory::pick(&[Scarf]), Plain);
-        assert_eq!(Accessory::pick(&Accessory::ALL), Plain);
+        // Alone, any look can come up.
+        let n = Accessory::ALL.len() as u64;
+        assert_eq!((0..n).map(|seed| Accessory::pick(&[], seed)).collect::<Vec<_>>(), Accessory::ALL);
+        // No look comes twice before all are worn.
+        let mut worn = Vec::new();
+        for i in 0..n {
+            let a = Accessory::pick(&worn, shapes::seed("s", i));
+            assert!(!worn.contains(&a));
+            worn.push(a);
+        }
+        worn.push(Accessory::Plain);
+        assert!((0..n).all(|seed| Accessory::pick(&worn, seed) != Accessory::Plain));
     }
 
     #[test]

@@ -57,9 +57,9 @@ agentdots stand at the head of their row, larger, and follow the pointer with th
 
 A repository gets a species the first time a session runs there and keeps it, worktrees included.
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
-With more than 32 repositories some share. The first running session of a species goes plain, each
-further one wears something of its own, in this order: scarf, bow, glasses, top hat, headphones,
-balloon, eyepatch, cape, flower, crown, headband.
+With more than 32 repositories some share. Each session also gets one of 12 looks (plain, or an
+accessory such as a scarf, a top hat or a balloon), picked among those no other running session of
+its species has.
 
 To pick species yourself, name repositories in the [config](#config) by folder, by the name in their
 origin URL, or by full path (the rest keep choosing on their own):
