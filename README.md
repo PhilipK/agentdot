@@ -112,6 +112,11 @@ puts it back into that corner.
   <img src="docs/panel.png" alt="expanded panel listing four sessions with subagents and plan usage" width="500">
 </p>
 
+In a git repository each row also names the branch, or the short commit when detached. A session
+started in the main checkout whose agent edits files in another worktree of that repository shows
+the worktree's branch. Only the edit tools count; changes made through Bash are not seen. Turn the
+line off with "Branch in the panel" in the settings, or `show_branch`.
+
 Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
 session lists its subagents as ducklings (up to four, then "+N more") with their type or task,
 current tool and run time. Finished ones linger for 20 s.
@@ -327,7 +332,7 @@ next to the socket/state file) and leaves the config flags as they are.
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
 option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
-session shapes and the usage ring. Changes apply right away, no restart. They are written to the config file
+session shapes, the branch line and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
@@ -357,6 +362,7 @@ shows it and saves nothing until it is fixed.
   "critters": true,
   "repo_critters": {},
   "session_shapes": false,
+  "show_branch": true,
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {

@@ -123,10 +123,10 @@ fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
     (v, more)
 }
 
-/// Lines under a session's activity, before its subagents: task progress, then auto mode
-/// denials.
+/// Lines under a session's activity, before its subagents: its branch, task progress, then auto
+/// mode denials.
 fn info_lines(s: &Session) -> usize {
-    usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
+    usize::from(s.branch.is_some()) + usize::from(s.task_progress().is_some()) + usize::from(!s.denials.is_empty())
 }
 
 /// What the pointer is over.
@@ -630,8 +630,19 @@ impl Core {
         }
     }
 
+    /// Look up which branch each session is on, for the panel.
+    fn find_branches(&mut self) {
+        let show = self.cfg.show_branch;
+        for s in self.state.sessions.values_mut() {
+            s.branch = if show { s.find_branch() } else { None };
+        }
+    }
+
     fn changed(&mut self) {
         self.dirty = true;
+        if self.expanded && self.watch_config {
+            self.find_branches();
+        }
         save_state(&self.state);
         // Write critters down for when their sessions are resumed.
         if self.cfg.critters && self.watch_config {
@@ -893,8 +904,11 @@ impl Core {
             if reaped || interrupted {
                 self.changed();
             }
-            // Elapsed times in the panel tick over.
+            // Elapsed times in the panel tick over, and branches get switched without an event.
             if self.expanded {
+                if self.watch_config {
+                    self.find_branches();
+                }
                 self.dirty = true;
             }
         }
@@ -1263,6 +1277,18 @@ fn draw_subagent(p: &mut Painter, x: f32, cy: f32, right: f32, a: &Subagent, t: 
     }
 }
 
+/// Branch line: two commits on a trunk with a third branching off, and the name.
+fn draw_branch(p: &mut Painter, x: f32, cy: f32, right: f32, branch: &str) {
+    let (dx, c) = (x - 8.0, p.pal.subtle);
+    p.rrect(dx - 2.9, cy - 2.6, 1.0, 5.2, 0.5, Some(c), None);
+    p.arc(dx - 2.4, cy - 2.2, 4.6, 0.25, std::f32::consts::FRAC_PI_2 - 0.25, 1.0, c);
+    for (x, y) in [(dx - 2.4, cy - 3.2), (dx - 2.4, cy + 3.2), (dx + 2.4, cy - 2.2)] {
+        p.circle(x, y, 1.5, c);
+    }
+    let name = p.fonts.fit(branch, 10.5, false, right - x);
+    p.text(&name, x, cy + 3.5, 10.5, false, c);
+}
+
 /// Task list line: a progress pie, "done/total", and the task in progress (or next up).
 fn draw_tasks(p: &mut Painter, x: f32, cy: f32, right: f32, s: &Session) {
     let Some((done, total)) = s.task_progress() else { return };
@@ -1510,6 +1536,10 @@ fn draw_panel(
         let sx = x + 10.0;
         let line_y = |j: usize| top + st.sub_top() + (j as f32 + 0.5) * SUB_H;
         let mut j = 0;
+        if let Some(branch) = &s.branch {
+            draw_branch(p, sx, line_y(j), right, branch);
+            j += 1;
+        }
         if s.task_progress().is_some() {
             draw_tasks(p, sx, line_y(j), right, s);
             j += 1;
@@ -1517,7 +1547,7 @@ fn draw_panel(
         if !s.denials.is_empty() {
             draw_denials(p, sx, line_y(j), right, &s.denials, now);
         }
-        if lines > 0 {
+        if lines > usize::from(s.branch.is_some()) {
             // Faint guide from the session dot down to its last subagent row.
             let y0 = dot_y + dot_r + 3.0;
             let y1 = top + st.sub_top() + (lines as f32 - 0.5) * SUB_H;
@@ -1626,6 +1656,8 @@ mod tests {
             quiet_since: None,
             pet: Default::default(),
             critter: None,
+            edits: None,
+            branch: None,
         }
     }
 
@@ -1684,6 +1716,29 @@ mod tests {
             let y = PANEL_PAD + (i as f32 + 0.5) * CRITTER_ROW_H;
             assert_eq!(hit_id(&core, CRITTER_ROW_X as f64, y as f64), Some(format!("s{i}")));
         }
+    }
+
+    #[test]
+    fn branch_takes_a_line_unless_turned_off() {
+        let dir = std::env::temp_dir().join(format!("agentdot-line-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let mut core = pill_core(2);
+        core.expanded = true;
+        core.cfg.critters = true;
+        let plain = core.desired_size().1;
+        core.state.sessions.get_mut("s0").unwrap().cwd = dir.to_string_lossy().into_owned();
+        core.find_branches();
+        let grown = core.desired_size().1 - plain;
+        assert_eq!(grown as f32, core.style().sub_top() + SUB_H + SUB_PAD - CRITTER_ROW_H);
+        // The session below moved down with it.
+        let y = PANEL_PAD + CRITTER_ROW_H + grown as f32;
+        assert_eq!(hit_id(&core, 100.0, y as f64 - 1.0), Some("s0".into()));
+        assert_eq!(hit_id(&core, 100.0, y as f64 + 1.0), Some("s1".into()));
+        core.cfg.show_branch = false;
+        core.find_branches();
+        assert_eq!(core.desired_size().1, plain);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

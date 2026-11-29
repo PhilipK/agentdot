@@ -54,6 +54,8 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         quiet_since: None,
         pet: Pet::default(),
         critter: Some(critter(species_of(project), Accessory::Plain)),
+        edits: None,
+        branch: None,
     }
 }
 
@@ -152,6 +154,10 @@ fn busy_at(stage: u8) -> State {
     };
     let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
     infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
+    let (mut api, mut docs) = (api, docs);
+    for (s, branch) in [(&mut web, "fix/login-redirect"), (&mut api, "rate-limiting"), (&mut docs, "main"), (&mut infra, "main")] {
+        s.branch = Some(branch.into());
+    }
     state(vec![web, api, docs, infra], Some(63.0))
 }
 
@@ -289,7 +295,7 @@ fn save_png(pix: &Pixmap, name: &str) {
 /// Sessions work, one finishes, one asks for permission; the pointer glides in, the panel
 /// opens over the asking session, the pointer leaves and the pill returns.
 fn hero() {
-    let (w, h) = (500.0, 290.0);
+    let (w, h) = (500.0, 356.0);
     let bg = backdrop(w, h);
     let fps = 20.0;
     let (done_at, ask_at, move_at, open_at, close_at, end) = (1.2, 2.4, 3.6, 4.8, 7.8, 8.8);
@@ -301,7 +307,7 @@ fn hero() {
     // then off the bottom.
     let pill_w = Core::demo(Config::default(), busy()).desired_size().0 as f32;
     let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
-    let row = (w - MARGIN - 34.0, MARGIN + 118.0);
+    let row = (w - MARGIN - 34.0, MARGIN + 134.0);
     let away = (w - 150.0, h + 10.0);
     let start = (190.0, 240.0);
     let ease = |a: f32| {
@@ -390,12 +396,12 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
 
 /// The panel open over the busy sessions, pointer on the api row.
 fn panel() {
-    let (w, h) = (500.0, 300.0);
+    let (w, h) = (500.0, 356.0);
     let mut scene = backdrop(w, h);
     let mut core = Core::demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
-    let (px, py) = (w0 as f32 - 34.0, 118.0);
+    let (px, py) = (w0 as f32 - 34.0, 134.0);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
     let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px, y + py);

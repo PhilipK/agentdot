@@ -103,6 +103,8 @@ pub struct Config {
     /// Species picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
     pub repo_critters: std::collections::BTreeMap<String, Species>,
+    /// Give each session's branch a line in the panel.
+    pub show_branch: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
     pub menu_bar: bool,
@@ -131,6 +133,7 @@ impl Default for Config {
             session_shapes: false,
             critters: true,
             repo_critters: Default::default(),
+            show_branch: true,
             menu_bar: true,
             stuck_after_mins: 10,
             colors: Palette::default(),

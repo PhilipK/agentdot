@@ -42,6 +42,7 @@ pub enum Item {
     MenuBar,
     Shapes,
     Critters,
+    Branch,
     Limit,
     LimitLevels,
 }
@@ -67,6 +68,7 @@ impl Item {
             Item::MenuBar => "Menu bar",
             Item::Shapes => "Session shapes",
             Item::Critters => "Critters",
+            Item::Branch => "Branch in the panel",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
         }
@@ -86,6 +88,7 @@ impl Item {
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Shapes => "With critters off, a shape per session",
             Item::Critters => "Little creatures, one kind per repository",
+            Item::Branch => "A line for the git branch a session is on",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }
@@ -106,7 +109,7 @@ impl Item {
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
     let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::Volume, Item::Mute];
     // Only macOS has the menu bar mode.
-    let look = [Item::MenuBar, Item::Corner, Item::Critters, Item::Shapes, Item::Limit, Item::LimitLevels];
+    let look = [Item::MenuBar, Item::Corner, Item::Critters, Item::Shapes, Item::Branch, Item::Limit, Item::LimitLevels];
     vec![
         ("SOUNDS", sounds.into_iter().filter(|&i| !(cfg!(windows) && i == Item::Volume)).collect()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
@@ -190,6 +193,7 @@ impl Model {
             Item::MenuBar => self.cfg.menu_bar,
             Item::Shapes => self.cfg.session_shapes,
             Item::Critters => self.cfg.critters,
+            Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
             Item::Volume | Item::Linger | Item::Opacity | Item::Corner => false,
@@ -235,6 +239,7 @@ impl Model {
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
+            Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
             Hit::Choice(Item::Volume, i) => {
@@ -466,6 +471,7 @@ mod tests {
         assert!(m.cfg.sound_done);
         assert_eq!(m.apply(Hit::Toggle(Item::Shapes)), Some(Change::Config("session_shapes", Value::Bool(true))));
         assert!(m.cfg.session_shapes);
+        assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
         assert!(m.muted);
         assert_eq!(m.apply(Hit::Toggle(Item::AutoHide)), Some(Change::AutoHide(true)));

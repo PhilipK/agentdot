@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::critters::Critter;
 use crate::limits::{Hit, Limits};
 use crate::pet::{Book, Moment, Pet};
+use crate::repo::Repo;
 use crate::shapes::{self, Shape};
 
 /// What a session is doing, ordered from least to most urgent.
@@ -266,6 +267,13 @@ pub struct Session {
     /// Its species and accessory, once critters are on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critter: Option<Critter>,
+    /// Folder of the file the main agent last edited, when it is in `cwd`'s repository: sessions
+    /// often stay in the main checkout while working in a worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edits: Option<String>,
+    /// Branch it works on, filled in for the panel while that shows branches.
+    #[serde(skip)]
+    pub branch: Option<String>,
 }
 
 impl Session {
@@ -274,6 +282,29 @@ impl Session {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    /// Branch checked out where it last edited, or in its folder.
+    pub fn find_branch(&self) -> Option<String> {
+        let edits = self.edits.as_ref().and_then(|d| crate::repo::branch(Path::new(d)));
+        edits.or_else(|| crate::repo::branch(Path::new(&self.cwd)))
+    }
+
+    /// Follow the main agent's edits into other worktrees of its repository.
+    fn track_edit(&mut self, p: &Value) {
+        let input = &p["tool_input"];
+        if !matches!(s(p, "tool_name"), Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit")) {
+            return;
+        }
+        let file = s(input, "file_path").or_else(|| s(input, "notebook_path")).or_else(|| s(input, "path"));
+        let Some(file) = file else { return };
+        let cwd = Path::new(&self.cwd);
+        let file = cwd.join(file);
+        let Some(dir) = file.parent() else { return };
+        // Notes elsewhere say nothing about the branch.
+        if Repo::of(dir).key == Repo::of(cwd).key {
+            self.edits = Some(dir.to_string_lossy().into_owned());
+        }
     }
 
     pub fn shape(&self) -> Shape {
@@ -593,6 +624,8 @@ impl State {
             quiet_since: None,
             pet: kept.map(|k| k.pet).unwrap_or_default(),
             critter: None,
+            edits: None,
+            branch: None,
         });
         // The new shape avoids the one it had.
         if new_job || self.sessions[&id].shape.is_none() {
@@ -610,6 +643,7 @@ impl State {
         let sess = self.sessions.get_mut(&id).expect("just inserted");
         if new_job {
             sess.pet = Pet::default();
+            sess.edits = None;
         }
         sess.last_event = now;
         sess.quiet_since = None;
@@ -617,6 +651,10 @@ impl State {
         if let Some(cwd) = s(p, "cwd") {
             // Subagents may report a different cwd (worktrees), keep the main one.
             if p.get("agent_id").is_none() {
+                if sess.cwd != cwd {
+                    // Moving says more than the last edit.
+                    sess.edits = None;
+                }
                 sess.cwd = cwd.to_string();
             }
         }
@@ -699,6 +737,9 @@ impl State {
             "PostToolUse" | "PostToolUseFailure" => {
                 if event == "PostToolUse" {
                     sess.track_task_tool(p);
+                    if !in_subagent {
+                        sess.track_edit(p);
+                    }
                 }
                 if is_agent_tool(p) {
                     // The launch (background) or the result (foreground) names the agent; use
@@ -1030,6 +1071,48 @@ mod tests {
             }
         }
         state.apply(msg(p, ts))
+    }
+
+    #[test]
+    fn branch_follows_edits_into_worktrees() {
+        let t = std::env::temp_dir().join(format!("agentdot-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (main, wt, other) = (t.join("app"), t.join("app-task"), t.join("other"));
+        let wt_git = main.join(".git/worktrees/task");
+        for d in [&wt_git, &wt, &other.join(".git")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(other.join(".git/HEAD"), "ref: refs/heads/other\n").unwrap();
+        std::fs::write(wt_git.join("HEAD"), "ref: refs/heads/task\n").unwrap();
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
+
+        let mut st = State::default();
+        let mut edit = |file: std::path::PathBuf, cwd: &Path, agent: Option<&str>| {
+            let mut p = json!({"cwd": cwd, "tool_name": "Edit", "tool_input": {"file_path": file}});
+            if let Some(a) = agent {
+                p["agent_id"] = a.into();
+            }
+            ev(&mut st, "PostToolUse", p, 1);
+            st.sessions["s1"].find_branch()
+        };
+        assert_eq!(edit(main.join("a.rs"), &main, None).as_deref(), Some("main"));
+        // A new folder in the worktree, not there yet when asked.
+        assert_eq!(edit(wt.join("src/new/a.rs"), &main, None).as_deref(), Some("task"));
+        // Other repositories and subagents do not move it.
+        assert_eq!(edit(other.join("a.rs"), &main, None).as_deref(), Some("task"));
+        assert_eq!(edit(main.join("a.rs"), &main, Some("x")).as_deref(), Some("task"));
+        // Moving to another folder does.
+        assert_eq!(edit(wt.join("a.rs"), &other, None).as_deref(), Some("other"));
+        assert_eq!(edit(wt.join("a.rs"), &main, None).as_deref(), Some("task"));
+        // The worktree was cleaned up.
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert_eq!(st.sessions["s1"].find_branch().as_deref(), Some("main"));
+        // A new job starts over.
+        ev(&mut st, "SessionStart", json!({"source": "clear", "cwd": main}), 2);
+        assert_eq!(st.sessions["s1"].edits, None);
+        let _ = std::fs::remove_dir_all(t);
     }
 
     #[test]

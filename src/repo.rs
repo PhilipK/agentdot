@@ -1,5 +1,5 @@
-//! Which repository a directory belongs to, read straight from git's files. Worktrees count as
-//! the repository they were made from.
+//! Which repository a directory belongs to and the branch checked out there, read straight from
+//! git's files. Worktrees count as the repository they were made from.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ pub struct Repo {
 impl Repo {
     pub fn of(dir: &Path) -> Repo {
         let (root, git) = match find(dir) {
-            Some((root, git)) => (root, Some(git)),
+            Some(f) => (f.root, Some(f.common)),
             None => (dir.to_path_buf(), None),
         };
         let root = std::fs::canonicalize(&root).unwrap_or(root);
@@ -31,18 +31,42 @@ impl Repo {
     }
 }
 
-/// The main checkout `dir` belongs to, and its git directory.
-fn find(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+/// The branch checked out in `dir`, or the short commit when HEAD is detached.
+pub fn branch(dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(find(dir)?.git.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref:") {
+        Some(name) => {
+            let name = name.trim();
+            let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+            // Repositories with reftables keep a placeholder here.
+            (name != ".invalid" && !name.is_empty()).then(|| name.to_string())
+        }
+        None => (head.len() >= 7 && head.bytes().all(|b| b.is_ascii_hexdigit())).then(|| head[..7].to_string()),
+    }
+}
+
+struct Found {
+    /// The main checkout.
+    root: PathBuf,
+    /// The checkout's own git directory, which for a worktree is not the repository's.
+    git: PathBuf,
+    /// The repository's git directory.
+    common: PathBuf,
+}
+
+/// The repository `dir` is in.
+fn find(dir: &Path) -> Option<Found> {
     for at in dir.ancestors() {
         let dot = at.join(".git");
         if dot.is_dir() {
-            return Some((at.to_path_buf(), dot));
+            return Some(Found { root: at.to_path_buf(), git: dot.clone(), common: dot });
         }
         let Ok(text) = std::fs::read_to_string(&dot) else { continue };
         let git = at.join(text.trim().strip_prefix("gitdir:")?.trim());
         // Only worktrees have a commondir; a submodule is a repository of its own.
         let Ok(common) = std::fs::read_to_string(git.join("commondir")) else {
-            return Some((at.to_path_buf(), git));
+            return Some(Found { root: at.to_path_buf(), git: git.clone(), common: git });
         };
         let common = git.join(common.trim());
         let common = std::fs::canonicalize(&common).unwrap_or(common);
@@ -51,7 +75,7 @@ fn find(dir: &Path) -> Option<(PathBuf, PathBuf)> {
             // Worktrees of a bare repository.
             _ => common.clone(),
         };
-        return Some((root, common));
+        return Some(Found { root, git, common });
     }
     None
 }
@@ -103,6 +127,16 @@ mod tests {
         assert!(!repo.is_called("agentdot-task"));
         assert_eq!(Repo::of(&main.join("src/deep")), repo);
         assert_eq!(Repo::of(&wt.join("src")), repo);
+        // Each checkout has its own branch.
+        assert_eq!(branch(&main), None);
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(wt_git.join("HEAD"), "ref: refs/heads/fix/task\n").unwrap();
+        assert_eq!(branch(&main.join("src/deep")).as_deref(), Some("main"));
+        assert_eq!(branch(&wt.join("src")).as_deref(), Some("fix/task"));
+        std::fs::write(wt_git.join("HEAD"), "4cec830aa11bb22cc33dd44ee55ff66778899000\n").unwrap();
+        assert_eq!(branch(&wt).as_deref(), Some("4cec830"));
+        std::fs::write(wt_git.join("HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(branch(&wt), None);
         let _ = std::fs::remove_dir_all(t);
     }
 
@@ -117,6 +151,7 @@ mod tests {
         let plain = t.join("notes");
         std::fs::create_dir_all(&plain).unwrap();
         assert_eq!(Repo::of(&plain).key, plain.to_string_lossy());
+        assert_eq!(branch(&plain), None);
         let _ = std::fs::remove_dir_all(t);
     }
 
