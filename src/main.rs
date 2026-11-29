@@ -12,9 +12,6 @@ usage:
   agentimals autohide   toggle auto hide: show only when a session needs you
   agentimals mute       mute or unmute all sounds
   agentimals settings   open the settings window (also the cog in the panel)
-  agentimals message <session id> [text]
-                        type text into a session's terminal and press Enter; without text, open
-                        a box to write it in (also the speech bubble on a panel row)
   agentimals quit       stop the overlay
   agentimals install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
   agentimals uninstall  remove both again";
@@ -40,12 +37,10 @@ fn main() {
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
         "settings" => agentimals::run_settings(),
+        // The message box, when the daemon runs as `agentimals daemon`; not for use by hand.
         "message" => match std::env::args().nth(2) {
-            Some(session) => {
-                let words: Vec<String> = std::env::args().skip(3).collect();
-                agentimals::run_message(&session, (!words.is_empty()).then(|| words.join(" ")))
-            }
-            None => Err("usage: agentimals message <session id> [text]".into()),
+            Some(session) => agentimals::run_message(&session),
+            None => Err("the message box opens from the bubble in the panel".into()),
         },
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),

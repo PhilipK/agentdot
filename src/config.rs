@@ -129,8 +129,8 @@ pub struct Config {
     pub repo_critters: std::collections::BTreeMap<String, Species>,
     /// Name each session's branch in the panel.
     pub show_branch: bool,
-    /// Write sessions messages: the speech bubble on a panel row and `agentimals message`. Off,
-    /// nothing types into a terminal or holds a turn open.
+    /// Write sessions messages: the speech bubble on a working Claude Code session's panel row.
+    /// Off, there is no bubble and hooks never hold a turn open.
     pub messages: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).

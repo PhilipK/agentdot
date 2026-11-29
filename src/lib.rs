@@ -32,16 +32,13 @@ pub fn run_settings() -> Result<(), String> {
     settings_window::run()
 }
 
-/// `agentimals message <session> [text]`: send `text` to the session, or open a small window to
-/// type it in (also the speech bubble on a panel row).
-pub fn run_message(session: &str, text: Option<String>) -> Result<(), String> {
+/// The message box for a session, started by the daemon when its speech bubble is clicked. It
+/// can only send with the key the daemon hands it on stdin, so other programs cannot.
+pub fn run_message(session: &str) -> Result<(), String> {
     if !config::try_load()?.messages {
         return Err("messages are off: turn on \"Message bubble in the panel\" in the settings, or set \"messages\": true in config.json".into());
     }
-    match text {
-        Some(text) => message_window::send(session, &text),
-        None => message_window::run(session),
-    }
+    message_window::run(session)
 }
 
 /// Run the overlay on this platform's backend.

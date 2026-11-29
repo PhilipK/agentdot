@@ -9,7 +9,7 @@ fn main() {
     let result = match args.next().as_deref() {
         Some("settings") => agentimals::run_settings(),
         Some("message") => match args.next() {
-            Some(session) => agentimals::run_message(&session, None),
+            Some(session) => agentimals::run_message(&session),
             None => Err("usage: agentimalsd message <session id>".into()),
         },
         _ => agentimals::run_daemon(),

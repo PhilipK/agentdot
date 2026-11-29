@@ -316,7 +316,6 @@ agentimals jump       # focus the session that most needs you; bind to a global 
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)
-agentimals message <session id> [text]  # type text into that session's terminal (needs messages on); no text opens the message window
 agentimals quit       # stop the daemon
 ```
 
@@ -357,25 +356,21 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Messages
 
 Off by default. Turn on "Message bubble in the panel" in the [settings](#settings), or set `messages`
-to `true` in the [config](#config). While off, there is no bubble, `agentimals message` refuses, and
-hooks never hold a turn open.
+to `true` in the [config](#config). While off, there is no bubble and hooks never hold a turn open.
 
-A hovered row then shows a speech bubble next to its time. Click it to write that session a message:
-a small window opens, and Enter types the message into the session's terminal and presses Enter
-there, raising the terminal as a jump does (Esc cancels, Ctrl+V pastes).
+A hovered row of a Claude Code session that is working (or waiting at a prompt in the middle of a
+turn) then shows a speech bubble next to its time. Click it, write a line, press Enter (Esc cancels,
+Ctrl+V pastes). The message waits in the overlay until the session's turn ends; then its Stop hook
+hands it over and Claude carries on with it, as if you had sent it right after the turn.
 
-- **Windows**: types only once the session's window is in front. It cannot tell tabs apart, so the
-  text goes into whichever tab, pane or editor of that window is showing; with several sessions in
-  one window, bring the right tab up first.
-- **Linux and macOS**: types into the session's tmux pane or kitty window (kitty needs remote
-  control, see [how it works](#how-it-works)). Other
-  terminals cannot be typed into.
-- **No terminal to type into** (the Claude desktop app, say): a working Claude Code session gets the
-  message when its turn ends. Its Stop hook hands it over and Claude carries on with it.
-- **At a permission prompt or question**: nothing is typed, since Enter would answer it. Claude Code
-  gets the message when its turn ends; for Copilot, answer the prompt first.
-- **A Claude app chat waiting for you** (Windows): agentimals brings the app to the front and types
-  there. The app does not say which chat it shows, so the message goes into whichever chat is open.
+Nothing is ever typed into a window, so a message cannot land in the wrong tab, shell, editor or
+chat, and cannot answer a permission prompt. That has limits:
+
+- **Claude Code only.** Copilot's Stop hook cannot carry a turn on, so its rows have no bubble.
+- **Only while it works.** A session already waiting for you has no turn left to end, so it has no
+  bubble either; write to it where it runs.
+- **Only from the box.** The daemon hands each box it opens a one time key, and takes a message
+  only with that key. Other programs, such as another agent, cannot send one.
 
 Waiting messages are kept in memory only: restarting the overlay or turning messages off drops them.
 

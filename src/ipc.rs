@@ -27,9 +27,9 @@ pub enum Request {
     Context { session: String, used: u8 },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
-    /// Type `text` into a session's terminal and press Enter (from the message window or
-    /// `agentimals message`).
-    Send { session: String, text: String },
+    /// A message for a session, from the message box the daemon opened for it with `key`. The
+    /// daemon keeps it for the session's Stop hook and replies with a `SendReply`.
+    Send { session: String, text: String, key: String },
     /// Hand over and forget the messages queued for a session (from its Stop hook). Replies
     /// with a JSON array of strings.
     TakeQueued { session: String },
@@ -405,4 +405,11 @@ mod stop_tests {
         let two: Value = serde_json::from_str(&stop_reply(&["a \"quoted\" one".into(), "b".into()]).unwrap()).unwrap();
         assert!(two["reason"].as_str().unwrap().ends_with("\n- a \"quoted\" one\n- b"));
     }
+}
+
+/// The daemon's answer to `Request::Send`: whether the message was kept, and what to tell the user.
+#[derive(Serialize, Deserialize)]
+pub struct SendReply {
+    pub sent: bool,
+    pub note: String,
 }

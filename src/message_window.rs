@@ -1,5 +1,5 @@
-//! `agentimals message <session>`: a small window with one line to type a message in. Enter hands
-//! it to the daemon, which types it into the session's terminal; Esc closes the window.
+//! The message box (`agentimalsd message <session>`, opened from a speech bubble): one line to type a message in. Enter hands
+//! it to the daemon, which keeps it for the session's Stop hook; Esc closes the window.
 
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Palette};
@@ -65,20 +65,36 @@ fn popup_origin(at: (i32, i32), size: (i32, i32), gap: i32, work: (i32, i32, i32
     (x.min(r - size.0).max(l), y.min(b - size.1).max(t))
 }
 
-/// Send `text` to `session` through the daemon.
-pub fn send(session: &str, text: &str) -> Result<(), String> {
+/// Hand `text` for `session` to the daemon with the box's `key`; the daemon keeps it for the
+/// session's Stop hook. Ok holds what to tell the user.
+fn send(session: &str, text: &str, key: &str) -> Result<String, String> {
     let text = one_line(text);
     if text.is_empty() {
         return Err("nothing to send".into());
     }
-    // The daemon raises the terminal; let it take the foreground from us.
-    ipc::allow_foreground();
-    ipc::send(&Request::Send { session: session.to_string(), text }).map(drop)
+    let conn = ipc::send(&Request::Send { session: session.to_string(), text, key: key.to_string() })?;
+    let mut line = String::new();
+    std::io::BufReader::new(conn).read_line(&mut line).map_err(|e| e.to_string())?;
+    let reply: ipc::SendReply = serde_json::from_str(&line).map_err(|_| "no answer from agentimals".to_string())?;
+    if reply.sent { Ok(reply.note) } else { Err(reply.note) }
+}
+
+/// The key the daemon handed this box on stdin. Without it, as when started by hand from a
+/// terminal, the box cannot send.
+fn key_from_stdin() -> Option<String> {
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return None;
+    }
+    let mut line = String::new();
+    stdin.lock().read_line(&mut line).ok()?;
+    Some(line.trim().to_string()).filter(|k| !k.is_empty())
 }
 
 /// Line breaks would press Enter early in the terminal, so they and tabs become spaces. Other
 /// control characters (Esc, Ctrl+C) would act as keys there, so they go.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let joined: Vec<&str> = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
     let joined = joined.join(" ").replace('\t', " ");
     joined.chars().filter(|c| !c.is_control()).collect()
@@ -123,6 +139,8 @@ struct App {
     session: String,
     project: Option<String>,
     text: String,
+    /// From the daemon, proving this box is the one it opened.
+    key: String,
     error: Option<String>,
     pal: Palette,
     fonts: Fonts,
@@ -134,10 +152,12 @@ struct App {
 }
 
 pub fn run(session: &str) -> Result<(), String> {
+    let key = key_from_stdin().ok_or("open the message box from the bubble in the panel")?;
     let el = EventLoop::new().map_err(|e| format!("message window: {e}"))?;
     let mut app = App {
         session: session.to_string(),
         project: project_of(session),
+        key,
         text: String::new(),
         error: None,
         pal: crate::config::load().colors,
@@ -230,7 +250,7 @@ impl App {
                 let e = p.fonts.fit(e, 11.0, false, lw - 2.0 * PAD);
                 p.text(&e, PAD, 94.0, 11.0, false, pal.error)
             }
-            None => p.text("Enter sends it to the terminal · Esc cancels", PAD, 94.0, 11.0, false, pal.subtle),
+            None => p.text("Claude reads it when this step ends · Esc cancels", PAD, 94.0, 11.0, false, pal.subtle),
         };
 
         let Ok(mut buf) = o.surface.buffer_mut() else { return };
@@ -253,8 +273,8 @@ impl App {
     }
 
     fn submit(&mut self, el: &ActiveEventLoop) {
-        match send(&self.session, &self.text) {
-            Ok(()) => el.exit(),
+        match send(&self.session, &self.text, &self.key) {
+            Ok(_) => el.exit(),
             Err(e) => {
                 self.error = Some(e);
                 self.redraw();
