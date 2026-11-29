@@ -3,7 +3,7 @@
 //! desired logical size, and presents what `render` paints.
 
 use crate::autohide;
-use crate::config::Config;
+use crate::config::{Config, Layout};
 use crate::critters::{self, Accessory, Critter, Scene, Species};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
@@ -61,18 +61,44 @@ const CRITTER_ROW_H: f32 = 46.0;
 const CRITTER_ROW_R: f32 = 11.5;
 const CRITTER_ROW_X: f32 = 20.0;
 const CRITTER_TEXT_X: f32 = 42.0;
+/// Plain dots in a column: space between them, for task bars.
+const COL_GAP: f32 = 9.0;
+/// Critters in a column: space between them and above the first for ears and hops, and below the
+/// last.
+const CRITTER_COL_GAP: f32 = 13.0;
+const CRITTER_COL_TOP: f32 = 11.0;
+const CRITTER_COL_END: f32 = 9.0;
+
+/// Large mode: how much larger the pill is drawn. The panel keeps its text size, but its critters
+/// match those in the pill, and it is wider by what they take.
+const LARGE: f32 = 2.0;
+/// Space at the ends of a large row of critters, to keep task bars clear of the rounded border.
+const LARGE_PAD: f32 = 12.0;
+const LARGE_ROW_H: f32 = 62.0;
+const LARGE_ROW_R: f32 = CRITTER_DOT / 2.0 * LARGE;
+const LARGE_ROW_X: f32 = 28.0;
+const LARGE_TEXT_X: f32 = 58.0;
 
 /// Sizes of the collapsed dots and the panel's rows, and what drawing a dot needs to know besides
 /// its session.
 #[derive(Clone, Copy)]
 struct Style {
     critters: bool,
+    /// The pill is a column: lengths along it go down rather than right.
+    vertical: bool,
+    /// How thick the pill is.
     pill_h: f32,
+    /// Space in the pill or strip before the first dot and after whatever is last.
+    start: f32,
+    end: f32,
     dot: f32,
     gap: f32,
-    /// How far dots sit below the middle of the pill or strip.
+    /// How far dots sit below the middle of a pill or strip that is a row.
     low: f32,
+    panel_w: f32,
     row_h: f32,
+    /// Radius of a critter in the panel.
+    row_r: f32,
     /// Center of a session's dot in the panel.
     row_x: f32,
     text_x: f32,
@@ -81,16 +107,59 @@ struct Style {
 }
 
 impl Style {
-    fn new(critters: bool, strip: bool) -> Style {
+    fn new(cfg: &Config, strip: bool) -> Style {
+        let critters = cfg.critters;
+        let vertical = cfg.layout == Layout::Vertical && !strip;
         let (dot, low) = match (critters, strip) {
             (false, _) => (DOT, 0.0),
             (true, false) => (CRITTER_DOT, CRITTER_LOW),
             (true, true) => (STRIP_CRITTER, STRIP_CRITTER_LOW),
         };
-        let (pill_h, gap) = if critters { (CRITTER_PILL_H, CRITTER_GAP) } else { (PILL_H, GAP) };
-        let (row_h, row_x, text_x) =
-            if critters { (CRITTER_ROW_H, CRITTER_ROW_X, CRITTER_TEXT_X) } else { (ROW_H, DOT_X, 30.0) };
-        Style { critters, pill_h, dot, gap, low, row_h, row_x, text_x, now: 0, scene: Scene::default() }
+        let pill_h = if critters { CRITTER_PILL_H } else { PILL_H };
+        let (start, end, gap) = match (critters, vertical) {
+            (true, true) => (CRITTER_COL_TOP, CRITTER_COL_END, CRITTER_COL_GAP),
+            (false, true) => (PAD, PAD, COL_GAP),
+            (true, false) => {
+                let pad = match (strip, cfg.large) {
+                    (true, _) => STRIP_PAD,
+                    (false, true) => LARGE_PAD,
+                    (false, false) => PAD,
+                };
+                (pad, pad, CRITTER_GAP)
+            }
+            (false, false) => {
+                let pad = if strip { STRIP_PAD } else { PAD };
+                (pad, pad, GAP)
+            }
+        };
+        let (row_h, row_r, row_x, text_x) = match (critters, cfg.large) {
+            (false, _) => (ROW_H, DOT / 2.0, DOT_X, 30.0),
+            (true, false) => (CRITTER_ROW_H, CRITTER_ROW_R, CRITTER_ROW_X, CRITTER_TEXT_X),
+            (true, true) => (LARGE_ROW_H, LARGE_ROW_R, LARGE_ROW_X, LARGE_TEXT_X),
+        };
+        let panel_w = PANEL_W + if critters { text_x - CRITTER_TEXT_X } else { 0.0 };
+        Style {
+            critters,
+            vertical,
+            pill_h,
+            start,
+            end,
+            dot,
+            gap,
+            low,
+            panel_w,
+            row_h,
+            row_r,
+            row_x,
+            text_x,
+            now: 0,
+            scene: Scene::default(),
+        }
+    }
+
+    /// Window size of a pill `len` long.
+    fn pill(&self, len: f32) -> (f32, f32) {
+        if self.vertical { (self.pill_h, len) } else { (len, self.pill_h) }
     }
 
     /// Extra space above a row's text compared to plain rows.
@@ -115,22 +184,22 @@ impl Style {
         full * critters::room(s, self.now)
     }
 
-    /// Width of a dot's place with the gap after it, narrower as a leaving one's closes up.
+    /// Length of a dot's place with the gap after it, narrower as a leaving one's closes up.
     fn slot(&self, s: &Session) -> f32 {
         (self.dot + self.gap) * critters::room(s, self.now)
     }
 
-    /// Width of a row of dots, at least that of one.
-    fn dots_w<'a>(&self, sessions: impl IntoIterator<Item = &'a Session>) -> f32 {
+    /// Length of a row or column of dots, at least that of one.
+    fn dots_len<'a>(&self, sessions: impl IntoIterator<Item = &'a Session>) -> f32 {
         (sessions.into_iter().map(|s| self.slot(s)).sum::<f32>() - self.gap).max(self.dot)
     }
 
-    /// Centers of a row of dots starting at `x`.
-    fn dots_x(&self, sessions: &[Session], mut x: f32) -> Vec<f32> {
+    /// Centers of dots along the pill or strip, starting at `at`.
+    fn dots_at(&self, sessions: &[Session], mut at: f32) -> Vec<f32> {
         let place = |s: &Session| {
             let slot = self.slot(s);
-            let center = x + self.dot / 2.0 * critters::room(s, self.now);
-            x += slot;
+            let center = at + self.dot / 2.0 * critters::room(s, self.now);
+            at += slot;
             center
         };
         sessions.iter().map(place).collect()
@@ -499,7 +568,12 @@ impl Core {
     }
 
     fn style(&self) -> Style {
-        Style { now: ipc::now_ms(), ..Style::new(self.cfg.critters, self.bar) }
+        Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) }
+    }
+
+    /// How much larger than its nominal size the window's content is drawn right now.
+    fn zoom(&self) -> f32 {
+        if self.cfg.large && !self.expanded && !self.bar { LARGE } else { 1.0 }
     }
 
     /// Window size in logical px.
@@ -511,34 +585,32 @@ impl Core {
             let st = self.style();
             let rows: f32 = view.sessions.iter().map(|s| st.session_h(s)).sum();
             let h = PANEL_PAD * 2.0 + rows.max(ROW_H) + FOOT_H;
-            return (PANEL_W as u32, h.ceil() as u32);
+            return (st.panel_w as u32, h.ceil() as u32);
         }
         if self.bar {
             return (1, 1);
         }
-        let st = self.style();
-        if let Some((_, text)) = self.flash {
-            let w = PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true);
-            return (w.ceil() as u32, st.pill_h as u32);
-        }
-        if self.hidden_in(&view) {
+        if self.flash.is_none() && self.hidden_in(&view) {
             return (1, 1);
+        }
+        let st = self.style();
+        let zoom = self.zoom();
+        let sized = |(w, h): (f32, f32)| ((w * zoom).ceil() as u32, (h * zoom).ceil() as u32);
+        if let Some((_, text)) = self.flash {
+            return sized((PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true), st.pill_h));
         }
         let countdown = lv.countdown().map(|c| CLOCK + 4.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
         if n == 0 {
-            return match countdown {
-                Some(cw) => ((PAD * 2.0 + cw).ceil() as u32, st.pill_h as u32),
-                None => (st.pill_h as u32, st.pill_h as u32),
-            };
+            return sized(st.pill(countdown.map_or(st.pill_h, |len| PAD * 2.0 + len)));
         }
-        let mut w = PAD * 2.0 + st.dots_w(view.sessions.iter().copied());
+        let mut len = st.start + st.dots_len(view.sessions.iter().copied()) + st.end;
         if let Some(label) = self.urgent_label(&view) {
-            w += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
+            len += GAP + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
-        if let Some(cw) = countdown {
-            w += GAP + cw;
+        if let Some(c) = countdown {
+            len += GAP + c;
         }
-        (w.ceil() as u32, st.pill_h as u32)
+        sized(st.pill(len))
     }
 
     fn animating(&self) -> bool {
@@ -741,7 +813,7 @@ impl Core {
             let (x, y) = (x as f32, y as f32);
             let foot = self.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
             if y >= foot {
-                let cog = PANEL_W - COG_X;
+                let cog = self.style().panel_w - COG_X;
                 return ((x - cog).abs() <= COG_HIT / 2.0).then_some(Target::Settings);
             }
             // Subagent rows belong to their session's block.
@@ -757,16 +829,16 @@ impl Core {
             }
             return None;
         }
-        let pad = if self.bar { STRIP_PAD } else { PAD };
         let st = self.style();
+        let at = if st.vertical { y } else { x } as f32 / self.zoom();
         let shown = if self.bar { STRIP_MAX } else { usize::MAX };
-        let mut left = pad - st.gap / 2.0;
+        let mut from = st.start - st.gap / 2.0;
         for s in view.sessions.iter().take(shown) {
-            let right = left + st.slot(s);
-            if (left..right).contains(&(x as f32)) {
+            let to = from + st.slot(s);
+            if (from..to).contains(&at) {
                 return s.left.is_none().then(|| Target::Session(s.id.clone()));
             }
-            left = right;
+            from = to;
         }
         None
     }
@@ -1060,19 +1132,22 @@ impl Core {
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
         let mut st = self.style();
+        let zoom = self.zoom();
         if !self.hover_strip {
-            st.scene.pointer = self.hover.map(|(x, y)| (x as f32, y as f32));
+            st.scene.pointer = self.hover.map(|(x, y)| (x as f32 / zoom, y as f32 / zoom));
         }
-        let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
+        // What is drawn below knows nothing of the zoom.
+        let (w, h) = (w as f32 / zoom, h as f32 / zoom);
+        let mut p = Painter { pix: &mut pix, scale: scale * zoom, fonts: &mut self.fonts, pal: self.cfg.colors };
         p.clear();
         if expanded {
-            draw_panel(&mut p, w as f32, h as f32, &sessions, hit.as_ref(), t, &lv, st);
+            draw_panel(&mut p, w, h, &sessions, hit.as_ref(), t, &lv, st);
         } else if self.bar {
             // The strip carries the collapsed view.
         } else if let Some(text) = flash {
-            draw_flash(&mut p, w as f32, st.pill_h, text, opacity);
+            draw_flash(&mut p, w, st.pill_h, text, opacity);
         } else if !hidden {
-            draw_pill(&mut p, w as f32, &sessions, label.as_deref(), t, opacity, &lv, st);
+            draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, st);
         }
         Some(pix)
     }
@@ -1110,7 +1185,7 @@ impl Core {
             }
         } else {
             let st = self.style();
-            items.push(st.dots_w(view.sessions[..parts.shown].iter().copied()));
+            items.push(st.dots_len(view.sessions[..parts.shown].iter().copied()));
         }
         if parts.more > 0 {
             items.push(self.fonts.measure(&format!("+{}", parts.more), LABEL_SIZE, true));
@@ -1169,9 +1244,9 @@ fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &S
     }
     let mut x = STRIP_PAD;
     let shown = &sessions[..parts.shown];
-    draw_dots(p, x, mid + st.low, shown, t, &mut st);
+    draw_dots(p, x, mid, shown, t, &mut st);
     if !shown.is_empty() {
-        x += st.dots_w(shown) + GAP;
+        x += st.dots_len(shown) + GAP;
     }
     let cy = mid;
     if parts.more > 0 {
@@ -1182,7 +1257,7 @@ fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &S
         x += p.text(&text, x, cy + 4.0, LABEL_SIZE, true, p.pal.attention) + GAP;
     }
     if let Some(c) = &parts.countdown {
-        x += draw_countdown(p, x, cy, c, p.pal.error) + GAP;
+        x += draw_countdown(p, x, cy, c, st.vertical, p.pal.error) + GAP;
     }
     if let Some(pct) = parts.usage {
         let (ux, r) = (x + USAGE / 2.0, USAGE / 2.0 - 0.75);
@@ -1217,11 +1292,12 @@ fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
     }
 }
 
-/// The row of dots in the pill or strip, starting at `x`.
-fn draw_dots(p: &mut Painter, x: f32, cy: f32, sessions: &[Session], t: f32, st: &mut Style) {
-    let xs = st.dots_x(sessions, x);
-    st.scene.news = critters::news(sessions, st.now).map(|i| (i, xs[i], cy));
-    for (i, (s, &cx)) in sessions.iter().zip(&xs).enumerate() {
+/// The dots in the pill or strip, starting at `start` along it, whose middle is at `mid` across it.
+fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32, st: &mut Style) {
+    let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
+    let spots: Vec<(f32, f32)> = st.dots_at(sessions, start).into_iter().map(place).collect();
+    st.scene.news = critters::news(sessions, st.now).map(|i| (i, spots[i].0, spots[i].1));
+    for (i, (s, &(cx, cy))) in sessions.iter().zip(&spots).enumerate() {
         draw_dot(p, cx, cy, i, s, t, st);
         if s.left.is_none() {
             draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
@@ -1443,17 +1519,28 @@ fn draw_clock(p: &mut Painter, cx: f32, cy: f32, c: Rgba) {
     p.rrect(cx - 0.6, cy - 0.6, r - 1.8, 1.2, 0.6, Some(c), None);
 }
 
-/// Clock plus countdown starting at `x`. Returns the width used.
-fn draw_countdown(p: &mut Painter, x: f32, cy: f32, text: &str, c: Rgba) -> f32 {
-    draw_clock(p, x + CLOCK / 2.0, cy, c);
-    let tw = p.text(text, x + CLOCK + 4.0, cy + 4.0, LABEL_SIZE, true, c);
-    CLOCK + 4.0 + tw
+/// Bold text starting at `at` along a pill or strip whose middle is at `mid` across it, reading
+/// down in a column. Returns the length used.
+fn draw_label(p: &mut Painter, at: f32, mid: f32, text: &str, vertical: bool, c: Rgba) -> f32 {
+    if vertical {
+        p.text_down(text, mid - 4.0, at, LABEL_SIZE, true, c)
+    } else {
+        p.text(text, at, mid + 4.0, LABEL_SIZE, true, c)
+    }
+}
+
+/// Clock plus countdown, placed like `draw_label`. Returns the length used.
+fn draw_countdown(p: &mut Painter, at: f32, mid: f32, text: &str, vertical: bool, c: Rgba) -> f32 {
+    let clock = at + CLOCK / 2.0;
+    let (cx, cy) = if vertical { (mid, clock) } else { (clock, mid) };
+    draw_clock(p, cx, cy, c);
+    CLOCK + 4.0 + draw_label(p, at + CLOCK + 4.0, mid, text, vertical, c)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_pill(
     p: &mut Painter,
-    w: f32,
+    (w, h): (f32, f32),
     sessions: &[Session],
     label: Option<&str>,
     t: f32,
@@ -1461,13 +1548,14 @@ fn draw_pill(
     lv: &LimitView,
     mut st: Style,
 ) {
-    let h = st.pill_h;
+    // Along the pill, and across it.
+    let (len, mid) = if st.vertical { (h, w / 2.0) } else { (w, h / 2.0) };
     let urgent = sessions.iter().any(|s| s.status.is_urgent() && !s.seen && s.left.is_none());
     let bg = p.pal.background.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
     // The border doubles as the usage ring, a full lap at 100%. A question or failure takes
     // the whole border over with a peach pulse until it is seen.
     let i = 0.75;
-    let (bw, bh, r) = (w - 2.0 * i, h - 2.0 * i, h / 2.0 - i);
+    let (bw, bh, r) = (w - 2.0 * i, h - 2.0 * i, mid - i);
     if urgent {
         let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
         p.rrect(i, i, bw, bh, r, Some(bg), Some((p.pal.attention.a(pulse), 1.5)));
@@ -1481,22 +1569,22 @@ fn draw_pill(
     if sessions.is_empty() {
         match &countdown {
             Some(c) => {
-                draw_countdown(p, PAD, h / 2.0, c, p.pal.error);
+                draw_countdown(p, PAD, mid, c, st.vertical, p.pal.error);
             }
             None => p.ring(w / 2.0, h / 2.0, 2.5, 1.1, p.pal.faint.a(0.8)),
         }
         return;
     }
-    draw_dots(p, PAD, h / 2.0 + st.low, sessions, t, &mut st);
-    let mut x0 = PAD + st.dots_w(sessions) + GAP;
+    draw_dots(p, st.start, mid, sessions, t, &mut st);
+    let mut at = st.start + st.dots_len(sessions) + GAP;
     if let Some(label) = label {
         let reserve = countdown.as_ref().map_or(0.0, |c| GAP + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
-        let max = w - x0 - PAD - reserve;
+        let max = len - at - st.end - reserve;
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
-        x0 += p.text(&text, x0, h / 2.0 + 4.0, LABEL_SIZE, true, p.pal.attention) + GAP;
+        at += draw_label(p, at, mid, &text, st.vertical, p.pal.attention) + GAP;
     }
     if let Some(c) = &countdown {
-        draw_countdown(p, x0, h / 2.0, c, p.pal.error);
+        draw_countdown(p, at, mid, c, st.vertical, p.pal.error);
     }
 }
 
@@ -1572,24 +1660,25 @@ fn draw_panel(
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(p.pal.text.a(0.07)), None);
         }
         let dot_y = top + st.row_y() * critters::room(s, now);
-        let mut dot_r = DOT / 2.0;
+        let dot_r = st.row_r;
         // Beside a critter saying goodbye the row fades, then closes.
         let fade = critters::fade(s, now);
         let goodbye = |p: &mut Painter| {
             let c = status_color(&p.pal, s.status);
-            critters::draw(p, st.row_x, dot_y, CRITTER_ROW_R, i, s, c, now, t, &st.scene);
+            critters::draw(p, st.row_x, dot_y, st.row_r, i, s, c, now, t, &st.scene);
         };
         if fade <= 0.0 {
             goodbye(p);
             continue;
         }
         if s.left.is_some() {
-            dot_r = CRITTER_ROW_R;
+            // Drawn last, over its fading row.
         } else if st.critters {
-            dot_r = CRITTER_ROW_R;
             let c = status_color(&p.pal, s.status);
             critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
-            critters::draw_say(p, st.row_x + 2.0, dot_y - dot_r - 9.0, s, now, t);
+            // Beside the top of its head, however large that is.
+            let out = (dot_r - CRITTER_ROW_R) * 0.6;
+            critters::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
         } else {
             draw_dot(p, st.row_x, dot_y, i, s, t, &st);
         }
@@ -1830,6 +1919,83 @@ mod tests {
     }
 
     #[test]
+    fn vertical_pill_is_a_column() {
+        let mut core = pill_core(3);
+        for critters in [false, true] {
+            core.cfg.critters = critters;
+            core.cfg.layout = Layout::Horizontal;
+            let row = core.desired_size();
+            core.cfg.layout = Layout::Vertical;
+            let (w, h) = core.desired_size();
+            assert!(w == row.1 && h > 2 * w, "{w}x{h}");
+            let st = core.style();
+            for i in 0..3 {
+                let y = st.start + st.dot / 2.0 + i as f32 * (st.dot + st.gap);
+                assert_eq!(hit_id(&core, 1.0, y as f64), Some(format!("s{i}")));
+                assert_eq!(hit_id(&core, w as f64 - 1.0, y as f64), Some(format!("s{i}")));
+            }
+            // The label and the countdown make it longer, not wider.
+            core.state.sessions.get_mut("s1").unwrap().status = Status::NeedsInput;
+            let (lw, lh) = core.desired_size();
+            assert!(lw == w && lh > h);
+            assert!(core.render(lw, lh, 1.0).is_some());
+            core.state.sessions.get_mut("s1").unwrap().status = Status::Working;
+        }
+    }
+
+    #[test]
+    fn large_mode_doubles_the_pill() {
+        let mut core = pill_core(3);
+        for (critters, layout) in [(true, Layout::Horizontal), (true, Layout::Vertical), (false, Layout::Horizontal)] {
+            (core.cfg.critters, core.cfg.layout, core.cfg.large) = (critters, layout, false);
+            let small = core.desired_size();
+            core.cfg.large = true;
+            let (w, h) = core.desired_size();
+            let pads = if critters && layout == Layout::Horizontal { 4.0 * (LARGE_PAD - PAD) } else { 0.0 };
+            assert_eq!((w, h), (small.0 * 2 + pads as u32, small.1 * 2));
+            assert!(core.render(w, h, 1.0).is_some());
+            let st = core.style();
+            for i in 0..3 {
+                let at = ((st.start + st.dot / 2.0 + i as f32 * (st.dot + st.gap)) * LARGE) as f64;
+                let (x, y) = if st.vertical { (10.0, at) } else { (at, 10.0) };
+                assert_eq!(hit_id(&core, x, y), Some(format!("s{i}")));
+            }
+        }
+        // Hidden stays hidden.
+        core.state.sessions.clear();
+        assert_eq!(core.desired_size(), (1, 1));
+    }
+
+    #[test]
+    fn large_mode_grows_the_panels_critters() {
+        let mut core = pill_core(3);
+        core.expanded = true;
+        core.cfg.critters = true;
+        let (w, h) = core.desired_size();
+        core.cfg.large = true;
+        let large = core.desired_size();
+        assert_eq!(large, (w + (LARGE_TEXT_X - CRITTER_TEXT_X) as u32, h + 3 * (LARGE_ROW_H - CRITTER_ROW_H) as u32));
+        for i in 0..3 {
+            let y = PANEL_PAD + (i as f32 + 0.5) * LARGE_ROW_H;
+            assert_eq!(hit_id(&core, LARGE_ROW_X as f64, y as f64), Some(format!("s{i}")));
+        }
+        let cog = (large.0 as f64 - COG_X as f64, large.1 as f64 - 12.0);
+        assert_eq!(core.hit(cog.0, cog.1), Some(Target::Settings));
+        assert!(core.render(large.0, large.1, 1.0).is_some());
+    }
+
+    #[test]
+    fn the_menu_bar_strip_ignores_layout_and_large_mode() {
+        let mut core = bar_core(3);
+        core.cfg.critters = true;
+        let size = core.strip_size(22.0);
+        (core.cfg.layout, core.cfg.large) = (Layout::Vertical, true);
+        assert_eq!(core.strip_size(22.0), size);
+        let x = STRIP_PAD + STRIP_CRITTER / 2.0 + STRIP_CRITTER + CRITTER_GAP;
+        assert_eq!(hit_id(&core, x as f64, 11.0), Some("s1".into()));
+    }
+
+    #[test]
     fn alerts_are_in_the_voice_of_the_sessions_species() {
         let mut core = pill_core(2);
         core.cfg.critters = true;
@@ -1996,7 +2162,9 @@ mod tests {
             }
             core.expanded = false;
         }
-        // Closing.
+        // Closing, however long the frames above took.
+        let at = ipc::now_ms() - 1_000;
+        core.leaving.iter_mut().for_each(|s| s.left = s.left.map(|x| Exit { at, ..x }));
         let part = core.desired_size().0;
         age_leavers(&mut core, 500);
         let closed = core.desired_size().0;

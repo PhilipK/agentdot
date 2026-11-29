@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release --example screenshots
 
-use agentdot::config::Config;
+use agentdot::config::{Config, Layout};
 use agentdot::critters::{self, Accessory, Critter, Scene, Species};
 use agentdot::ipc::now_ms;
 use agentdot::limits::{Hit, Window};
@@ -667,6 +667,29 @@ fn backdrop_plain(w: f32, h: f32) -> Pixmap {
     pix
 }
 
+/// The pill as a row and as a column, each at normal size and in large mode.
+fn layouts() {
+    let (w, h) = (500.0, 420.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    let cases = [
+        ("horizontal", Layout::Horizontal, false, 22.0, 48.0),
+        ("horizontal, large", Layout::Horizontal, true, 22.0, 150.0),
+        ("vertical", Layout::Vertical, false, 338.0, 48.0),
+        ("vertical, large", Layout::Vertical, true, 410.0, 48.0),
+    ];
+    for (caption, layout, large, x, y) in cases {
+        let mut core = Core::demo(Config { layout, large, ..Config::default() }, busy());
+        core.demo_pose(false, None, None, 0.3);
+        let ((pw, _), pix) = overlay(&mut core);
+        place(&mut scene, &pix, x, y);
+        let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+        let cx = if layout == Layout::Vertical { x + (pw - p.fonts.measure(caption, 11.0, false)) / 2.0 } else { x + 8.0 };
+        p.text(caption, cx, y - 10.0, 11.0, false, SUBTLE);
+    }
+    save_png(&scene, "layouts.png");
+}
+
 /// The settings window in a plain frame, as `agentdot settings` or the panel's cog opens it.
 fn settings_window() {
     let (ww, wh) = (settings::W, settings::height());
@@ -739,6 +762,7 @@ fn main() {
     cast();
     limits();
     panel();
+    layouts();
     menubar();
     hero();
 }

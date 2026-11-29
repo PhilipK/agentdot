@@ -3,7 +3,7 @@
 //! it in a normal desktop window (`agentdot settings`).
 
 use crate::autohide;
-use crate::config::{self, Config, Corner};
+use crate::config::{self, Config, Corner, Layout};
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Rgba};
 use crate::sound;
@@ -15,7 +15,7 @@ pub const W: f32 = 420.0;
 const PAD_X: f32 = 20.0;
 const TOP: f32 = 6.0;
 const HEAD_H: f32 = 30.0;
-const ROW_H: f32 = 42.0;
+const ROW_H: f32 = 38.0;
 const FOOT_H: f32 = 48.0;
 const SWITCH_W: f32 = 30.0;
 const SWITCH_H: f32 = 17.0;
@@ -26,6 +26,7 @@ const LINK: &str = "Open config.json";
 const VOLUMES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const OPACITIES: [f32; 4] = [0.6, 0.75, 0.9, 1.0];
 const LINGERS: [u64; 4] = [10, 25, 60, 120];
+const LAYOUTS: [Layout; 2] = [Layout::Horizontal, Layout::Vertical];
 const CORNERS: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub enum Item {
     HideWhenEmpty,
     Opacity,
     Corner,
+    Layout,
+    Large,
     MenuBar,
     Shapes,
     Critters,
@@ -67,6 +70,8 @@ impl Item {
             Item::HideWhenEmpty => "Hide when no sessions run",
             Item::Opacity => "Pill opacity",
             Item::Corner => "Corner",
+            Item::Layout => "Layout",
+            Item::Large => "Large mode",
             Item::MenuBar => "Menu bar",
             Item::Shapes => "Session shapes",
             Item::Critters => "Critters",
@@ -89,6 +94,8 @@ impl Item {
             Item::HideWhenEmpty => "No pill at all while idle",
             Item::Opacity => "The collapsed pill",
             Item::Corner => "Pick one, or drag the pill anywhere",
+            Item::Layout => "A row or a column",
+            Item::Large => "Twice the size, easy to see from afar",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Shapes => "With critters off, a shape per session",
             Item::Critters => "Little creatures, one kind per repository",
@@ -103,6 +110,7 @@ impl Item {
             Item::Volume => Control::Choice(&["25%", "50%", "75%", "100%"]),
             Item::Opacity => Control::Choice(&["60%", "75%", "90%", "100%"]),
             Item::Linger => Control::Choice(&["10s", "25s", "1m", "2m"]),
+            Item::Layout => Control::Choice(&["Horizontal", "Vertical"]),
             Item::Corner => Control::Corner,
             _ => Control::Toggle,
         }
@@ -113,7 +121,17 @@ impl Item {
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
     let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume, Item::Mute];
     // Only macOS has the menu bar mode.
-    let look = [Item::MenuBar, Item::Corner, Item::Critters, Item::Shapes, Item::Branch, Item::Limit, Item::LimitLevels];
+    let look = [
+        Item::MenuBar,
+        Item::Corner,
+        Item::Layout,
+        Item::Large,
+        Item::Critters,
+        Item::Shapes,
+        Item::Branch,
+        Item::Limit,
+        Item::LimitLevels,
+    ];
     vec![
         ("SOUNDS", sounds.to_vec()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
@@ -195,13 +213,14 @@ impl Model {
             Item::Mute => self.muted,
             Item::AutoHide => self.auto_hide,
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
+            Item::Large => self.cfg.large,
             Item::MenuBar => self.cfg.menu_bar,
             Item::Shapes => self.cfg.session_shapes,
             Item::Critters => self.cfg.critters,
             Item::Branch => self.cfg.show_branch,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
-            Item::Volume | Item::Linger | Item::Opacity | Item::Corner => false,
+            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout => false,
         }
     }
 
@@ -212,6 +231,7 @@ impl Model {
             Item::Volume => near(&VOLUMES, self.cfg.volume),
             Item::Opacity => near(&OPACITIES, self.cfg.opacity),
             Item::Linger => LINGERS.iter().position(|&l| l == self.cfg.auto_hide_linger_secs),
+            Item::Layout => LAYOUTS.iter().position(|&l| l == self.cfg.layout),
             Item::Corner => CORNERS.iter().position(|&c| c == self.cfg.corner),
             _ => None,
         }
@@ -242,6 +262,7 @@ impl Model {
             Hit::Toggle(Item::SoundDone) => flip("sound_done", &mut c.sound_done),
             Hit::Toggle(Item::CritterSounds) => flip("critter_sounds", &mut c.critter_sounds),
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
+            Hit::Toggle(Item::Large) => flip("large", &mut c.large),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
@@ -259,6 +280,10 @@ impl Model {
             Hit::Choice(Item::Linger, i) => {
                 c.auto_hide_linger_secs = *LINGERS.get(i)?;
                 Change::Config("auto_hide_linger_secs", Value::from(c.auto_hide_linger_secs))
+            }
+            Hit::Choice(Item::Layout, i) => {
+                c.layout = *LAYOUTS.get(i)?;
+                Change::Config("layout", Value::from(c.layout.name()))
             }
             Hit::Choice(Item::Corner, i) => {
                 c.corner = *CORNERS.get(i)?;
@@ -389,9 +414,9 @@ pub fn draw(p: &mut Painter, model: &Model, hover: Option<Hit>, w: f32, h: f32) 
                 let segs = segments(p.fonts, item);
                 let text_right = segs.first().map_or(W - PAD_X - SWITCH_W, |s| s.0) - 12.0;
                 let label = p.fonts.fit(item.label(), 12.5, false, text_right - PAD_X);
-                p.text(&label, PAD_X, top + 18.0, 12.5, false, pal.text);
+                p.text(&label, PAD_X, top + 16.0, 12.5, false, pal.text);
                 let desc = p.fonts.fit(item.description(), 10.5, false, text_right - PAD_X);
-                p.text(&desc, PAD_X, top + 33.0, 10.5, false, pal.faint);
+                p.text(&desc, PAD_X, top + 30.0, 10.5, false, pal.faint);
                 let cy = top + ROW_H / 2.0;
                 match item.control() {
                     Control::Toggle => {
@@ -493,6 +518,11 @@ mod tests {
         assert_eq!(m.cfg.volume, 1.0);
         assert_eq!(m.apply(Hit::Choice(Item::Corner, 2)), Some(Change::Config("corner", Value::from("bottom-left"))));
         assert_eq!(m.cfg.corner, Corner::BottomLeft);
+        assert_eq!(m.selected(Item::Layout), Some(0));
+        assert_eq!(m.apply(Hit::Choice(Item::Layout, 1)), Some(Change::Config("layout", Value::from("vertical"))));
+        assert_eq!(m.selected(Item::Layout), Some(1));
+        assert_eq!(m.apply(Hit::Toggle(Item::Large)), Some(Change::Config("large", Value::Bool(true))));
+        assert!(m.on(Item::Large));
         m.apply(Hit::Choice(Item::Linger, 2));
         assert_eq!(m.cfg.auto_hide_linger_secs, 60);
         assert_eq!(m.apply(Hit::Choice(Item::Opacity, 9)), None);

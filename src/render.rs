@@ -327,39 +327,41 @@ impl Painter<'_> {
         self.pix.stroke_path(&path, &paint(c), &st, tf, None);
     }
 
-    /// Stroke the first `frac` of a stadium outline (rounded rect with fully round ends),
-    /// clockwise from the top center: a progress ring around a pill.
+    /// Stroke the first `frac` of a stadium outline (rounded rect with fully round ends), lying or
+    /// standing, clockwise from the top center: a progress ring around a pill.
     #[allow(clippy::too_many_arguments)]
     pub fn stadium_progress(&mut self, x: f32, y: f32, w: f32, h: f32, frac: f32, width: f32, c: Rgba) {
         use std::f32::consts::{FRAC_PI_2, PI};
-        let r = h / 2.0;
-        let straight = (w - h).max(0.0);
-        let total = 2.0 * straight + 2.0 * PI * r;
+        let r = w.min(h) / 2.0;
+        let (across, down) = (w - 2.0 * r, h - 2.0 * r);
+        let quarter = FRAC_PI_2 * r;
+        let total = 2.0 * (across + down) + 2.0 * PI * r;
         let len = total * frac.clamp(0.0, 1.0);
         if len <= 0.0 {
             return;
         }
+        let (x1, y1) = (x + w, y + h);
+        // Straights as (start, direction, length), corners as (center, start angle).
+        let half = across / 2.0;
+        let sides = [
+            ((x + w / 2.0, y), (1.0, 0.0), half, (x1 - r, y + r), -FRAC_PI_2),
+            ((x1, y + r), (0.0, 1.0), down, (x1 - r, y1 - r), 0.0),
+            ((x1 - r, y1), (-1.0, 0.0), across, (x + r, y1 - r), FRAC_PI_2),
+            ((x, y1 - r), (0.0, -1.0), down, (x + r, y + r), PI),
+        ];
         let point = |mut d: f32| -> (f32, f32) {
-            let half = straight / 2.0;
-            if d <= half {
-                return (x + w / 2.0 + d, y);
+            for ((sx, sy), (dx, dy), straight, (cx, cy), a0) in sides {
+                if d <= straight {
+                    return (sx + dx * d, sy + dy * d);
+                }
+                d -= straight;
+                if d <= quarter {
+                    let a = a0 + d / r;
+                    return (cx + r * a.cos(), cy + r * a.sin());
+                }
+                d -= quarter;
             }
-            d -= half;
-            if d <= PI * r {
-                let a = -FRAC_PI_2 + d / r;
-                return (x + w - r + r * a.cos(), y + r + r * a.sin());
-            }
-            d -= PI * r;
-            if d <= straight {
-                return (x + w - r - d, y + h);
-            }
-            d -= straight;
-            if d <= PI * r {
-                let a = FRAC_PI_2 + d / r;
-                return (x + r + r * a.cos(), y + r + r * a.sin());
-            }
-            d -= PI * r;
-            (x + r + d, y)
+            (x + r + d.min(half), y)
         };
         let steps = (len.ceil() as usize).max(2);
         let mut pb = PathBuilder::new();
@@ -375,11 +377,24 @@ impl Painter<'_> {
 
     /// Draw text with its baseline at logical `y`. Returns the advance in logical px.
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool, c: Rgba) -> f32 {
+        self.glyphs(text, x, y, size, bold, c, false)
+    }
+
+    /// Draw text turned a quarter clockwise, reading down from logical `y` with its baseline at
+    /// `x` and its tops to the right. Returns the advance in logical px.
+    pub fn text_down(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool, c: Rgba) -> f32 {
+        self.glyphs(text, x, y, size, bold, c, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn glyphs(&mut self, text: &str, x: f32, y: f32, size: f32, bold: bool, c: Rgba, down: bool) -> f32 {
         let s = self.scale;
         let px = size * s;
         let key_px = (px * 4.0).round() as u32;
-        let mut pen = x * s;
-        let base = y * s;
+        // Along the line, and where its baseline is across it.
+        let start = if down { y } else { x };
+        let mut pen = start * s;
+        let base = if down { x } else { y } * s;
         let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
         let alpha = c.3.clamp(0.0, 1.0);
         for ch in text.chars() {
@@ -390,16 +405,13 @@ impl Painter<'_> {
                 .entry((bold, ch, key_px))
                 .or_insert_with(|| font.rasterize(ch, px));
             let gx = (pen + m.xmin as f32).round() as i32;
-            let gy = (base - m.height as f32 - m.ymin as f32).round() as i32;
+            let top = m.height as f32 + m.ymin as f32;
+            let gy = (if down { base + top } else { base - top }).round() as i32;
             let data = self.pix.data_mut();
             for row in 0..m.height as i32 {
-                let yy = gy + row;
-                if yy < 0 || yy >= ph {
-                    continue;
-                }
                 for col in 0..m.width as i32 {
-                    let xx = gx + col;
-                    if xx < 0 || xx >= pw {
+                    let (xx, yy) = if down { (gy - row - 1, gx + col) } else { (gx + col, gy + row) };
+                    if xx < 0 || xx >= pw || yy < 0 || yy >= ph {
                         continue;
                     }
                     let cov = bitmap[(row * m.width as i32 + col) as usize] as f32 / 255.0 * alpha;
@@ -415,7 +427,7 @@ impl Painter<'_> {
             }
             pen += m.advance_width;
         }
-        pen / s - x
+        pen / s - start
     }
 }
 
@@ -432,6 +444,38 @@ mod tests {
         assert_eq!(Rgba::parse("#ggg"), None);
         assert_eq!(Rgba::parse("#12345"), None);
         assert_eq!(Rgba::parse("#ü1234"), None);
+    }
+
+    /// Bounds (left, top, right, bottom) of what `draw` paints on a `w` x `h` canvas.
+    fn painted(w: u32, h: u32, draw: impl FnOnce(&mut Painter)) -> (u32, u32, u32, u32) {
+        let mut pix = Pixmap::new(w, h).unwrap();
+        let mut fonts = Fonts::load();
+        draw(&mut Painter { pix: &mut pix, scale: 1.0, fonts: &mut fonts, pal: Palette::default() });
+        let on = (0..w * h).filter(|&i| pix.data()[(i * 4 + 3) as usize] > 0).map(|i| (i % w, i / w));
+        on.fold((w, h, 0, 0), |b, (x, y)| (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y)))
+    }
+
+    #[test]
+    fn text_down_is_text_turned_a_quarter() {
+        let c = Palette::default().text;
+        let (l, t, r, b) = painted(60, 20, |p| {
+            p.text("agent", 5.0, 14.0, 12.0, true, c);
+        });
+        // Along stays along, above the baseline (14) becomes right of it (6).
+        let turned = painted(20, 60, |p| {
+            p.text_down("agent", 6.0, 5.0, 12.0, true, c);
+        });
+        assert_eq!(turned, (19 - b, l, 19 - t, r));
+    }
+
+    #[test]
+    fn usage_ring_goes_around_a_standing_pill() {
+        let c = Palette::default().done;
+        let ring = |frac| painted(34, 90, |p| p.stadium_progress(1.0, 1.0, 32.0, 88.0, frac, 1.5, c));
+        assert_eq!(ring(1.0), (0, 0, 33, 89));
+        // Half a lap: down the right side to the bottom center.
+        let (l, t, r, b) = ring(0.5);
+        assert!((15..=17).contains(&l) && t == 0 && r == 33 && b == 89, "{:?}", (l, t, r, b));
     }
 
     #[test]

@@ -25,6 +25,25 @@ impl Corner {
     }
 }
 
+/// Which way the collapsed pill runs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layout {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
+impl Layout {
+    /// The name `layout` takes in config.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Horizontal => "horizontal",
+            Layout::Vertical => "vertical",
+        }
+    }
+}
+
 impl Corner {
     fn left(self) -> bool {
         matches!(self, Corner::TopLeft | Corner::BottomLeft)
@@ -78,6 +97,11 @@ pub struct Config {
     pub margin: i32,
     /// Set by dragging the pill: its gaps to `corner`'s edges, in place of `margin`.
     pub offset: Option<Offset>,
+    /// Run the pill as a row or as a column. The macOS menu bar is always a row.
+    pub layout: Layout,
+    /// Draw the pill at twice its size, and larger critters in the panel. The macOS menu bar keeps
+    /// its size.
+    pub large: bool,
     /// Play a sound when a session needs permission or has a question.
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
@@ -123,6 +147,8 @@ impl Default for Config {
             corner: Corner::TopRight,
             margin: 14,
             offset: None,
+            layout: Layout::Horizontal,
+            large: false,
             sound_needs_input: true,
             sound_done: false,
             critter_sounds: true,
@@ -240,6 +266,16 @@ mod tests {
         assert!(cfg.critters);
         let cfg: Config = serde_json::from_str(r#"{"critters": false}"#).unwrap();
         assert!(!cfg.critters);
+    }
+
+    #[test]
+    fn large_and_vertical_are_opt_in() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!((cfg.large, cfg.layout), (false, Layout::Horizontal));
+        for layout in [Layout::Horizontal, Layout::Vertical] {
+            let cfg: Config = serde_json::from_value(serde_json::json!({ "large": true, "layout": layout.name() })).unwrap();
+            assert_eq!((cfg.large, cfg.layout), (true, layout));
+        }
     }
 
     #[test]

@@ -98,6 +98,20 @@ when it starts, and a new one after `/clear`; resuming keeps it.
   <img src="docs/shapes.png" alt="all 15 session shapes, idle, working, finished and asking" width="360">
 </p>
 
+## Layout and size
+
+<p align="center">
+  <img src="docs/layouts.png" alt="the pill as a row and as a column, each at normal and at large size" width="500">
+</p>
+
+* **Vertical:** the pill runs down the screen as a column instead of a row, project name and
+  countdown reading downwards. Pick it under Layout in the [settings](#settings), or set `layout`
+  to `vertical` (default `horizontal`).
+* **Large mode:** the pill is drawn at twice its size, and critters in the panel grow to match; the
+  panel's text stays as it is. Turn it on in the settings, or set `large` to `true`.
+
+Both go together, and work with plain dots too. The macOS menu bar keeps its row and size.
+
 ## The panel
 
 Hover the pill to expand it: project and time in that state, the session's title (the one in its
@@ -339,7 +353,7 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
-option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
+option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), critters,
 session shapes, the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
@@ -358,6 +372,8 @@ shows it and saves nothing until it is fixed.
 {
   "corner": "top-right",
   "margin": 14,
+  "layout": "horizontal",
+  "large": false,
   "sound_needs_input": true,
   "sound_done": false,
   "critter_sounds": true,
@@ -395,7 +411,7 @@ color the sessions (purple, green, orange and red in the table above); `attentio
 colors the question border and label, `error` the limit countdown. The usage ring and bar go
 `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, or stay `usage`
 with `session_limit_levels` off. `text`, `subtle` and
-`faint` are the panel's text shades, `faint` also idle sessions. A malformed color or an unknown critter name makes the whole
+`faint` are the panel's text shades, `faint` also idle sessions. A malformed color, an unknown critter name or layout makes the whole
 config invalid: at startup the daemon falls back to defaults, later edits keep the last good config
 until the file is fixed, with the reason in the daemon log.
 
