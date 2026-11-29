@@ -350,6 +350,8 @@ pub struct Core {
     settings: Option<std::process::Child>,
     /// The message window, while open.
     message: Option<std::process::Child>,
+    /// Messages for sessions with no terminal to type into, handed to their next Stop hook.
+    queued: HashMap<String, Vec<String>>,
     /// macOS menu bar mode: the collapsed dots live in a status item strip (`render_strip`),
     /// the backend window only carries the panel.
     bar: bool,
@@ -431,6 +433,7 @@ impl Core {
             dirty: true,
             settings: None,
             message: None,
+            queued: HashMap::new(),
             bar: false,
             hover_strip: false,
             watch_config: true,
@@ -465,6 +468,7 @@ impl Core {
             dirty: true,
             settings: None,
             message: None,
+            queued: HashMap::new(),
             bar: false,
             hover_strip: false,
             watch_config: false,
@@ -752,6 +756,10 @@ impl Core {
             }
             Request::Reload => self.reload(),
             Request::Send { session, text } => self.send(&session, text),
+            Request::TakeQueued { session } => {
+                let msgs = self.take_queued(&session);
+                ipc::reply(conn, serde_json::to_vec(&msgs).unwrap_or_default());
+            }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
@@ -922,10 +930,27 @@ impl Core {
             return;
         };
         s.mark_seen();
-        if let Err(why) = focus::send(s.origin.clone(), text) {
-            self.flash = Some((Instant::now(), why));
+        let working = s.status == Status::Working;
+        if let Err(why) = focus::send(s.origin.clone(), text.clone()) {
+            // No terminal to type into (the Claude app, say): a working Claude session still
+            // gets it at the end of its turn, through its Stop hook.
+            if working && s.origin.agent == Agent::Claude {
+                self.queued.entry(id.to_string()).or_default().push(text);
+                self.flash = Some((Instant::now(), "sent when its turn ends"));
+            } else {
+                self.flash = Some((Instant::now(), why));
+            }
         }
         self.changed();
+    }
+
+    /// Hand over the messages queued for a session, forgetting them.
+    fn take_queued(&mut self, id: &str) -> Vec<String> {
+        let msgs = self.queued.remove(id).unwrap_or_default();
+        if !msgs.is_empty() {
+            self.dirty = true;
+        }
+        msgs
     }
 
     /// Focus the session that most needs the user: questions first, then finished turns.
@@ -2062,6 +2087,28 @@ mod tests {
         assert_eq!(core.voice_of(Some("s0")), None);
         (core.cfg.critter_sounds, core.cfg.critters) = (true, false);
         assert_eq!(core.voice_of(Some("s0")), None);
+    }
+
+    #[test]
+    fn messages_without_a_terminal_wait_for_the_turn_to_end() {
+        // Demo sessions have no terminal, like ones in the Claude app.
+        let mut core = pill_core(3);
+        assert_eq!(core.state.sessions["s0"].origin.agent, Agent::Claude);
+        core.send("s0", "also update the docs".into());
+        core.send("s0", "then commit".into());
+        assert_eq!(core.flash.map(|f| f.1), Some("sent when its turn ends"));
+        // A session already waiting for the user has no turn to end: nothing is kept.
+        core.state.sessions.get_mut("s1").unwrap().status = Status::Done;
+        core.send("s1", "hello".into());
+        assert_ne!(core.flash.map(|f| f.1), Some("sent when its turn ends"));
+        // Nor for Copilot, whose Stop hook cannot carry on.
+        core.state.sessions.get_mut("s2").unwrap().origin.agent = Agent::Copilot;
+        core.send("s2", "hello".into());
+        assert_eq!(core.take_queued("s1"), Vec::<String>::new());
+        assert_eq!(core.take_queued("s2"), Vec::<String>::new());
+        // The Stop hook takes them once.
+        assert_eq!(core.take_queued("s0"), vec!["also update the docs".to_string(), "then commit".to_string()]);
+        assert!(core.take_queued("s0").is_empty());
     }
 
     #[test]

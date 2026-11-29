@@ -30,6 +30,9 @@ pub enum Request {
     /// Type `text` into a session's terminal and press Enter (from the message window or
     /// `agentimals message`).
     Send { session: String, text: String },
+    /// Hand over and forget the messages queued for a session (from its Stop hook). Replies
+    /// with a JSON array of strings.
+    TakeQueued { session: String },
     /// Stop the daemon.
     Quit,
 }
@@ -134,12 +137,50 @@ pub fn run_hook() {
     let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_string(&mut input);
     let Ok(mut payload) = serde_json::from_str::<Value>(&input) else { return };
     trim(&mut payload, 0);
-    let req = Request::Hook(Box::new(HookMsg { origin: origin(), payload, ts: now_ms() }));
+    let origin = origin();
+    // At the end of a Claude Code turn, messages the user queued for this session go in as the
+    // reason not to stop yet: Claude reads them and carries on.
+    let stop = payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && origin.agent == Agent::Claude;
+    let session = payload.get("session_id").and_then(Value::as_str).map(str::to_string);
+    let req = Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms() }));
     let Ok(mut stream) = imp::connect() else { return };
     if let Ok(mut line) = serde_json::to_vec(&req) {
         line.push(b'\n');
         let _ = stream.write_all(&line);
     }
+    if let (true, Some(session)) = (stop, session)
+        && let Some(out) = take_queued(session).and_then(|msgs| stop_reply(&msgs))
+    {
+        println!("{out}");
+    }
+}
+
+/// Messages queued for `session`, waiting at most two seconds so a stuck daemon never holds up
+/// the agent.
+fn take_queued(session: String) -> Option<Vec<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let got = send(&Request::TakeQueued { session }).ok().and_then(|conn| {
+            let mut line = String::new();
+            BufReader::new(conn).read_line(&mut line).ok()?;
+            serde_json::from_str::<Vec<String>>(&line).ok()
+        });
+        let _ = tx.send(got);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
+}
+
+/// The Stop hook output that keeps Claude going with the user's queued messages, if any.
+pub fn stop_reply(msgs: &[String]) -> Option<String> {
+    let reason = match msgs {
+        [] => return None,
+        [one] => format!("The user sent you a message while you worked: {one}"),
+        many => {
+            let list: Vec<String> = many.iter().map(|m| format!("- {m}")).collect();
+            format!("The user sent you messages while you worked:\n{}", list.join("\n"))
+        }
+    };
+    Some(serde_json::json!({ "decision": "block", "reason": reason }).to_string())
 }
 
 /// Send a request to the daemon, returning the connected stream for a reply.
@@ -345,5 +386,21 @@ mod imp {
             }
             each(unsafe { std::fs::File::from_raw_handle(h as _) });
         }
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::stop_reply;
+    use serde_json::Value;
+
+    #[test]
+    fn queued_messages_keep_claude_going() {
+        assert_eq!(stop_reply(&[]), None);
+        let one: Value = serde_json::from_str(&stop_reply(&["run the tests".into()]).unwrap()).unwrap();
+        assert_eq!(one["decision"], "block");
+        assert!(one["reason"].as_str().unwrap().ends_with(": run the tests"));
+        let two: Value = serde_json::from_str(&stop_reply(&["a \"quoted\" one".into(), "b".into()]).unwrap()).unwrap();
+        assert!(two["reason"].as_str().unwrap().ends_with("\n- a \"quoted\" one\n- b"));
     }
 }
