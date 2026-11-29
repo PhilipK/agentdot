@@ -626,7 +626,7 @@ impl Core {
             let repo = Repo::of(std::path::Path::new(dir));
             let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &s)| s);
             let running: Vec<Species> = others.iter().map(|o| o.species).collect();
-            let species = picked.unwrap_or_else(|| book.species_for(&repo.key, &running, ipc::now_ms()));
+            let species = picked.unwrap_or_else(|| book.species_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
             if sess.critter.as_ref().is_some_and(|c| c.species == species) {
                 continue;
             }

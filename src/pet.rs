@@ -3,10 +3,11 @@
 //! back to content on its own.
 
 use crate::critters::Species;
+use crate::repo::Repo;
 use crate::shapes::{self, Shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Cheer a critter starts with and drifts back to.
 const REST: f32 = 0.55;
@@ -127,6 +128,9 @@ pub struct Book {
 const BOOK_MAX: usize = 200;
 const REPOS_MAX: usize = 500;
 
+/// Species picked in the config, by what their repository is called.
+pub type Pins = BTreeMap<String, Species>;
+
 impl Book {
     pub fn path() -> PathBuf {
         crate::config::path().with_file_name("critters.json")
@@ -170,13 +174,22 @@ impl Book {
     }
 
     /// The species of a repository. A new one gets a species that the fewest others have,
-    /// preferably none of the `running` ones, and keeps it.
-    pub fn species_for(&mut self, repo: &str, running: &[Species], now: u64) -> Species {
+    /// by the `pins` or by themselves, preferably none of the `running` ones, and keeps it.
+    pub fn species_for(&mut self, repo: &str, pins: &Pins, running: &[Species], now: u64) -> Species {
         if let Some(home) = self.repos.get_mut(repo) {
             home.seen = now;
             return home.species;
         }
-        let others = |s: Species| self.repos.values().filter(|h| h.species == s).count();
+        // A pinned repository has the pinned species, not the one it once got.
+        let pinned = |key: &str| {
+            !pins.is_empty() && {
+                let repo = Repo::of(Path::new(key));
+                pins.keys().any(|name| repo.is_called(name))
+            }
+        };
+        let own = self.repos.iter().filter(|(key, _)| !pinned(key)).map(|(_, h)| h.species);
+        let taken: Vec<Species> = own.chain(pins.values().copied()).collect();
+        let others = |s: Species| taken.iter().filter(|&&t| t == s).count();
         let rank = |s: Species| (others(s), running.contains(&s));
         let best = Species::all().map(rank).min().unwrap_or_default();
         let free: Vec<Species> = Species::all().filter(|&s| rank(s) == best).collect();
@@ -241,28 +254,43 @@ mod tests {
 
     #[test]
     fn repos_get_their_own_species_for_good() {
+        let pins = Pins::new();
         let mut b = Book::default();
-        let first = b.species_for("/src/a", &[], 1);
-        assert_eq!(b.species_for("/src/a", &[first], 2), first);
+        let first = b.species_for("/src/a", &pins, &[], 1);
+        assert_eq!(b.species_for("/src/a", &pins, &[first], 2), first);
         // All different until the cast runs out.
         let n = Species::all().count();
         let got: std::collections::HashSet<Species> =
-            (1..n).map(|i| b.species_for(&format!("/src/{i}"), &[], 3)).chain([first]).collect();
+            (1..n).map(|i| b.species_for(&format!("/src/{i}"), &pins, &[], 3)).chain([first]).collect();
         assert_eq!(got.len(), n);
         // Then shared, but not with one that is running.
         for i in 0..n - 1 {
-            assert_ne!(b.clone().species_for(&format!("/more/{i}"), &[first], 4), first);
+            assert_ne!(b.clone().species_for(&format!("/more/{i}"), &pins, &[first], 4), first);
         }
         let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
-        assert_eq!(back.clone().species_for("/src/a", &[], 5), first);
+        assert_eq!(back.clone().species_for("/src/a", &pins, &[], 5), first);
+    }
+
+    #[test]
+    fn pinned_species_are_taken_and_free_the_old_one() {
+        let mut b = Book::default();
+        let own = b.species_for("/src/glance", &Pins::new(), &[], 1);
+        let pin = Species::all().find(|&s| s != own).unwrap();
+        let pins = Pins::from([("Glance".to_string(), pin)]);
+        let n = Species::all().count();
+        let got: std::collections::HashSet<Species> =
+            (1..n).map(|i| b.species_for(&format!("/src/{i}"), &pins, &[], 2)).collect();
+        assert_eq!(got.len(), n - 1);
+        assert!(!got.contains(&pin) && got.contains(&own));
     }
 
     #[test]
     fn repos_are_capped_by_last_use() {
+        let pins = Pins::new();
         let mut b = Book::default();
-        b.species_for("/old", &[], 1);
+        b.species_for("/old", &pins, &[], 1);
         for i in 0..REPOS_MAX {
-            b.species_for(&format!("/r{i}"), &[], 2 + i as u64);
+            b.species_for(&format!("/r{i}"), &pins, &[], 2 + i as u64);
         }
         assert_eq!(b.repos.len(), REPOS_MAX);
         assert!(!b.repos.contains_key("/old"));
