@@ -92,6 +92,8 @@ const LARGE_TEXT_X: f32 = 58.0;
 #[derive(Clone, Copy)]
 struct Style {
     critters: bool,
+    /// Hovered rows offer a message bubble.
+    messages: bool,
     /// The pill is a column: lengths along it go down rather than right.
     vertical: bool,
     /// How thick the pill is.
@@ -148,6 +150,7 @@ impl Style {
         let panel_w = PANEL_W + if critters { text_x - CRITTER_TEXT_X } else { 0.0 };
         Style {
             critters,
+            messages: cfg.messages,
             vertical,
             pill_h,
             start,
@@ -711,8 +714,12 @@ impl Core {
     pub fn handle(&mut self, req: Request, conn: Conn) {
         match req {
             Request::Hook(hook) => {
-                let id = hook.payload.get("session_id").and_then(|v| v.as_str()).map(str::to_string);
-                let alert = self.parting(|core| core.state.apply(*hook));
+                let field = |k| hook.payload.get(k).and_then(|v| v.as_str()).map(str::to_string);
+                let (id, stop) = (field("session_id"), field("hook_event_name").as_deref() == Some("Stop"));
+                let mut alert = self.parting(|core| core.state.apply(*hook));
+                if stop && id.as_deref().is_some_and(|id| self.carry_on(id)) {
+                    alert = None;
+                }
                 // Critters first: the alert is in the session's voice.
                 self.adopt(false);
                 if let Some(alert) = alert {
@@ -772,6 +779,9 @@ impl Core {
         match crate::config::try_load() {
             Ok(cfg) => self.cfg = cfg,
             Err(e) => eprintln!("agentimals: bad config, keeping the last good one: {e}"),
+        }
+        if !self.cfg.messages {
+            self.queued.clear();
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
@@ -863,7 +873,7 @@ impl Core {
                         return None;
                     }
                     let (bx, by) = bubble_at(st.panel_w, top, st.lead());
-                    if (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
+                    if self.cfg.messages && (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
                         return Some(Target::Message(s.id.clone()));
                     }
                     return Some(Target::Session(s.id.clone()));
@@ -913,6 +923,7 @@ impl Core {
         if let Some(mut child) = self.message.take()
             && matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
+                let _ = child.wait();
             }
         // The click came to us, so we may hand the foreground on: the box must get the keys.
         ipc::allow_foreground();
@@ -924,6 +935,11 @@ impl Core {
 
     /// Type a message into a session's terminal, raising it.
     fn send(&mut self, id: &str, text: String) {
+        if !self.cfg.messages {
+            self.flash = Some((Instant::now(), "messages are off"));
+            self.dirty = true;
+            return;
+        }
         let Some(s) = self.state.sessions.get_mut(id) else {
             self.flash = Some((Instant::now(), "session is gone"));
             self.dirty = true;
@@ -931,12 +947,16 @@ impl Core {
         };
         s.mark_seen();
         let working = s.status == Status::Working;
+        let asking = s.status == Status::NeedsInput;
         let origin = s.origin.clone();
-        let flash = match focus::send(origin.clone(), text.clone(), false) {
+        // Enter would answer an open prompt, approving whatever it asks permission for.
+        let typed = if asking { Err("answer its prompt first") } else { focus::send(origin.clone(), text.clone(), false) };
+        let flash = match typed {
             Ok(()) => None,
-            // No terminal to type into (the Claude app, say): a working Claude session gets it
-            // at the end of its turn through its Stop hook, which is sure to reach that session.
-            Err(_) if working && origin.agent == Agent::Claude => {
+            // No terminal to type into (the Claude app, say), or a prompt in the way: a Claude
+            // session in the middle of a turn gets it at the end of that turn through its Stop
+            // hook, which is sure to reach that session.
+            Err(_) if (working || asking) && origin.agent == Agent::Claude => {
                 self.queued.entry(id.to_string()).or_default().push(text);
                 Some("sent when its turn ends")
             }
@@ -952,6 +972,22 @@ impl Core {
             self.flash = Some((Instant::now(), f));
         }
         self.changed();
+    }
+
+    /// A turn ended with messages waiting: its Stop hook hands them over and the session goes on,
+    /// so it is not done yet.
+    fn carry_on(&mut self, id: &str) -> bool {
+        if !self.queued.contains_key(id) {
+            return false;
+        }
+        match self.state.sessions.get_mut(id) {
+            Some(s) if s.status == Status::Done => {
+                s.status = Status::Working;
+                s.activity = "Reading your message".into();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Hand over the messages queued for a session, forgetting them.
@@ -1163,12 +1199,16 @@ impl Core {
                 | self.state.check_limits(ms)
                 | self.state.check_quiet(ms, quiet_after)
                 | self.state.check_titles();
-            // Reap a closed settings window.
+            // Reap closed settings and message windows.
             if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
                 self.settings = None;
             }
+            if self.message.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+                self.message = None;
+            }
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
+            self.queued.retain(|k, _| live.contains(k));
             if reaped || news {
                 self.changed();
             }
@@ -1739,8 +1779,8 @@ fn draw_panel(
         let right = w - 12.0;
         let (l1, l2) = (top + st.lead() + 16.0, top + st.lead() + 30.5);
         let time = ago(now.saturating_sub(s.since));
-        // A hovered row offers a message bubble at the end of its first line.
-        let time_right = if hovered && s.left.is_none() {
+        // With messages on, a hovered row offers a bubble at the end of its first line.
+        let time_right = if st.messages && hovered && s.left.is_none() {
             let (bx, by) = bubble_at(w, top, st.lead());
             draw_bubble(p, bx, by, on_bubble);
             right - BUBBLE_ROOM
@@ -2103,6 +2143,7 @@ mod tests {
     fn messages_without_a_terminal_wait_for_the_turn_to_end() {
         // Demo sessions have no terminal, like ones in the Claude app.
         let mut core = pill_core(3);
+        core.cfg.messages = true;
         assert_eq!(core.state.sessions["s0"].origin.agent, Agent::Claude);
         core.send("s0", "also update the docs".into());
         core.send("s0", "then commit".into());
@@ -2122,11 +2163,64 @@ mod tests {
     }
 
     #[test]
+    fn messages_are_off_by_default() {
+        let mut core = pill_core(1);
+        assert!(!core.cfg.messages);
+        // Where the bubble would be is just the row, and nothing is kept for the session.
+        core.expanded = true;
+        let st = core.style();
+        let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+        assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session("s0".into())));
+        core.send("s0", "hello".into());
+        assert_eq!(core.flash.map(|f| f.1), Some("messages are off"));
+        assert!(core.take_queued("s0").is_empty());
+        assert!(!core.state.sessions["s0"].seen);
+    }
+
+    #[test]
+    fn a_message_never_answers_an_open_prompt() {
+        let mut core = pill_core(2);
+        core.cfg.messages = true;
+        // A terminal it could type into, were it not for the prompt.
+        for id in ["s0", "s1"] {
+            let s = core.state.sessions.get_mut(id).unwrap();
+            s.status = Status::NeedsInput;
+            s.origin.tmux = Some("/nowhere/agentimals-test,1,0".into());
+            s.origin.tmux_pane = Some("%0".into());
+        }
+        core.send("s0", "no, use the other one".into());
+        assert_eq!(core.flash.map(|f| f.1), Some("sent when its turn ends"));
+        assert_eq!(core.take_queued("s0"), vec!["no, use the other one".to_string()]);
+        // Copilot's Stop hook cannot carry on, so it is refused.
+        core.state.sessions.get_mut("s1").unwrap().origin.agent = Agent::Copilot;
+        core.send("s1", "no".into());
+        assert_eq!(core.flash.map(|f| f.1), Some("answer its prompt first"));
+        assert!(core.take_queued("s1").is_empty());
+    }
+
+    #[test]
+    fn a_turn_with_messages_waiting_is_not_done() {
+        let mut core = pill_core(1);
+        core.cfg.messages = true;
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(!core.carry_on("s0"));
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Working;
+        core.send("s0", "also update the docs".into());
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(core.carry_on("s0"));
+        assert_eq!(core.state.sessions["s0"].status, Status::Working);
+        core.take_queued("s0");
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(!core.carry_on("s0"));
+    }
+
+    #[test]
     fn the_bubble_on_a_row_writes_that_session_a_message() {
         for critters in [false, true] {
             let mut core = pill_core(3);
             core.expanded = true;
             core.cfg.critters = critters;
+            core.cfg.messages = true;
             let st = core.style();
             let mut top = PANEL_PAD;
             for s in core.lineup().sessions {
@@ -2139,6 +2233,7 @@ mod tests {
         }
         // Clicking it starts the message window, not a jump; a demo core opens nothing.
         let mut core = pill_core(1);
+        core.cfg.messages = true;
         core.expanded = true;
         let st = core.style();
         let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());

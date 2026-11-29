@@ -111,17 +111,8 @@ Hover the pill to expand it: project and time in that state, the session's title
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
-A hovered row also shows a speech bubble next to its time. Click it to write that session a
-message: a small window opens, and Enter types the message into the session's terminal and
-presses Enter there, raising the terminal as a jump does (Esc cancels, Ctrl+V pastes). On Windows
-agentimals types only once the session's terminal window is in front, so the keys never land
-anywhere else. A working Claude Code session with no terminal to type into (one in the Claude
-desktop app, say) gets the message when its turn ends instead: its Stop hook hands it over and
-Claude carries on with it. On Windows, a Claude app chat already waiting for you has no turn to
-end, so agentimals brings the Claude app to the front and types the message there instead. The
-app does not say which chat it shows, so the message goes into whichever chat is open. On Linux
-and macOS it types into the session's tmux pane or kitty window (kitty needs remote control, see
-below); other terminals there are not supported yet.
+With `messages` on (off by default, "Message bubble in the panel" in the [settings](#settings)), you
+can also write to a session, see [messages](#messages).
 
 Drag the pill (or the open panel) to put the agentimals anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
@@ -325,7 +316,7 @@ agentimals jump       # focus the session that most needs you; bind to a global 
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)
-agentimals message <session id> [text]  # type text into that session's terminal; no text opens the message window
+agentimals message <session id> [text]  # type text into that session's terminal (needs messages on); no text opens the message window
 agentimals quit       # stop the daemon
 ```
 
@@ -363,11 +354,36 @@ difference. If two repositories sound too much alike, give one another agentimal
 "sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentimals-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
 
+## Messages
+
+Off by default. Turn on "Message bubble in the panel" in the [settings](#settings), or set `messages`
+to `true` in the [config](#config). While off, there is no bubble, `agentimals message` refuses, and
+hooks never hold a turn open.
+
+A hovered row then shows a speech bubble next to its time. Click it to write that session a message:
+a small window opens, and Enter types the message into the session's terminal and presses Enter
+there, raising the terminal as a jump does (Esc cancels, Ctrl+V pastes).
+
+- **Windows**: types only once the session's window is in front. It cannot tell tabs apart, so the
+  text goes into whichever tab, pane or editor of that window is showing; with several sessions in
+  one window, bring the right tab up first.
+- **Linux and macOS**: types into the session's tmux pane or kitty window (kitty needs remote
+  control, see [how it works](#how-it-works)). Other
+  terminals cannot be typed into.
+- **No terminal to type into** (the Claude desktop app, say): a working Claude Code session gets the
+  message when its turn ends. Its Stop hook hands it over and Claude carries on with it.
+- **At a permission prompt or question**: nothing is typed, since Enter would answer it. Claude Code
+  gets the message when its turn ends; for Copilot, answer the prompt first.
+- **A Claude app chat waiting for you** (Windows): agentimals brings the app to the front and types
+  there. The app does not say which chat it shows, so the message goes into whichever chat is open.
+
+Waiting messages are kept in memory only: restarting the overlay or turning messages off drops them.
+
 ## Settings
 
 Click the cog in the expanded panel (or run `agentimals settings`) for a settings window with every
 option the overlay reacts to: sounds, agentimal voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), agentimals,
-the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
+the branch, the message bubble and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentimals mute` and `agentimals autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
@@ -400,6 +416,7 @@ shows it and saves nothing until it is fixed.
   "critters": true,
   "repo_critters": {},
   "show_branch": true,
+  "messages": false,
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {

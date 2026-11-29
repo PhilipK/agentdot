@@ -15,11 +15,15 @@ pub fn focus(origin: Origin) {
     });
 }
 
-/// Type `text` into the session's terminal and press Enter, raising the terminal as `focus` does.
-/// Fails right away, before anything moves, when there is no terminal to type into.
-/// Fails with this when the session runs in the Claude desktop app and `into_app` is off.
+/// `send` fails with this when the session runs in the Claude desktop app and `into_app` is off.
 pub const CLAUDE_APP: &str = "can't type into the Claude app";
 
+/// Pause between a message and its Enter. Arriving together they can look like a paste, where
+/// Enter is a line break and the message is never sent.
+const BEFORE_ENTER: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Type `text` into the session's terminal and press Enter, raising the terminal as `focus` does.
+/// Fails right away, before anything moves, when there is no terminal to type into.
 /// With `into_app`, a session in the Claude desktop app gets the text typed into the app's
 /// window, landing in whichever chat the app shows.
 pub fn send(origin: Origin, text: String, into_app: bool) -> Result<(), &'static str> {
@@ -64,6 +68,15 @@ pub fn send(origin: Origin, text: String, into_app: bool) -> Result<(), &'static
 /// Type `text` and Enter into the session's kitty window through remote control.
 #[cfg(unix)]
 fn kitty_send(origin: &Origin, text: &str) -> bool {
+    if !kitty_type(origin, text) {
+        return false;
+    }
+    std::thread::sleep(BEFORE_ENTER);
+    kitty_type(origin, "\r")
+}
+
+#[cfg(unix)]
+fn kitty_type(origin: &Origin, text: &str) -> bool {
     use std::io::Write;
     use std::process::Stdio;
     let (Some(to), Some(id)) = (&origin.kitty_listen_on, &origin.kitty_window_id) else { return false };
@@ -77,7 +90,7 @@ fn kitty_send(origin: &Origin, text: &str) -> bool {
             .stderr(Stdio::null())
             .spawn();
         let Ok(mut child) = child else { return false };
-        let wrote = child.stdin.take().is_some_and(|mut i| i.write_all(format!("{text}\r").as_bytes()).is_ok());
+        let wrote = child.stdin.take().is_some_and(|mut i| i.write_all(text.as_bytes()).is_ok());
         child.wait().is_ok_and(|s| s.success()) && wrote
     })
 }
@@ -291,17 +304,34 @@ mod tmux {
         picked.map(|(c, _)| c)
     }
 
+    /// `text` as one tmux argument: a `;` at the end would end the command instead of being typed.
+    fn literal(text: &str) -> String {
+        match text.strip_suffix(';') {
+            Some(rest) => format!("{rest}\\;"),
+            None => text.to_string(),
+        }
+    }
+
     /// Type `text` into the session's pane, then Enter.
     pub fn send(origin: &Origin, text: &str) -> bool {
         let (Some(tmux), Some(pane)) = (&origin.tmux, &origin.tmux_pane) else { return false };
         let Some(socket) = socket(tmux) else { return false };
-        run(socket, &["send-keys", "-t", pane, "-l", "--", text]).is_some()
-            && run(socket, &["send-keys", "-t", pane, "Enter"]).is_some()
+        if run(socket, &["send-keys", "-t", pane, "-l", "--", &literal(text)]).is_none() {
+            return false;
+        }
+        std::thread::sleep(super::BEFORE_ENTER);
+        run(socket, &["send-keys", "-t", pane, "Enter"]).is_some()
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_closing_semicolon_is_typed() {
+            assert_eq!(literal("a; b"), "a; b");
+            assert_eq!(literal("let x = 1;"), "let x = 1\\;");
+        }
 
         #[test]
         fn socket_from_env() {
@@ -459,8 +489,7 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow,
-        GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
     struct Search<'a> {
@@ -510,7 +539,8 @@ mod imp {
     }
 
     /// Wait for `target` (an HWND) to come to the front, then type `text` and Enter into it.
-    /// Types nothing when another window holds the foreground, so keys never go astray.
+    /// Types nothing when another window holds the foreground. Which tab or pane of `target` has
+    /// the keyboard is not known, so the text goes into the one showing.
     pub fn type_into(target: usize, text: &str) -> Result<(), String> {
         let hwnd = target as HWND;
         let start = std::time::Instant::now();
@@ -526,8 +556,15 @@ mod imp {
                 keys.push(key(0, unit, KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 }));
             }
         }
-        keys.push(key(VK_RETURN, 0, 0));
-        keys.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
+        press(&keys)?;
+        std::thread::sleep(super::BEFORE_ENTER);
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return Err("the terminal left the front before Enter".into());
+        }
+        press(&[key(VK_RETURN, 0, 0), key(VK_RETURN, 0, KEYEVENTF_KEYUP)])
+    }
+
+    fn press(keys: &[INPUT]) -> Result<(), String> {
         let sent = unsafe { SendInput(keys.len() as u32, keys.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
         if sent as usize == keys.len() { Ok(()) } else { Err("SendInput was blocked".into()) }
     }

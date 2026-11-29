@@ -76,10 +76,12 @@ pub fn send(session: &str, text: &str) -> Result<(), String> {
     ipc::send(&Request::Send { session: session.to_string(), text }).map(drop)
 }
 
-/// Line breaks would press Enter early in the terminal, so they become spaces.
+/// Line breaks would press Enter early in the terminal, so they and tabs become spaces. Other
+/// control characters (Esc, Ctrl+C) would act as keys there, so they go.
 fn one_line(text: &str) -> String {
     let joined: Vec<&str> = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
-    joined.join(" ")
+    let joined = joined.join(" ").replace('\t', " ");
+    joined.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// The folder name of the session's working directory, as the panel shows it.
@@ -378,6 +380,7 @@ mod tests {
     fn line_breaks_become_spaces() {
         assert_eq!(one_line("fix the tests\r\n  then commit\n\n"), "fix the tests then commit");
         assert_eq!(one_line("  \n "), "");
+        assert_eq!(one_line("a\tb\u{1b}[A\u{3}c"), "a b[Ac");
     }
 
     #[test]

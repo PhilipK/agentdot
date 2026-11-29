@@ -140,7 +140,9 @@ pub fn run_hook() {
     let origin = origin();
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
     // reason not to stop yet: Claude reads them and carries on.
-    let stop = payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && origin.agent == Agent::Claude;
+    let stop = payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop")
+        && origin.agent == Agent::Claude
+        && crate::config::try_load().is_ok_and(|c| c.messages);
     let session = payload.get("session_id").and_then(Value::as_str).map(str::to_string);
     let req = Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms() }));
     let Ok(mut stream) = imp::connect() else { return };

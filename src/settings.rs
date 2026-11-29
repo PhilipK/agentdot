@@ -46,6 +46,7 @@ pub enum Item {
     MenuBar,
     Critters,
     Branch,
+    Messages,
     Limit,
     LimitLevels,
 }
@@ -74,6 +75,7 @@ impl Item {
             Item::MenuBar => "Menu bar",
             Item::Critters => "Agentimals",
             Item::Branch => "Branch in the panel",
+            Item::Messages => "Message bubble in the panel",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
         }
@@ -97,6 +99,7 @@ impl Item {
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on",
+            Item::Messages => "Type into a session's terminal from its row",
             Item::Limit => "5 hour plan usage around the pill",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }
@@ -125,6 +128,7 @@ fn sections() -> Vec<(&'static str, Vec<Item>)> {
         Item::Large,
         Item::Critters,
         Item::Branch,
+        Item::Messages,
         Item::Limit,
         Item::LimitLevels,
     ];
@@ -213,6 +217,7 @@ impl Model {
             Item::MenuBar => self.cfg.menu_bar,
             Item::Critters => self.cfg.critters,
             Item::Branch => self.cfg.show_branch,
+            Item::Messages => self.cfg.messages,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
             Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout => false,
@@ -261,6 +266,7 @@ impl Model {
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
             Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
+            Hit::Toggle(Item::Messages) => flip("messages", &mut c.messages),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
             Hit::Choice(Item::Volume, i) => {
@@ -498,6 +504,9 @@ mod tests {
         assert!(!m.cfg.critters);
         assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
+        assert!(!m.on(Item::Messages));
+        assert_eq!(m.apply(Hit::Toggle(Item::Messages)), Some(Change::Config("messages", Value::Bool(true))));
+        assert!(m.on(Item::Messages));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
         assert!(m.muted);
         assert_eq!(m.apply(Hit::Toggle(Item::AutoHide)), Some(Change::AutoHide(true)));
