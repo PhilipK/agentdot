@@ -12,7 +12,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowId, WindowLevel};
 
 const W: f32 = 440.0;
 const H: f32 = 112.0;
@@ -22,6 +22,48 @@ const BOX_H: f32 = 34.0;
 const SIZE: f32 = 13.0;
 /// Longest message, in chars; a terminal prompt is no place for an essay.
 const MAX: usize = 4000;
+
+/// Windows can place a window where we like, so there the box pops up frameless at the pointer
+/// (the bubble just clicked) and goes away when it loses focus. Elsewhere (Wayland places
+/// windows itself) it stays a normal small window.
+const POPUP: bool = cfg!(windows);
+
+/// Put the box just under the pointer, its right end by the pointer like the bubble at the end
+/// of its row, kept inside the work area of the display the pointer is on.
+#[cfg(windows)]
+fn place_at_pointer(window: &Window) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT { x: 0, y: 0 };
+    let work = unsafe {
+        if GetCursorPos(&mut pt) == 0 {
+            return;
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info);
+        info.rcWork
+    };
+    let size = window.outer_size();
+    let (w, h) = (size.width as i32, size.height as i32);
+    let gap = (16.0 * window.scale_factor()) as i32;
+    let (x, y) = popup_origin((pt.x, pt.y), (w, h), gap, (work.left, work.top, work.right, work.bottom));
+    window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+}
+
+/// Top left of a `size` box for a pointer at `at`: right end `gap` past the pointer and top `gap`
+/// under it, flipped above when there is no room below, then kept inside `work` (l, t, r, b).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn popup_origin(at: (i32, i32), size: (i32, i32), gap: i32, work: (i32, i32, i32, i32)) -> (i32, i32) {
+    let (l, t, r, b) = work;
+    let x = at.0 + gap - size.0;
+    let mut y = at.1 + gap;
+    if y + size.1 > b {
+        y = at.1 - gap - size.1;
+    }
+    (x.min(r - size.0).max(l), y.min(b - size.1).max(t))
+}
 
 /// Send `text` to `session` through the daemon.
 pub fn send(session: &str, text: &str) -> Result<(), String> {
@@ -83,6 +125,8 @@ struct App {
     pal: Palette,
     fonts: Fonts,
     mods: ModifiersState,
+    /// Had the keyboard focus at least once.
+    focused: bool,
     open: Option<Open>,
     failed: Option<String>,
 }
@@ -97,6 +141,7 @@ pub fn run(session: &str) -> Result<(), String> {
         pal: crate::config::load().colors,
         fonts: Fonts::load(),
         mods: ModifiersState::empty(),
+        focused: false,
         open: None,
         failed: None,
     };
@@ -116,9 +161,20 @@ impl App {
             .with_resizable(false);
         #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentimals", "agentimals");
+        // A bare box that pops up at the bubble, above everything, shown once it is in place.
+        let attrs = if POPUP {
+            attrs.with_decorations(false).with_window_level(WindowLevel::AlwaysOnTop).with_visible(false)
+        } else {
+            attrs
+        };
         let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         let ctx = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&ctx, window.clone()).map_err(|e| e.to_string())?;
+        if POPUP {
+            #[cfg(windows)]
+            place_at_pointer(&window);
+            window.set_visible(true);
+        }
         window.focus_window();
         self.open = Some(Open { window, surface });
         Ok(())
@@ -141,8 +197,13 @@ impl App {
         let scale = o.window.scale_factor() as f32;
         let lw = size.width as f32 / scale;
         let pal = self.pal;
+        let lh = size.height as f32 / scale;
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal };
-        p.rrect(0.0, 0.0, lw, H + 100.0, 0.0, Some(pal.background), None);
+        p.rrect(0.0, 0.0, lw, lh, 0.0, Some(pal.background), None);
+        if POPUP {
+            // No frame of its own, so an edge like the panel's.
+            p.rrect(0.5, 0.5, lw - 1.0, lh - 1.0, 0.0, None, Some((pal.text.a(0.22), 1.0)));
+        }
 
         let to = match &self.project {
             Some(name) => format!("Message to {name}"),
@@ -213,6 +274,9 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            // A popup goes away when clicked off, once it has had the keys.
+            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::Focused(false) if POPUP && self.focused => el.exit(),
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.redraw(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
@@ -296,6 +360,19 @@ fn clipboard() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_popup_opens_under_the_pointer_and_stays_on_screen() {
+        let work = (0, 0, 2560, 1400);
+        // Under the pointer, right end just past it.
+        assert_eq!(popup_origin((2400, 100), (440, 112), 16, work), (2416 - 440, 116));
+        // No room below: above the pointer instead.
+        assert_eq!(popup_origin((2400, 1350), (440, 112), 16, work), (2416 - 440, 1350 - 16 - 112));
+        // Near the left edge: pushed right to stay on screen.
+        assert_eq!(popup_origin((100, 100), (440, 112), 16, work).0, 0);
+        // On a display to the right of the primary.
+        assert_eq!(popup_origin((2600, 50), (440, 112), 16, (2560, 0, 5120, 1400)), (2560, 66));
+    }
 
     #[test]
     fn line_breaks_become_spaces() {

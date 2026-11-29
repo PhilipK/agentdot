@@ -892,6 +892,12 @@ impl Core {
 
     /// Open the message window for a session, closing one still open for another.
     fn open_message(&mut self, id: &str) {
+        // Fold the panel away so it does not sit over the box, and keep it shut until the
+        // pointer comes back.
+        self.expanded = false;
+        self.pinned = false;
+        self.hover_since = None;
+        self.dirty = true;
         // Demo cores (tests, screenshots) start no windows.
         if !self.watch_config {
             return;
@@ -900,6 +906,8 @@ impl Core {
             && matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
             }
+        // The click came to us, so we may hand the foreground on: the box must get the keys.
+        ipc::allow_foreground();
         match spawn_self(&["message", id]) {
             Ok(child) => self.message = Some(child),
             Err(e) => eprintln!("agentimals: could not open the message window: {e}"),
@@ -2080,6 +2088,8 @@ mod tests {
         core.pointer_enter(bx as f64, by as f64);
         core.click(Button::Left);
         assert!(core.message.is_none());
+        // The panel folds away so it does not cover the box.
+        assert!(!core.expanded);
         assert!(!core.state.sessions["s0"].seen);
     }
 
