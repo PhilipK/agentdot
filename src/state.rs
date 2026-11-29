@@ -485,10 +485,12 @@ fn is_agent_tool(p: &Value) -> bool {
 }
 
 /// A status change worth alerting on.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alert {
+    /// Permission prompt or question.
     NeedsInput,
     Done,
+    Failed,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -913,7 +915,8 @@ impl State {
         }
         if now_status != prev {
             match now_status {
-                Status::NeedsInput | Status::Error => return Some(Alert::NeedsInput),
+                Status::NeedsInput => return Some(Alert::NeedsInput),
+                Status::Error => return Some(Alert::Failed),
                 Status::Done => return Some(Alert::Done),
                 _ => {}
             }
@@ -1398,7 +1401,7 @@ mod tests {
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
         let a = ev(&mut st, "StopFailure", json!({"error": "rate_limit",
             "last_assistant_message": "You've hit your 5-hour limit · resets 8:20pm"}), 2_000);
-        assert_eq!(a, Some(Alert::NeedsInput));
+        assert_eq!(a, Some(Alert::Failed));
         let s1 = &st.sessions["s1"];
         assert!(s1.limited && !s1.limit_pending);
         assert_eq!(st.limits.blocked(2_000).map(|h| h.until), Some(5_000_000));

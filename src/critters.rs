@@ -11,7 +11,7 @@ use std::f32::consts::{PI, TAU};
 use tiny_skia::{Path, PathBuilder, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Base {
+pub(crate) enum Base {
     Round,
     Square,
     Heart,
@@ -22,7 +22,7 @@ enum Base {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Topper {
+pub(crate) enum Topper {
     Bare,
     Ears,
     Bunny,
@@ -84,7 +84,7 @@ impl Species {
         CAST[self.0 as usize].0
     }
 
-    fn body(self) -> (Base, Topper) {
+    pub(crate) fn body(self) -> (Base, Topper) {
         let (_, base, topper) = CAST[self.0 as usize];
         (base, topper)
     }

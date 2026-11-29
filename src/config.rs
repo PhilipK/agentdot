@@ -82,7 +82,9 @@ pub struct Config {
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
     pub sound_done: bool,
-    /// Sound volume, 0.0 to 1.0 (ignored on Windows).
+    /// With critters on: each species has its own voice; off plays the system's sounds.
+    pub critter_sounds: bool,
+    /// Sound volume, 0.0 to 1.0. Windows has no volume for its own sounds, only critter voices.
     pub volume: f32,
     /// Overall opacity of the collapsed pill, 0.0 to 1.0.
     pub opacity: f32,
@@ -123,6 +125,7 @@ impl Default for Config {
             offset: None,
             sound_needs_input: true,
             sound_done: false,
+            critter_sounds: true,
             volume: 0.5,
             opacity: 0.9,
             hide_when_empty: true,
@@ -142,6 +145,16 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Whose voice plays a sound about `species`; none means the system's sounds.
+    pub fn voice(&self, species: Option<Species>) -> Option<Species> {
+        species.filter(|_| self.critters && self.critter_sounds)
+    }
+
+    /// Some critter's voice, for trying out the sounds.
+    pub fn sample_voice(&self) -> Option<Species> {
+        self.voice(Species::all().next())
+    }
+
     /// Gaps from the pill to its corner's side edge and top or bottom edge, logical px.
     pub fn gaps(&self) -> (i32, i32) {
         self.offset.map_or((self.margin, self.margin), |o| (o.x, o.y))

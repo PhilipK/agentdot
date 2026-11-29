@@ -518,23 +518,33 @@ impl Core {
         }
     }
 
-    fn on_alert(&self, alert: Alert) {
+    /// The voice of a session's critter, unless voices are off.
+    fn voice_of(&self, id: Option<&str>) -> Option<Species> {
+        let critter = self.state.sessions.get(id?)?.critter.as_ref()?;
+        self.cfg.voice(Some(critter.species))
+    }
+
+    /// Sound an alert about the session `id`, or about none in particular.
+    fn on_alert(&self, alert: Alert, id: Option<&str>) {
         let on = match alert {
-            Alert::NeedsInput => self.cfg.sound_needs_input,
+            Alert::NeedsInput | Alert::Failed => self.cfg.sound_needs_input,
             Alert::Done => self.cfg.sound_done,
         };
         if on && !self.muted {
-            crate::sound::play(alert, self.cfg.volume);
+            crate::sound::play(alert, self.voice_of(id), self.cfg.volume);
         }
     }
 
     pub fn handle(&mut self, req: Request, conn: Conn) {
         match req {
             Request::Hook(hook) => {
-                if let Some(alert) = self.state.apply(*hook) {
-                    self.on_alert(alert);
-                }
+                let id = hook.payload.get("session_id").and_then(|v| v.as_str()).map(str::to_string);
+                let alert = self.state.apply(*hook);
+                // Critters first: the alert is in the session's voice.
                 self.adopt(false);
+                if let Some(alert) = alert {
+                    self.on_alert(alert, id.as_deref());
+                }
                 self.changed();
             }
             Request::Toggle => {
@@ -557,7 +567,7 @@ impl Core {
                 let text = if self.muted { "sound off" } else { "sound on" };
                 self.flash = Some((Instant::now(), text));
                 if !self.muted {
-                    crate::sound::play(Alert::Done, self.cfg.volume);
+                    crate::sound::play(Alert::Done, self.cfg.sample_voice(), self.cfg.volume);
                 }
                 self.changed();
             }
@@ -929,7 +939,7 @@ impl Core {
                 if self.state.limits.hit.take().is_some() {
                     if self.countdown_key.is_some() {
                         self.flash = Some((Instant::now(), "limit reset"));
-                        self.on_alert(Alert::Done);
+                        self.on_alert(Alert::Done, None);
                     }
                     self.changed();
                 }
@@ -1703,6 +1713,28 @@ mod tests {
             let x = PAD + CRITTER_DOT / 2.0 + i as f32 * (CRITTER_DOT + CRITTER_GAP);
             assert_eq!(hit_id(&core, x as f64, 17.0), Some(format!("s{i}")));
         }
+    }
+
+    #[test]
+    fn alerts_are_in_the_voice_of_the_sessions_species() {
+        let mut core = pill_core(2);
+        core.cfg.critters = true;
+        for s in core.state.sessions.values_mut() {
+            s.critter = None;
+        }
+        assert_eq!(core.voice_of(Some("s0")), None);
+        core.adopt(false);
+        let species = core.state.sessions["s0"].critter.as_ref().unwrap().species;
+        // Whatever it wears.
+        for a in Accessory::ALL {
+            core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().accessory = a;
+            assert_eq!(core.voice_of(Some("s0")), Some(species));
+        }
+        assert_eq!((core.voice_of(None), core.voice_of(Some("gone"))), (None, None));
+        core.cfg.critter_sounds = false;
+        assert_eq!(core.voice_of(Some("s0")), None);
+        (core.cfg.critter_sounds, core.cfg.critters) = (true, false);
+        assert_eq!(core.voice_of(Some("s0")), None);
     }
 
     #[test]

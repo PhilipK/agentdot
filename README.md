@@ -230,7 +230,7 @@ The same binary builds on all three; `agentdot install` sets up hooks and login 
 | Autostart | systemd user service | `HKCU\…\Run` value starting `agentdotd.exe` | LaunchAgent `net.local.agentdot` |
 | Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentdot-<user>`, state in `%LOCALAPPDATA%\agentdot` | `~/Library/Caches/agentdot` |
 | Config | `~/.config/agentdot/config.json` | `%APPDATA%\agentdot\config.json` | `~/.config/agentdot/config.json` |
-| Sounds | `pw-play`, freedesktop sounds | Windows Media sounds, `volume` ignored | `afplay`, system sounds |
+| Sounds | `pw-play`, critter voices or freedesktop sounds | critter voices or Windows Media sounds (`volume` ignored) | `afplay`, critter voices or system sounds |
 
 Other catches: Windows and macOS builds are compile checked but less tested than Linux. On
 macOS, hover is polled from the mouse position (AppKit sends no mouse moves to an inactive app),
@@ -324,6 +324,12 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
+With critters on, each species has its own voice, so you can hear which repository it is. The
+melody says what happened, the same for every critter: a finished turn falls and settles, a
+question or permission prompt rises twice, a failed turn is three low thuds. Accessories make no
+difference. If two repositories sound too much alike, give one another critter with
+`repo_critters`. `critter_sounds: false` plays the system's sounds instead, as with critters off.
+
 `agentdot mute` silences all sounds at runtime and flashes "sound off"; run it again for
 "sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentdot-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
@@ -331,7 +337,7 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentdot settings`) for a settings window with every
-option the overlay reacts to: sounds, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
+option the overlay reacts to: sounds, critter voices, volume, mute, auto hide, opacity, corner, menu bar (macOS), critters,
 session shapes, the branch line and the usage ring. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentdot mute` and `agentdot autohide`. Colors and the margin are only in the file; "Open
@@ -352,6 +358,7 @@ shows it and saves nothing until it is fixed.
   "margin": 14,
   "sound_needs_input": true,
   "sound_done": false,
+  "critter_sounds": true,
   "volume": 0.5,
   "opacity": 0.9,
   "hide_when_empty": true,

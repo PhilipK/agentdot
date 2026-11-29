@@ -32,6 +32,7 @@ const CORNERS: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomL
 pub enum Item {
     SoundNeedsInput,
     SoundDone,
+    CritterSounds,
     Volume,
     Mute,
     AutoHide,
@@ -58,6 +59,7 @@ impl Item {
         match self {
             Item::SoundNeedsInput => "Sound when a session needs you",
             Item::SoundDone => "Sound when a turn finishes",
+            Item::CritterSounds => "Critter voices",
             Item::Volume => "Volume",
             Item::Mute => "Mute all sounds",
             Item::AutoHide => "Auto hide",
@@ -78,7 +80,9 @@ impl Item {
         match self {
             Item::SoundNeedsInput => "Permission prompts, questions, failed turns",
             Item::SoundDone => "A session hands the turn back to you",
-            Item::Volume => "Loudness of both sounds",
+            Item::CritterSounds => "Hear which repository it is",
+            Item::Volume if cfg!(windows) => "Loudness of critter voices",
+            Item::Volume => "Loudness of all sounds",
             Item::Mute => "Silences everything, like agentdot mute",
             Item::AutoHide => "Stay hidden until a session needs you",
             Item::Linger => "In auto hide, until you look",
@@ -105,13 +109,13 @@ impl Item {
     }
 }
 
-/// Sections in window order. Windows plays its sounds at a fixed volume, so no volume there.
+/// Sections in window order.
 fn sections() -> Vec<(&'static str, Vec<Item>)> {
-    let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::Volume, Item::Mute];
+    let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume, Item::Mute];
     // Only macOS has the menu bar mode.
     let look = [Item::MenuBar, Item::Corner, Item::Critters, Item::Shapes, Item::Branch, Item::Limit, Item::LimitLevels];
     vec![
-        ("SOUNDS", sounds.into_iter().filter(|&i| !(cfg!(windows) && i == Item::Volume)).collect()),
+        ("SOUNDS", sounds.to_vec()),
         ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
         ("LOOK", look.into_iter().filter(|&i| cfg!(target_os = "macos") || i != Item::MenuBar).collect()),
     ]
@@ -187,6 +191,7 @@ impl Model {
         match item {
             Item::SoundNeedsInput => self.cfg.sound_needs_input,
             Item::SoundDone => self.cfg.sound_done,
+            Item::CritterSounds => self.cfg.critter_sounds,
             Item::Mute => self.muted,
             Item::AutoHide => self.auto_hide,
             Item::HideWhenEmpty => self.cfg.hide_when_empty,
@@ -235,6 +240,7 @@ impl Model {
         Some(match hit {
             Hit::Toggle(Item::SoundNeedsInput) => flip("sound_needs_input", &mut c.sound_needs_input),
             Hit::Toggle(Item::SoundDone) => flip("sound_done", &mut c.sound_done),
+            Hit::Toggle(Item::CritterSounds) => flip("critter_sounds", &mut c.critter_sounds),
             Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
             Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
             Hit::Toggle(Item::Shapes) => flip("session_shapes", &mut c.session_shapes),
@@ -282,13 +288,13 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
     let _ = ipc::send(&Request::Reload);
     let sample = match change {
         Change::Config("sound_needs_input", Value::Bool(true)) => Some(Alert::NeedsInput),
-        Change::Config("sound_done", Value::Bool(true)) | Change::Config("volume", _) | Change::Mute(false) => {
-            Some(Alert::Done)
-        }
+        Change::Config("sound_done" | "critter_sounds", Value::Bool(true))
+        | Change::Config("volume", _)
+        | Change::Mute(false) => Some(Alert::Done),
         _ => None,
     };
     if let Some(alert) = sample.filter(|_| !model.muted) {
-        sound::play(alert, model.cfg.volume);
+        sound::play(alert, model.cfg.sample_voice(), model.cfg.volume);
     }
     Ok(())
 }
@@ -471,6 +477,7 @@ mod tests {
         assert!(m.cfg.sound_done);
         assert_eq!(m.apply(Hit::Toggle(Item::Shapes)), Some(Change::Config("session_shapes", Value::Bool(true))));
         assert!(m.cfg.session_shapes);
+        assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
         assert!(m.muted);

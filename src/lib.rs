@@ -15,6 +15,7 @@ mod settings_window;
 pub mod shapes;
 pub mod sound;
 pub mod state;
+pub mod voice;
 
 #[cfg(target_os = "linux")]
 mod ui_wayland;
