@@ -89,7 +89,7 @@ impl App {
         if hover != self.hover {
             self.hover = hover;
             if let Some(o) = &self.open {
-                o.window.set_cursor(if hover.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
+                o.window.set_cursor(if hover.is_some_and(Hit::clickable) { CursorIcon::Pointer } else { CursorIcon::Default });
             }
             self.redraw();
         }

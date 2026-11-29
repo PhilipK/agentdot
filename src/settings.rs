@@ -1,6 +1,7 @@
 //! The settings window's content: every option the overlay picks up live, as toggles and
-//! choice buttons, drawn with the overlay's painter. Platform neutral; `settings_window` puts
-//! it in a normal desktop window (`agentimals settings`).
+//! choice buttons, all visible at once in two columns of cards. Drawn with the overlay's
+//! painter. Platform neutral; `settings_window` puts it in a normal desktop window
+//! (`agentimals settings`).
 
 use crate::autohide;
 use crate::config::{self, Config, Corner, Layout};
@@ -11,17 +12,28 @@ use crate::state::Alert;
 use serde_json::Value;
 
 /// Window width in logical px.
-pub const W: f32 = 420.0;
-const PAD_X: f32 = 20.0;
+pub const W: f32 = 760.0;
+const PAD: f32 = 18.0;
+/// Between the two columns, and between the cards of a column.
+const GAP: f32 = 14.0;
+const CARD_W: f32 = (W - 2.0 * PAD - GAP) / 2.0;
+/// From a card's edge to its rows' content.
+const CARD_PAD: f32 = 14.0;
+/// Above a card's first and below its last row.
+const CARD_PAD_Y: f32 = 4.0;
 const TOP: f32 = 6.0;
-const HEAD_H: f32 = 30.0;
-const ROW_H: f32 = 38.0;
-const FOOT_H: f32 = 48.0;
+const HEAD_H: f32 = 28.0;
+const ROW_H: f32 = 32.0;
+const INDENT: f32 = 14.0;
+const FOOT_H: f32 = 44.0;
+/// Opacity of rows without effect.
+const DIM: f32 = 0.4;
 const SWITCH_W: f32 = 30.0;
 const SWITCH_H: f32 = 17.0;
 const SEG_H: f32 = 22.0;
 const CORNER_SEG_W: f32 = 30.0;
 const LINK: &str = "Open config.json";
+const NOTE: &str = "Point at a setting to see what it does. Colors and margin are set in the file.";
 
 const VOLUMES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const OPACITIES: [f32; 4] = [0.6, 0.75, 0.9, 1.0];
@@ -59,21 +71,21 @@ enum Control {
 impl Item {
     fn label(self) -> &'static str {
         match self {
-            Item::SoundNeedsInput => "Sound when a session needs you",
-            Item::SoundDone => "Sound when a turn finishes",
+            Item::SoundNeedsInput => "When a session needs you",
+            Item::SoundDone => "When a turn finishes",
             Item::CritterSounds => "Agentimal voices",
             Item::Volume => "Volume",
             Item::Mute => "Mute all sounds",
             Item::AutoHide => "Auto hide",
             Item::Linger => "Finished turns show for",
             Item::HideWhenEmpty => "Hide when no sessions run",
-            Item::Opacity => "Pill opacity",
+            Item::Opacity => "Opacity",
             Item::Corner => "Corner",
             Item::Layout => "Layout",
             Item::Large => "Large mode",
             Item::MenuBar => "Menu bar",
             Item::Critters => "Agentimals",
-            Item::Branch => "Branch in the panel",
+            Item::Branch => "Git branch",
             Item::Limit => "Usage ring",
             Item::LimitLevels => "Color usage by level",
         }
@@ -81,25 +93,30 @@ impl Item {
 
     fn description(self) -> &'static str {
         match self {
-            Item::SoundNeedsInput => "Permission prompts, questions, failed turns",
-            Item::SoundDone => "A session hands the turn back to you",
-            Item::CritterSounds => "Hear which repository it is",
+            Item::SoundNeedsInput => "Sound for permission prompts, questions and failed turns",
+            Item::SoundDone => "Sound when a session hands the turn back to you",
+            Item::CritterSounds => "Each repository has its own voice; off plays system sounds",
             Item::Volume if cfg!(windows) => "Loudness of agentimal voices",
             Item::Volume => "Loudness of all sounds",
-            Item::Mute => "Silences everything, like agentimals mute",
+            Item::Mute => "Silence everything, like agentimals mute",
             Item::AutoHide => "Stay hidden until a session needs you",
-            Item::Linger => "In auto hide, until you look",
+            Item::Linger => "How long a finished turn stays in view unless you look",
             Item::HideWhenEmpty => "No pill at all while idle",
-            Item::Opacity => "The collapsed pill",
+            Item::Opacity => "How solid the collapsed pill is",
             Item::Corner => "Pick one, or drag the pill anywhere",
-            Item::Layout => "A row or a column",
+            Item::Layout => "Run the pill as a row or a column",
             Item::Large => "Twice the size, easy to see from afar",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
             Item::Critters => "One kind per repository; off draws plain dots",
-            Item::Branch => "Name the git branch a session is on",
-            Item::Limit => "5 hour plan usage around the pill",
+            Item::Branch => "Name the git branch a session is on, in the panel",
+            Item::Limit => "5 hour plan usage around the pill and in the panel",
             Item::LimitLevels => "Green, then sand, orange, red as it fills",
         }
+    }
+
+    /// Sits under the row above, which switches it on.
+    fn indented(self) -> bool {
+        matches!(self, Item::Linger | Item::LimitLevels)
     }
 
     fn control(self) -> Control {
@@ -114,51 +131,64 @@ impl Item {
     }
 }
 
-/// Sections in window order.
-fn sections() -> Vec<(&'static str, Vec<Item>)> {
-    let sounds = [Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume, Item::Mute];
+/// Cards by column, top to bottom.
+fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
+    let sounds = vec![Item::Mute, Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume];
+    let show = vec![Item::HideWhenEmpty, Item::AutoHide, Item::Linger];
+    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters];
     // Only macOS has the menu bar mode.
-    let look = [
-        Item::MenuBar,
-        Item::Corner,
-        Item::Layout,
-        Item::Large,
-        Item::Critters,
-        Item::Branch,
-        Item::Limit,
-        Item::LimitLevels,
-    ];
-    vec![
-        ("SOUNDS", sounds.to_vec()),
-        ("VISIBILITY", vec![Item::AutoHide, Item::Linger, Item::HideWhenEmpty, Item::Opacity]),
-        ("LOOK", look.into_iter().filter(|&i| cfg!(target_os = "macos") || i != Item::MenuBar).collect()),
-    ]
+    if cfg!(target_os = "macos") {
+        pill.insert(0, Item::MenuBar);
+    }
+    let panel = vec![Item::Branch, Item::Limit, Item::LimitLevels];
+    [vec![("SOUNDS", sounds), ("WHEN TO SHOW", show)], vec![("PILL", pill), ("PANEL AND USAGE", panel)]]
 }
 
-enum Line {
-    Head(&'static str),
-    Row(Item),
+struct Card {
+    name: &'static str,
+    /// Top left and height of the card itself; its name sits above.
+    x: f32,
+    y: f32,
+    h: f32,
+    items: Vec<Item>,
 }
 
-/// Every header and row with its top edge.
-fn lines() -> Vec<(f32, Line)> {
-    let mut y = TOP;
+impl Card {
+    /// The rows with their top edges.
+    fn rows(&self) -> impl Iterator<Item = (f32, Item)> + '_ {
+        self.items.iter().enumerate().map(|(i, &item)| (self.y + CARD_PAD_Y + i as f32 * ROW_H, item))
+    }
+
+    /// Right edge of the rows' controls.
+    fn right(&self) -> f32 {
+        self.x + CARD_W - CARD_PAD
+    }
+}
+
+/// Every card in its place. The last card of each column reaches down to the same edge.
+fn cards() -> Vec<Card> {
     let mut out = Vec::new();
-    for (name, items) in sections() {
-        out.push((y, Line::Head(name)));
-        y += HEAD_H;
-        for item in items {
-            out.push((y, Line::Row(item)));
-            y += ROW_H;
+    let mut lasts = Vec::new();
+    for (c, groups) in columns().into_iter().enumerate() {
+        let mut y = TOP;
+        for (name, items) in groups {
+            y += HEAD_H;
+            let h = 2.0 * CARD_PAD_Y + items.len() as f32 * ROW_H;
+            out.push(Card { name, x: PAD + c as f32 * (CARD_W + GAP), y, h, items });
+            y += h + GAP;
         }
+        lasts.push(out.len() - 1);
+    }
+    let bottom = out.iter().map(|c| c.y + c.h).fold(0.0, f32::max);
+    for i in lasts {
+        out[i].h = bottom - out[i].y;
     }
     out
 }
 
 /// Window height in logical px.
 pub fn height() -> f32 {
-    let rows: usize = sections().iter().map(|(_, items)| items.len()).sum();
-    TOP + sections().len() as f32 * HEAD_H + rows as f32 * ROW_H + FOOT_H
+    cards().iter().map(|c| c.y + c.h).fold(0.0, f32::max) + GAP + FOOT_H
 }
 
 /// What the pointer is over.
@@ -166,7 +196,22 @@ pub fn height() -> f32 {
 pub enum Hit {
     Toggle(Item),
     Choice(Item, usize),
+    /// A row where a click does nothing, such as the label of a choice.
+    Row(Item),
     OpenConfig,
+}
+
+impl Hit {
+    pub fn clickable(self) -> bool {
+        !matches!(self, Hit::Row(_))
+    }
+
+    fn item(self) -> Option<Item> {
+        match self {
+            Hit::Toggle(item) | Hit::Choice(item, _) | Hit::Row(item) => Some(item),
+            Hit::OpenConfig => None,
+        }
+    }
 }
 
 /// What a click changed, to be saved by `persist`.
@@ -219,6 +264,25 @@ impl Model {
         }
     }
 
+    /// Why an item has no effect as things are set; it can still be changed.
+    fn inert(&self, item: Item) -> Option<&'static str> {
+        let c = &self.cfg;
+        let voices = c.critters && c.critter_sounds;
+        match item {
+            Item::SoundNeedsInput | Item::SoundDone | Item::CritterSounds | Item::Volume if self.muted => {
+                Some("all sounds are muted")
+            }
+            Item::CritterSounds | Item::Volume if !c.sound_needs_input && !c.sound_done => Some("both sounds are off"),
+            Item::CritterSounds if !c.critters => Some("Agentimals are off"),
+            // The system's sounds have no volume there.
+            Item::Volume if cfg!(windows) && !voices => Some("agentimal voices are off"),
+            Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),
+            Item::Linger if !self.auto_hide => Some("auto hide is off"),
+            Item::LimitLevels if !c.show_session_limit => Some("the usage ring is off"),
+            _ => None,
+        }
+    }
+
     /// The highlighted choice; none when the config holds a value off the list.
     fn selected(&self, item: Item) -> Option<usize> {
         let near = |opts: &[f32], v: f32| opts.iter().position(|o| (o - v).abs() < 0.005);
@@ -235,7 +299,7 @@ impl Model {
     /// Apply a click and say what to save. Config changes are refused while config.json is broken.
     pub fn apply(&mut self, hit: Hit) -> Option<Change> {
         match hit {
-            Hit::OpenConfig => return None,
+            Hit::OpenConfig | Hit::Row(_) => return None,
             Hit::Toggle(Item::Mute) => {
                 self.muted = !self.muted;
                 return Some(Change::Mute(self.muted));
@@ -339,14 +403,14 @@ pub fn open_config() {
     let _ = cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
 }
 
-/// Choice segments of a row as (x, width), right aligned.
-fn segments(fonts: &Fonts, item: Item) -> Vec<(f32, f32)> {
+/// Choice segments of a row as (x, width), ending at `right`.
+fn segments(fonts: &Fonts, item: Item, right: f32) -> Vec<(f32, f32)> {
     let widths: Vec<f32> = match item.control() {
         Control::Choice(labels) => labels.iter().map(|l| (fonts.measure(l, 11.0, false) + 16.0).max(34.0)).collect(),
         Control::Corner => vec![CORNER_SEG_W; CORNERS.len()],
         Control::Toggle => return Vec::new(),
     };
-    let mut x = W - PAD_X - widths.iter().sum::<f32>();
+    let mut x = right - widths.iter().sum::<f32>();
     widths
         .into_iter()
         .map(|w| {
@@ -359,7 +423,7 @@ fn segments(fonts: &Fonts, item: Item) -> Vec<(f32, f32)> {
 
 fn link_box(fonts: &Fonts, h: f32) -> (f32, f32, f32, f32) {
     let w = fonts.measure(LINK, 11.5, false);
-    (W - PAD_X - w, h - FOOT_H / 2.0 - 9.0, w, 18.0)
+    (W - PAD - w, h - FOOT_H / 2.0 - 9.0, w, 18.0)
 }
 
 /// What is under logical point (`x`, `y`) in a window of logical height `h`.
@@ -368,89 +432,80 @@ pub fn hit(fonts: &Fonts, x: f32, y: f32, h: f32) -> Option<Hit> {
     if x >= lx - 4.0 && x <= lx + lw + 4.0 && y >= ly && y <= ly + lh {
         return Some(Hit::OpenConfig);
     }
-    for (top, line) in lines() {
-        let Line::Row(item) = line else { continue };
-        if y < top || y >= top + ROW_H {
-            continue;
-        }
-        return match item.control() {
-            Control::Toggle => Some(Hit::Toggle(item)),
-            _ => {
-                let cy = top + ROW_H / 2.0;
-                if (y - cy).abs() > SEG_H / 2.0 + 2.0 {
-                    return None;
-                }
-                segments(fonts, item)
-                    .iter()
-                    .position(|&(sx, sw)| x >= sx && x < sx + sw)
-                    .map(|i| Hit::Choice(item, i))
-            }
-        };
+    let card = cards().into_iter().find(|c| x >= c.x && x < c.x + CARD_W && y >= c.y && y < c.y + c.h)?;
+    let (top, item) = card.rows().find(|&(top, _)| y >= top && y < top + ROW_H)?;
+    if let Control::Toggle = item.control() {
+        return Some(Hit::Toggle(item));
     }
-    None
+    let on_control = (y - (top + ROW_H / 2.0)).abs() <= SEG_H / 2.0 + 2.0;
+    let seg = segments(fonts, item, card.right()).iter().position(|&(sx, sw)| on_control && x >= sx && x < sx + sw);
+    Some(seg.map_or(Hit::Row(item), |i| Hit::Choice(item, i)))
 }
 
 /// Paint the window, `w` x `h` logical px.
 pub fn draw(p: &mut Painter, model: &Model, hover: Option<Hit>, w: f32, h: f32) {
     let pal = p.pal;
     p.rrect(0.0, 0.0, w, h, 0.0, Some(Rgba(pal.background.0, pal.background.1, pal.background.2, 1.0)), None);
-    let accent = pal.working;
-    for (top, line) in lines() {
-        match line {
-            Line::Head(name) => {
-                p.text(name, PAD_X, top + HEAD_H - 9.0, 10.0, true, pal.faint);
-            }
-            Line::Row(item) => {
-                let row_hover = hover == Some(Hit::Toggle(item));
-                if row_hover {
-                    p.rrect(PAD_X - 10.0, top + 1.0, W - 2.0 * (PAD_X - 10.0), ROW_H - 2.0, 8.0, Some(pal.text.a(0.05)), None);
-                }
-                let segs = segments(p.fonts, item);
-                let text_right = segs.first().map_or(W - PAD_X - SWITCH_W, |s| s.0) - 12.0;
-                let label = p.fonts.fit(item.label(), 12.5, false, text_right - PAD_X);
-                p.text(&label, PAD_X, top + 16.0, 12.5, false, pal.text);
-                let desc = p.fonts.fit(item.description(), 10.5, false, text_right - PAD_X);
-                p.text(&desc, PAD_X, top + 30.0, 10.5, false, pal.faint);
-                let cy = top + ROW_H / 2.0;
-                match item.control() {
-                    Control::Toggle => {
-                        let on = model.on(item);
-                        let (x, y) = (W - PAD_X - SWITCH_W, cy - SWITCH_H / 2.0);
-                        let track = if on { accent } else { pal.text.a(if row_hover { 0.24 } else { 0.16 }) };
-                        p.rrect(x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0, Some(track), None);
-                        let kx = if on { x + SWITCH_W - SWITCH_H / 2.0 } else { x + SWITCH_H / 2.0 };
-                        p.circle(kx, cy, SWITCH_H / 2.0 - 2.5, if on { pal.background } else { pal.text.a(0.8) });
-                    }
-                    control => {
-                        let sel = model.selected(item);
-                        let (x0, _) = segs[0];
-                        let total: f32 = segs.iter().map(|s| s.1).sum();
-                        p.rrect(x0, cy - SEG_H / 2.0, total, SEG_H, 6.0, Some(pal.text.a(0.06)), Some((pal.text.a(0.10), 1.0)));
-                        for (i, &(sx, sw)) in segs.iter().enumerate() {
-                            let (bx, by, bw, bh) = (sx + 2.0, cy - SEG_H / 2.0 + 2.0, sw - 4.0, SEG_H - 4.0);
-                            let selected = sel == Some(i);
-                            if selected {
-                                p.rrect(bx, by, bw, bh, 4.5, Some(accent), None);
-                            } else if hover == Some(Hit::Choice(item, i)) {
-                                p.rrect(bx, by, bw, bh, 4.5, Some(pal.text.a(0.09)), None);
-                            }
-                            let fg = if selected { pal.background } else { pal.subtle };
-                            match control {
-                                Control::Choice(labels) => {
-                                    let tw = p.fonts.measure(labels[i], 11.0, selected);
-                                    p.text(labels[i], sx + (sw - tw) / 2.0, cy + 4.0, 11.0, selected, fg);
-                                }
-                                _ => draw_corner_icon(p, sx + sw / 2.0, cy, CORNERS[i], fg),
-                            }
-                        }
-                    }
-                }
-            }
+    for card in cards() {
+        p.text(card.name, card.x + CARD_PAD, card.y - 8.0, 10.0, true, pal.subtle);
+        p.rrect(card.x, card.y, CARD_W, card.h, 10.0, Some(pal.text.a(0.04)), Some((pal.text.a(0.06), 1.0)));
+        for (top, item) in card.rows() {
+            draw_row(p, model, hover, &card, top, item);
         }
     }
-    // Footer: what lives only in the file, and a way to open it.
-    let ft = h - FOOT_H;
-    p.rrect(PAD_X, ft + 4.0, W - 2.0 * PAD_X, 1.0, 0.5, Some(pal.text.a(0.08)), None);
+    draw_footer(p, model, hover, h);
+}
+
+fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top: f32, item: Item) {
+    let pal = p.pal;
+    let fade = if model.inert(item).is_some() { DIM } else { 1.0 };
+    let hovered = hover.and_then(Hit::item) == Some(item);
+    if hovered {
+        p.rrect(card.x + 4.0, top + 1.0, CARD_W - 8.0, ROW_H - 2.0, 7.0, Some(pal.text.a(0.05)), None);
+    }
+    let cy = top + ROW_H / 2.0;
+    let right = card.right();
+    let segs = segments(p.fonts, item, right);
+    let left = card.x + CARD_PAD + if item.indented() { INDENT } else { 0.0 };
+    let text_right = segs.first().map_or(right - SWITCH_W, |s| s.0) - 8.0;
+    let label = p.fonts.fit(item.label(), 12.5, false, text_right - left);
+    p.text(&label, left, cy + 4.5, 12.5, false, pal.text.a(fade));
+    let control = item.control();
+    if let Control::Toggle = control {
+        let on = model.on(item);
+        let (x, y) = (right - SWITCH_W, cy - SWITCH_H / 2.0);
+        let track = if on { pal.working.a(fade) } else { pal.text.a(if hovered { 0.24 } else { 0.16 } * fade) };
+        p.rrect(x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0, Some(track), None);
+        let kx = if on { x + SWITCH_W - SWITCH_H / 2.0 } else { x + SWITCH_H / 2.0 };
+        p.circle(kx, cy, SWITCH_H / 2.0 - 2.5, if on { pal.background } else { pal.text.a(0.8 * fade) });
+        return;
+    }
+    let sel = model.selected(item);
+    let (x0, total) = (segs[0].0, segs.iter().map(|s| s.1).sum());
+    p.rrect(x0, cy - SEG_H / 2.0, total, SEG_H, 6.0, Some(pal.text.a(0.06)), Some((pal.text.a(0.10), 1.0)));
+    for (i, &(sx, sw)) in segs.iter().enumerate() {
+        let (bx, by, bw, bh) = (sx + 2.0, cy - SEG_H / 2.0 + 2.0, sw - 4.0, SEG_H - 4.0);
+        let selected = sel == Some(i);
+        if selected {
+            p.rrect(bx, by, bw, bh, 4.5, Some(pal.working.a(fade)), None);
+        } else if hover == Some(Hit::Choice(item, i)) {
+            p.rrect(bx, by, bw, bh, 4.5, Some(pal.text.a(0.09)), None);
+        }
+        let fg = if selected { pal.background } else { pal.subtle.a(fade) };
+        match control {
+            Control::Choice(labels) => {
+                let tw = p.fonts.measure(labels[i], 11.0, selected);
+                p.text(labels[i], sx + (sw - tw) / 2.0, cy + 4.0, 11.0, selected, fg);
+            }
+            _ => draw_corner_icon(p, sx + sw / 2.0, cy, CORNERS[i], fg),
+        }
+    }
+}
+
+/// What the setting under the pointer does, and the link to the file.
+fn draw_footer(p: &mut Painter, model: &Model, hover: Option<Hit>, h: f32) {
+    let pal = p.pal;
+    p.rrect(PAD, h - FOOT_H, W - 2.0 * PAD, 1.0, 0.5, Some(pal.text.a(0.08)), None);
     let (lx, ly, lw, _) = link_box(p.fonts, h);
     let base = ly + 13.0;
     let link_c = if hover == Some(Hit::OpenConfig) { pal.text } else { pal.working };
@@ -458,13 +513,34 @@ pub fn draw(p: &mut Painter, model: &Model, hover: Option<Hit>, w: f32, h: f32) 
     if hover == Some(Hit::OpenConfig) {
         p.rrect(lx, base + 2.0, lw, 1.0, 0.5, Some(link_c), None);
     }
-    let avail = lx - 12.0 - PAD_X;
-    let (note, c) = match &model.error {
-        Some(e) => (format!("config.json is broken, changes are not saved: {e}"), pal.error),
-        None => ("Colors and margin are set in the file".to_string(), pal.faint),
+    let (note, c) = footer_note(model, hover.and_then(Hit::item));
+    let c = match c {
+        Note::Error => pal.error,
+        Note::Help => pal.subtle,
+        Note::Idle => pal.faint,
     };
-    let note = p.fonts.fit(&note, 10.5, false, avail);
-    p.text(&note, PAD_X, base, 10.5, false, c);
+    let note = p.fonts.fit(&note, 11.5, false, lx - 12.0 - PAD);
+    p.text(&note, PAD, base, 11.5, false, c);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    Error,
+    Help,
+    Idle,
+}
+
+/// The footer's text: a broken config.json first, then the hovered item's description.
+fn footer_note(model: &Model, item: Option<Item>) -> (String, Note) {
+    if let Some(e) = &model.error {
+        return (format!("config.json is broken, changes are not saved: {e}"), Note::Error);
+    }
+    let Some(item) = item else { return (NOTE.to_string(), Note::Idle) };
+    let text = match model.inert(item) {
+        Some(why) => format!("{}. No effect while {why}.", item.description()),
+        None => item.description().to_string(),
+    };
+    (text, Note::Help)
 }
 
 /// A tiny screen outline with the chosen corner marked.
@@ -535,20 +611,100 @@ mod tests {
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
     }
 
+    /// The card an item is in and the top of its row.
+    fn place(item: Item) -> (Card, f32) {
+        cards()
+            .into_iter()
+            .find_map(|c| {
+                let top = c.rows().find(|&(_, i)| i == item)?.0;
+                Some((c, top))
+            })
+            .unwrap()
+    }
+
     #[test]
     fn hit_finds_rows_and_segments() {
         let fonts = Fonts::load();
         let h = height();
-        let rows = lines();
-        let (top, _) = rows.iter().find(|(_, l)| matches!(l, Line::Row(Item::SoundDone))).unwrap();
-        assert_eq!(hit(&fonts, 40.0, top + 10.0, h), Some(Hit::Toggle(Item::SoundDone)));
-        let (top, _) = rows.iter().find(|(_, l)| matches!(l, Line::Row(Item::Corner))).unwrap();
-        let segs = segments(&fonts, Item::Corner);
-        let (sx, sw) = segs[3];
+        // One toggle per column, at the same kind of spot.
+        for item in [Item::SoundDone, Item::Branch] {
+            let (card, top) = place(item);
+            assert_eq!(hit(&fonts, card.x + 30.0, top + 10.0, h), Some(Hit::Toggle(item)));
+        }
+        let (card, top) = place(Item::Corner);
+        let (sx, sw) = segments(&fonts, Item::Corner, card.right())[3];
         assert_eq!(hit(&fonts, sx + sw / 2.0, top + ROW_H / 2.0, h), Some(Hit::Choice(Item::Corner, 3)));
-        // The label part of a choice row does nothing.
-        assert_eq!(hit(&fonts, 40.0, top + ROW_H / 2.0, h), None);
+        // The label part of a choice row explains it but does nothing.
+        let label = hit(&fonts, card.x + 30.0, top + ROW_H / 2.0, h);
+        assert_eq!(label, Some(Hit::Row(Item::Corner)));
+        assert!(!label.unwrap().clickable());
+        assert_eq!(model().apply(label.unwrap()), None);
+        // Nothing between the columns.
+        assert_eq!(hit(&fonts, W / 2.0, top + ROW_H / 2.0, h), None);
         let (lx, ly, _, _) = link_box(&fonts, h);
         assert_eq!(hit(&fonts, lx + 5.0, ly + 9.0, h), Some(Hit::OpenConfig));
+    }
+
+    #[test]
+    fn every_label_fits_beside_its_control_and_every_note_in_the_footer() {
+        let fonts = Fonts::load();
+        // Between them these leave every dependent item without effect, for the longest notes.
+        let mut inert = model();
+        inert.cfg.show_session_limit = false;
+        let mut muted = model();
+        (muted.muted, muted.auto_hide) = (true, true);
+        let room = link_box(&fonts, height()).0 - 12.0 - PAD;
+        for card in cards() {
+            for (_, item) in card.rows() {
+                let left = card.x + CARD_PAD + if item.indented() { INDENT } else { 0.0 };
+                let segs = segments(&fonts, item, card.right());
+                let end = segs.first().map_or(card.right() - SWITCH_W, |s| s.0) - 8.0;
+                assert!(left + fonts.measure(item.label(), 12.5, false) <= end, "{item:?}");
+                for m in [&inert, &muted] {
+                    assert!(fonts.measure(&footer_note(m, Some(item)).0, 11.5, false) <= room, "{item:?}");
+                }
+            }
+        }
+        assert!(fonts.measure(NOTE, 11.5, false) <= room);
+    }
+
+    #[test]
+    fn columns_end_at_the_same_edge() {
+        let cards = cards();
+        let bottom = cards.iter().map(|c| c.y + c.h).fold(0.0, f32::max);
+        for column in [PAD, PAD + CARD_W + GAP] {
+            let last = cards.iter().rfind(|c| c.x == column).unwrap();
+            assert_eq!(last.y + last.h, bottom);
+        }
+    }
+
+    #[test]
+    fn items_without_effect_say_why() {
+        let mut m = model();
+        (m.cfg.sound_needs_input, m.cfg.critters, m.cfg.critter_sounds) = (true, true, true);
+        for item in [Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume] {
+            assert_eq!(m.inert(item), None, "{item:?}");
+            m.muted = true;
+            assert!(m.inert(item).is_some(), "{item:?}");
+            m.muted = false;
+        }
+        m.cfg.critters = false;
+        assert!(m.inert(Item::CritterSounds).is_some());
+        (m.cfg.critters, m.cfg.sound_needs_input, m.cfg.sound_done) = (true, false, false);
+        assert!(m.inert(Item::CritterSounds).is_some() && m.inert(Item::Volume).is_some());
+
+        assert!(m.inert(Item::Linger).is_some() && m.inert(Item::HideWhenEmpty).is_none());
+        m.auto_hide = true;
+        assert!(m.inert(Item::Linger).is_none() && m.inert(Item::HideWhenEmpty).is_some());
+
+        assert_eq!(m.inert(Item::LimitLevels), None);
+        m.cfg.show_session_limit = false;
+        assert!(footer_note(&m, Some(Item::LimitLevels)).0.ends_with("No effect while the usage ring is off."));
+        // They still change.
+        assert!(m.apply(Hit::Toggle(Item::LimitLevels)).is_some());
+
+        assert_eq!(footer_note(&m, None).1, Note::Idle);
+        m.error = Some("expected value".into());
+        assert_eq!(footer_note(&m, Some(Item::Limit)).1, Note::Error);
     }
 }

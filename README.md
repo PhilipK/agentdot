@@ -123,8 +123,8 @@ puts it back into that corner.
 In a git repository each row also names the branch, or the short commit when detached. A session
 started in the main checkout whose agent works in another worktree of that repository (edits files
 there, `cd`s into it or makes it in Bash) shows the worktree's branch, also after the worktree is
-merged and removed, until the agent works elsewhere. Turn the branch off with "Branch in the
-panel" in the settings, or `show_branch`.
+merged and removed, until the agent works elsewhere. Turn the branch off with "Git branch" in
+the settings, or `show_branch`.
 
 Subagents show up too: in the pill, small dots orbit a session, up to three. In the panel each
 session lists its subagents as ducklings (up to four, then "+N more") with their type or task,
@@ -354,15 +354,16 @@ next to the socket/state file) and leaves the config flags as they are.
 ## Settings
 
 Click the cog in the expanded panel (or run `agentimals settings`) for a settings window with every
-option the overlay reacts to: sounds, agentimal voices, volume, mute, auto hide, opacity, corner, layout, large mode, menu bar (macOS), agentimals,
-the branch and the usage ring. Changes apply right away, no restart. They are written to the config file
+option the overlay reacts to, all in view at once: sounds, when the pill shows, its place and look,
+and the panel and usage. Point at a setting to read what it does at the bottom. A dimmed one has no
+effect as things are set, and the bottom line says why; it can still be changed. Changes apply right away, no restart. They are written to the config file
 below, keeping everything else in it, and mute and auto hide flip the same runtime switches as
 `agentimals mute` and `agentimals autohide`. Colors and the margin are only in the file; "Open
 config.json" opens it in your default editor. While the file has a syntax error the window
 shows it and saves nothing until it is fixed.
 
 <p align="center">
-  <img src="docs/settings.png" alt="settings window with toggles for sounds, visibility and look" width="420">
+  <img src="docs/settings.png" alt="settings window with cards for sounds, when to show, the pill, and panel and usage" width="640">
 </p>
 
 ## Config
