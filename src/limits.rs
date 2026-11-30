@@ -230,7 +230,7 @@ fn face_of(session: &str) -> Option<String> {
     std::io::BufReader::new(crate::ipc::send(&crate::ipc::Request::Status).ok()?).read_line(&mut out).ok()?;
     let all: Vec<crate::session::Session> = serde_json::from_str(&out).ok()?;
     let s = all.into_iter().find(|s| s.id == session)?;
-    Some(crate::animals::text_face(s.animal(), s.status))
+    Some(crate::art::text_face(s.animal(), s.status))
 }
 
 fn run_wrapped(cmd: &str, input: &[u8]) {

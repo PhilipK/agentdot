@@ -135,7 +135,7 @@ fn read(p: &mut Painter, pen: &Pen, t: f32, c: Rgba) {
     if f < 1.0 {
         let s = (f * PI).sin();
         let xo = 3.5 * (f * PI).cos();
-        pen.fill(p, &[(0.0, -1.3), (xo, -2.1 - 0.9 * s), (xo, 1.7 - 0.9 * s), (0.0, 2.5)], crate::critters::over(bg, c, 0.6));
+        pen.fill(p, &[(0.0, -1.3), (xo, -2.1 - 0.9 * s), (xo, 1.7 - 0.9 * s), (0.0, 2.5)], super::over(bg, c, 0.6));
     }
 }
 

@@ -1,6 +1,6 @@
 //! Alert sounds through each platform's stock player: its own sound files, or animal voices.
 
-use crate::animals::Animal;
+use crate::cast::Animal;
 use crate::session::Alert;
 use std::path::Path;
 
@@ -31,7 +31,7 @@ pub fn play(alert: Alert, voice: Option<Animal>, volume: f32) {
 fn voice_file(dir: &Path, voice: Animal, alert: Alert) -> std::io::Result<std::path::PathBuf> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let wav = crate::voice::wav(voice, alert, 1.0);
+    let wav = crate::cast::voice::wav(voice, alert, 1.0);
     let path = dir.join(format!("animal-{}-{}.wav", voice.name(), format!("{alert:?}").to_lowercase()));
     // Not just any file by that name: an older version's may sound different.
     if std::fs::read(&path).is_ok_and(|old| old == wav) {
@@ -67,7 +67,7 @@ fn run(cmd: &str, args: &[&str]) {
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use crate::animals::Animal;
+    use crate::cast::Animal;
     use crate::session::Alert;
 
     pub fn play(alert: Alert, volume: f32) {
@@ -89,7 +89,7 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use crate::animals::Animal;
+    use crate::cast::Animal;
     use crate::session::Alert;
 
     pub fn play(alert: Alert, volume: f32) {
@@ -118,7 +118,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agentimals-voice-test-{}", std::process::id()));
         let cat = Animal::Cat;
         let path = voice_file(&dir, cat, Alert::NeedsInput).unwrap();
-        let wav = crate::voice::wav(cat, Alert::NeedsInput, 1.0);
+        let wav = crate::cast::voice::wav(cat, Alert::NeedsInput, 1.0);
         assert_eq!(std::fs::read(&path).unwrap(), wav);
         std::fs::write(&path, "stale").unwrap();
         assert_eq!(voice_file(&dir, cat, Alert::NeedsInput).unwrap(), path);
@@ -145,7 +145,7 @@ mod tests {
 
 #[cfg(windows)]
 mod imp {
-    use crate::animals::Animal;
+    use crate::cast::Animal;
     use crate::session::Alert;
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 
@@ -162,7 +162,7 @@ mod imp {
 
     /// From memory, with the volume in the samples.
     pub fn play_voice(voice: Animal, alert: Alert, volume: f32) {
-        let wav = crate::voice::wav(voice, alert, volume);
+        let wav = crate::cast::voice::wav(voice, alert, volume);
         // Synchronous, so the buffer outlives the sound.
         unsafe { PlaySoundW(wav.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_NODEFAULT | SND_SYNC) };
     }

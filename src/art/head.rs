@@ -1,135 +1,16 @@
-//! The cast of the burrow and tile styles: thirteen animals that keep the color of their coat
-//! whatever their session is up to. Only heads are drawn here; `burrow` and `tiles` put them
-//! somewhere.
+//! The animals' heads. They keep the color of their coat whatever their session is up to; `burrow` and
+//! `tiles` put them somewhere.
 
-use crate::critters::{Accessory, Eyes, Mouth, Place, Pose, over};
-use crate::critters::{draw_balloon, draw_bow, draw_cape, draw_crown, draw_eyepatch, draw_flower, draw_glasses};
-use crate::critters::{draw_headband, draw_headphones, draw_scarf, draw_top_hat};
+use super::pose::{Eyes, Mouth, Pose};
+use super::{Place, over, wear};
+use crate::cast::Accessory;
+use crate::cast::Animal::{self, *};
 use crate::render::{Painter, Rgba};
-use crate::session::Status;
-use crate::tiles::{self, Face};
-use serde::{Deserialize, Deserializer, Serialize};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{PathBuilder, Rect};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Animal {
-    Fox,
-    Frog,
-    Owl,
-    Rabbit,
-    Duck,
-    Bear,
-    Pig,
-    Octopus,
-    Mouse,
-    Crab,
-    Hedgehog,
-    Cat,
-    Whale,
-}
-
-use Animal::*;
-
-/// The species of versions up to 0.9 and the animals that stand in for them, in the config and in
-/// what those versions wrote down.
-const CLASSIC: [(&str, Animal); 32] = [
-    ("blob", Whale),
-    ("cat", Cat),
-    ("bunny", Rabbit),
-    ("alien", Frog),
-    ("sprout", Frog),
-    ("imp", Fox),
-    ("block", Bear),
-    ("fox", Fox),
-    ("hare", Rabbit),
-    ("robot", Mouse),
-    ("planter", Hedgehog),
-    ("bull", Bear),
-    ("bun", Duck),
-    ("lynx", Cat),
-    ("hopper", Frog),
-    ("bug", Duck),
-    ("radish", Pig),
-    ("ox", Pig),
-    ("ghost", Owl),
-    ("bat", Owl),
-    ("phantom", Owl),
-    ("jelly", Octopus),
-    ("spirit", Owl),
-    ("demon", Crab),
-    ("heart", Pig),
-    ("kitty", Cat),
-    ("honey", Rabbit),
-    ("devil", Fox),
-    ("star", Duck),
-    ("starfruit", Crab),
-    ("drop", Frog),
-    ("seed", Hedgehog),
-];
-
-impl<'de> Deserialize<'de> for Animal {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Animal, D::Error> {
-        let name = String::deserialize(d)?;
-        let classic = || CLASSIC.iter().find(|(n, _)| n.eq_ignore_ascii_case(name.trim())).map(|c| c.1);
-        Animal::by_name(&name).or_else(classic).ok_or_else(|| {
-            let known = Animal::ALL.map(Animal::name).join(", ");
-            serde::de::Error::custom(format!("unknown animal \"{name}\", use one of: {known}"))
-        })
-    }
-}
-
 impl Animal {
-    pub const ALL: [Animal; 13] = [Fox, Frog, Owl, Rabbit, Duck, Bear, Pig, Octopus, Mouse, Crab, Hedgehog, Cat, Whale];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Fox => "fox",
-            Frog => "frog",
-            Owl => "owl",
-            Rabbit => "rabbit",
-            Duck => "duck",
-            Bear => "bear",
-            Pig => "pig",
-            Octopus => "octopus",
-            Mouse => "mouse",
-            Crab => "crab",
-            Hedgehog => "hedgehog",
-            Cat => "cat",
-            Whale => "whale",
-        }
-    }
-
-    pub fn by_name(name: &str) -> Option<Animal> {
-        Animal::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(name.trim()))
-    }
-
-    /// An animal as any version wrote it down: before there were animals, by the species it was.
-    pub(crate) fn saved(animal: Option<Animal>, species: Option<Animal>) -> Animal {
-        animal.or(species).unwrap_or(Cat)
-    }
-
-    /// Five characters that stand for the animal in plain text, `E` where its eyes go.
-    pub fn face(self) -> &'static str {
-        match self {
-            Fox => ">E.E<",
-            Frog => "@E_E@",
-            Owl => "{EvE}",
-            Rabbit => "(E:E)",
-            Duck => "cE=Eɔ",
-            Bear => "(EwE)",
-            Pig => "[E8E]",
-            Octopus => "~EuE~",
-            Mouse => "BE.E8",
-            Crab => "VE-EV",
-            Hedgehog => "^E.E^",
-            Cat => "=E.E=",
-            Whale => "<E~E>",
-        }
-    }
-
-    pub(crate) fn coat(self) -> Coat {
+    pub(super) fn coat(self) -> Coat {
         let coat = |main, dark, light, ink, ground| Coat {
             main: Rgba::hex(main),
             dark: Rgba::hex(dark),
@@ -155,7 +36,7 @@ impl Animal {
     }
 
     /// How far the top of its head, ears and all, is above the middle of it.
-    pub(crate) fn top(self) -> f32 {
+    pub(super) fn top(self) -> f32 {
         match self {
             Rabbit => 1.95,
             Fox => 1.5,
@@ -168,14 +49,6 @@ impl Animal {
             Pig => 1.2,
             Frog => 1.15,
             Bear | Whale => 1.1,
-        }
-    }
-
-    /// Accessories that do not fit this animal's body, so it never gets them.
-    pub fn banned(self) -> &'static [Accessory] {
-        match self {
-            Frog => &[Accessory::Bow],
-            _ => &[],
         }
     }
 
@@ -201,7 +74,7 @@ impl Animal {
 
 /// An animal's colors; `ground` is what it is shown on in a tile.
 #[derive(Clone, Copy)]
-pub(crate) struct Coat {
+pub(super) struct Coat {
     pub main: Rgba,
     pub dark: Rgba,
     pub light: Rgba,
@@ -210,13 +83,13 @@ pub(crate) struct Coat {
 }
 
 const BEAK: Rgba = Rgba::hex(0xf2a33a);
-const WHITE: Rgba = Rgba::hex(0xffffff);
-const DUSK: Rgba = Rgba::hex(0x1b1c24);
+pub(super) const WHITE: Rgba = Rgba::hex(0xffffff);
+pub(super) const DUSK: Rgba = Rgba::hex(0x1b1c24);
 /// Accessories, a color no coat has.
 const CLOTH: Rgba = Rgba::hex(0xff3d9a);
 
 /// Draws in units of `r` around (`x`, `y`), y down.
-pub(crate) struct Pen<'a, 'f> {
+pub(super) struct Pen<'a, 'f> {
     pub p: &'a mut Painter<'f>,
     pub x: f32,
     pub y: f32,
@@ -355,7 +228,7 @@ fn mouth(pen: &mut Pen, pose: &Pose, y: f32, c: Rgba) {
 }
 
 /// A head around the pen's spot, about a unit in radius, `worn` and all.
-pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) {
+pub(super) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) {
     let Coat { main, dark, light, ink, .. } = animal.coat();
     let asleep = pose.eyes == Eyes::Shut;
     let lid = if asleep { dark } else { WHITE };
@@ -367,9 +240,9 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
         Accessory::Cape => {
             let collar = [(-0.5, -0.3), (0.5, -0.3), (1.5, -0.2), (1.1, 0.6), (-1.1, 0.6), (-1.5, -0.2)];
             pen.poly(&collar, CLOTH);
-            draw_cape(pen.p, &place, cloth);
+            wear::cape(pen.p, &place, cloth);
         }
-        Accessory::Balloon => draw_balloon(pen.p, &place, cloth),
+        Accessory::Balloon => wear::balloon(pen.p, &place, cloth),
         _ => {}
     }
     match animal {
@@ -508,21 +381,21 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
     // Scarves go over the nose: what is below it is mostly underground.
     let muffler = Place { cy: pen.y - 0.22 * pen.r, ..place };
     match worn {
-        Accessory::Scarf => draw_scarf(pen.p, &muffler, cloth),
-        Accessory::Headband => draw_headband(pen.p, &place, 0.0, cloth),
-        Accessory::Bow => draw_bow(pen.p, &place, cloth),
+        Accessory::Scarf => wear::scarf(pen.p, &muffler, cloth),
+        Accessory::Headband => wear::headband(pen.p, &place, 0.0, cloth),
+        Accessory::Bow => wear::bow(pen.p, &place, cloth),
         Accessory::Glasses => {
             let (x, y) = pen.at(0.0, eye_y);
-            draw_glasses(pen.p, x, y, pen.r, gap, cloth);
+            wear::glasses(pen.p, x, y, pen.r, gap, cloth);
         }
-        Accessory::TopHat => draw_top_hat(pen.p, &place, cloth),
-        Accessory::Headphones => draw_headphones(pen.p, &place, 0.0, cloth),
+        Accessory::TopHat => wear::top_hat(pen.p, &place, cloth),
+        Accessory::Headphones => wear::headphones(pen.p, &place, 0.0, cloth),
         Accessory::Eyepatch => {
             let shifted = Place { cy: pen.y + eye_y * pen.r, ..place };
-            draw_eyepatch(pen.p, &shifted, 0.0, gap, cloth);
+            wear::eyepatch(pen.p, &shifted, 0.0, gap, cloth);
         }
-        Accessory::Flower => draw_flower(pen.p, &place, WHITE, cloth),
-        Accessory::Crown => draw_crown(pen.p, &place, cloth),
+        Accessory::Flower => wear::flower(pen.p, &place, WHITE, cloth),
+        Accessory::Crown => wear::crown(pen.p, &place, cloth),
         Accessory::Plain | Accessory::Balloon | Accessory::Cape => {}
     }
 }
@@ -539,73 +412,7 @@ pub(crate) fn cub(p: &mut Painter, animal: Animal, x: f32, y: f32, r: f32) {
     }
 }
 
-/// An animal's face on a rounded square of its own color, asleep or awake, for the field guide.
-pub(crate) fn portrait(p: &mut Painter, animal: Animal, cx: f32, cy: f32, r: f32, awake: bool) {
-    let pose = Pose::still(if awake { Eyes::Open } else { Eyes::Shut });
-    let face = Face { animal, worn: Accessory::Plain, dim: if awake { 0.0 } else { 0.35 }, belly: 0.0 };
-    tiles::face(p, cx, cy, r, &face, &pose, None);
-}
-
-/// An animal in plain text, its eyes telling what it is up to.
-pub fn text_face(animal: Animal, status: Status) -> String {
-    let eye = match status {
-        Status::Idle => "-",
-        Status::Working => "o",
-        Status::Done => "^",
-        Status::NeedsInput => "O",
-        Status::Error => "x",
-    };
-    animal.face().replace('E', eye)
-}
-
-/// The app's icon, `size` px square: a fox looking out of its hole.
-pub fn icon(size: u32) -> Option<tiny_skia::Pixmap> {
-    let mut pix = tiny_skia::Pixmap::new(size, size)?;
-    let mut fonts = crate::render::Fonts::load();
-    let scale = size as f32 / 64.0;
-    let mut p = Painter { pix: &mut pix, scale, fonts: &mut fonts, pal: Default::default() };
-    crate::burrow::icon(&mut p);
-    Some(pix)
-}
-
 /// Half of an oval below `y`, right to left.
-pub(crate) fn lower_half(x: f32, y: f32, rx: f32, ry: f32) -> impl Iterator<Item = (f32, f32)> {
+pub(super) fn lower_half(x: f32, y: f32, rx: f32, ry: f32) -> impl Iterator<Item = (f32, f32)> {
     (0..=16).map(move |i| i as f32 / 16.0 * TAU / 2.0).map(move |a| (x + a.cos() * rx, y + a.sin() * ry))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn animals_go_by_name() {
-        for a in Animal::ALL {
-            assert_eq!(Animal::by_name(&format!(" {} ", a.name().to_uppercase())), Some(a));
-            assert_eq!(serde_json::to_string(&a).unwrap(), format!("\"{}\"", a.name()));
-            assert_eq!(a.face().chars().count(), 5);
-        }
-    }
-
-    #[test]
-    fn text_faces_show_animal_and_status() {
-        assert_eq!(text_face(Animal::Cat, Status::Done), "=^.^=");
-        assert_eq!(text_face(Animal::Crab, Status::Error), "Vx-xV");
-        let all = [Status::Idle, Status::Working, Status::Done, Status::NeedsInput, Status::Error];
-        let faces: std::collections::HashSet<String> =
-            Animal::ALL.into_iter().flat_map(|a| all.map(|s| text_face(a, s))).collect();
-        assert_eq!(faces.len(), Animal::ALL.len() * all.len());
-    }
-
-    #[test]
-    fn classic_species_become_animals() {
-        let read = |name: &str| serde_json::from_value::<Animal>(name.into());
-        for (name, animal) in CLASSIC {
-            assert_eq!(read(name).unwrap(), animal);
-        }
-        for a in Animal::ALL {
-            assert_eq!(read(&a.name().to_uppercase()).unwrap(), a);
-        }
-        let err = read("gohst").unwrap_err().to_string();
-        assert!(err.contains("gohst") && err.contains("hedgehog"), "{err}");
-    }
 }

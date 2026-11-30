@@ -5,14 +5,12 @@
 use crate::autohide;
 use crate::clock::Clock;
 use crate::config::{Config, Corner, Layout};
-use crate::animals::{Animal, cub};
-use crate::burrow::{self, Sky};
-use crate::config::Art;
-use crate::critters::{self, Accessory, Critter, Den, Scene};
+use crate::art::burrow::{self, Sky};
+use crate::art::{self, Den, Figure, Look, Scene, dots, status_color};
+use crate::cast::{self, Accessory, Animal, Book, Critter};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
-use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
 use crate::agents::{self, HookMsg};
@@ -24,7 +22,6 @@ use tiny_skia::Pixmap;
 
 pub const PILL_H: f32 = 22.0;
 const PAD: f32 = 7.0;
-const DOT: f32 = 11.0;
 const GAP: f32 = 6.0;
 pub const PANEL_W: f32 = 300.0;
 const ROW_H: f32 = 38.0;
@@ -112,7 +109,7 @@ const LARGE_TEXT_X: f32 = 58.0;
 /// its session.
 #[derive(Clone)]
 struct Style {
-    critters: bool,
+    look: Look,
     /// Hovered rows offer a message bubble.
     messages: bool,
     /// The pill is a column: lengths along it go down rather than right.
@@ -150,18 +147,17 @@ struct Style {
 
 impl Style {
     fn new(cfg: &Config, strip: bool) -> Style {
-        let critters = cfg.critters;
         let vertical = cfg.layout == Layout::Vertical && !strip;
-        // No room for a burrow in a menu bar.
-        let art = if strip && cfg.style == Art::Burrow { Art::Tiles } else { cfg.style };
+        let look = if strip { Look::of(cfg).in_strip() } else { Look::of(cfg) };
+        let critters = look.animals();
         let (dot, low) = match (critters, strip) {
-            (false, _) => (DOT, 0.0),
+            (false, _) => (dots::SIZE, 0.0),
             (true, false) => (CRITTER_DOT, CRITTER_LOW),
             (true, true) => (STRIP_CRITTER, STRIP_CRITTER_LOW),
         };
         let pill_h = if critters { CRITTER_PILL_H } else { PILL_H };
         let (start, end, gap) = match (critters, vertical) {
-            (true, true) if art == Art::Burrow => (CRITTER_COL_TOP + BURROW_COL_SKY, CRITTER_COL_END, CRITTER_COL_GAP),
+            (true, true) if look == Look::Burrow => (CRITTER_COL_TOP + BURROW_COL_SKY, CRITTER_COL_END, CRITTER_COL_GAP),
             (true, true) => (CRITTER_COL_TOP, CRITTER_COL_END, CRITTER_COL_GAP),
             (false, true) => (PAD, PAD, COL_GAP),
             (true, false) => {
@@ -171,7 +167,7 @@ impl Style {
                     (false, false) => PAD,
                 };
                 // The last one's sign keeps off the edge.
-                (pad, if art == Art::Burrow && !strip { pad + 1.0 } else { pad }, CRITTER_GAP)
+                (pad, if look == Look::Burrow { pad + 1.0 } else { pad }, CRITTER_GAP)
             }
             (false, false) => {
                 let pad = if strip { STRIP_PAD } else { PAD };
@@ -179,13 +175,13 @@ impl Style {
             }
         };
         let (row_h, row_r, row_x, text_x) = match (critters, cfg.large.panel()) {
-            (false, _) => (ROW_H, DOT / 2.0, DOT_X, 30.0),
+            (false, _) => (ROW_H, dots::SIZE / 2.0, DOT_X, 30.0),
             (true, false) => (CRITTER_ROW_H, CRITTER_ROW_R, CRITTER_ROW_X, CRITTER_TEXT_X),
             (true, true) => (LARGE_ROW_H, LARGE_ROW_R, LARGE_ROW_X, LARGE_TEXT_X),
         };
         let panel_w = PANEL_W + if critters { text_x - CRITTER_TEXT_X } else { 0.0 };
         Style {
-            critters,
+            look,
             messages: cfg.messages,
             vertical,
             pill_h,
@@ -200,8 +196,8 @@ impl Style {
             row_x,
             text_x,
             now: 0,
-            sign: if critters && !strip && art == Art::Burrow { 6.0 } else { 0.0 },
-            scene: Scene { art, ..Scene::default() },
+            sign: if look == Look::Burrow { 6.0 } else { 0.0 },
+            scene: Scene { look, ..Scene::default() },
             asks: HashMap::new(),
             shares: HashMap::new(),
             small: HashSet::new(),
@@ -225,7 +221,7 @@ impl Style {
 
     /// Middle of a session's dot below the top of its row.
     fn row_y(&self) -> f32 {
-        self.row_h / 2.0 + if self.critters { 2.0 } else { 0.0 }
+        self.row_h / 2.0 + if self.look.animals() { 2.0 } else { 0.0 }
     }
 
     /// The lines of an urgent session's question or failure, minus the one that takes the place of
@@ -276,17 +272,17 @@ impl Style {
     /// Panel height of a session including its task, denial and subagent rows.
     fn session_h(&self, s: &Session) -> f32 {
         if self.folded(s) {
-            return FOLDED_H * critters::room(s, self.now);
+            return FOLDED_H * art::room(s, self.now);
         }
         let (rows, more) = sub_rows(s);
         let lines = self.info_lines(s) + rows.len() + usize::from(more > 0);
         let full = if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD };
-        full * critters::room(s, self.now)
+        full * art::room(s, self.now)
     }
 
     /// Length of a dot's place with the gap after it, narrower as a leaving one's closes up.
     fn slot(&self, s: &Session) -> f32 {
-        (self.dot + self.gap) * critters::room(s, self.now)
+        (self.dot + self.gap) * art::room(s, self.now)
     }
 
     /// Length of a row or column of dots, at least that of one.
@@ -298,7 +294,7 @@ impl Style {
     fn dots_at(&self, sessions: &[Session], mut at: f32) -> Vec<f32> {
         let place = |s: &Session| {
             let slot = self.slot(s);
-            let center = at + self.dot / 2.0 * critters::room(s, self.now);
+            let center = at + self.dot / 2.0 * art::room(s, self.now);
             at += slot;
             center
         };
@@ -348,16 +344,6 @@ pub enum Button {
     Left,
     Right,
     Middle,
-}
-
-fn status_color(pal: &Palette, st: Status) -> Rgba {
-    match st {
-        Status::Idle => pal.faint,
-        Status::Working => pal.working,
-        Status::Done => pal.done,
-        Status::NeedsInput => pal.attention,
-        Status::Error => pal.error,
-    }
 }
 
 /// What others editing the same checkout are called, by the id of the session they share it with.
@@ -789,7 +775,7 @@ impl Core {
         if self.cfg.critters {
             let now = self.clock.now_ms();
             let live: std::collections::HashSet<&str> = view.sessions.iter().map(|s| s.id.as_str()).collect();
-            let going = self.leaving.iter().filter(|s| !critters::gone(s, now) && !live.contains(s.id.as_str()));
+            let going = self.leaving.iter().filter(|s| !art::gone(s, now) && !live.contains(s.id.as_str()));
             let going: Vec<&Session> = going.collect();
             view.sessions.extend(going);
             view.sessions.sort_by(|a, b| (a.started, &a.id).cmp(&(b.started, &b.id)));
@@ -1037,7 +1023,7 @@ impl Core {
         }
         if self.cfg.critters && !self.hidden() {
             let now = self.clock.now_ms();
-            if !self.leaving.is_empty() || self.state.sessions.values().any(|s| critters::lively(s, now)) {
+            if !self.leaving.is_empty() || self.state.sessions.values().any(|s| art::lively(s, now)) {
                 return Duration::from_millis(33);
             }
         }
@@ -1195,7 +1181,7 @@ impl Core {
                 worn.push(Accessory::Plain);
             }
             // By id alone, so a resumed session usually finds its own again.
-            let accessory = Accessory::pick(&worn, critters::seed(&id), animal.banned());
+            let accessory = Accessory::pick(&worn, cast::seed(&id), animal.banned());
             sess.critter = Some(Critter { repo: repo.key, animal, accessory, alone: like.is_empty() });
         }
         if self.live && self.state.book != before {
@@ -1653,8 +1639,8 @@ impl Core {
             }
         self.tick_limits();
         let ms = self.clock.now_ms();
-        if self.leaving.iter().any(|s| critters::gone(s, ms)) {
-            self.leaving.retain(|s| !critters::gone(s, ms));
+        if self.leaving.iter().any(|s| art::gone(s, ms)) {
+            self.leaving.retain(|s| !art::gone(s, ms));
             self.dirty = true;
         }
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
@@ -1752,7 +1738,7 @@ impl Core {
         let pill = place(pill);
         // A pill is round at the ends, a burrow only at the corners.
         let mut round = pill.w.min(pill.h) / 2.0;
-        if self.cfg.critters && self.cfg.style == Art::Burrow && !view.sessions.is_empty() {
+        if Look::of(&self.cfg) == Look::Burrow && !view.sessions.is_empty() {
             round = round.min(burrow::CORNER * self.zoom_for(false));
         }
         Some(Between { pill, round, panel: place(panel), e: ease(u) })
@@ -1801,7 +1787,7 @@ impl Core {
             (b.pill.x + x * zoom, b.pill.y + y * zoom, from.dot / 2.0 * zoom)
         });
         let ends = panel_spots(&to, &sessions).into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
-        let burrow = to.critters && to.scene.art == Art::Burrow;
+        let burrow = to.look == Look::Burrow;
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
         // The pill and the panel were drawn without their edges: the outline has one.
         let edge = if burrow { BURROW_EDGE } else { p.pal.text.a(PILL_EDGE + (PANEL_EDGE - PILL_EDGE) * e) };
@@ -1811,11 +1797,7 @@ impl Core {
         for (i, ((s, a), z)) in sessions.iter().zip(starts).zip(ends).enumerate() {
             let lerp = |a: f32, b: f32| a + (b - a) * e;
             let (x, y, r) = (lerp(a.0, z.0), lerp(a.1, z.1), lerp(a.2, z.2));
-            if to.critters {
-                critters::draw(&mut p, x, y, r, i, s, to.now, t, &scene);
-            } else {
-                draw_round_dot(&mut p, x, y, s, t);
-            }
+            art::draw(&mut p, &Figure { s, i, x, y, r, now: to.now, t }, &scene);
         }
         Some(pix)
     }
@@ -1984,22 +1966,10 @@ pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Color and speed of a working session's spinner: slower waiting on background agents, dim and
-/// slow once the session has gone quiet.
-fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
-    if s.quiet_since.is_some() {
-        (c.a(0.45), 0.3)
-    } else if s.awaiting_background() {
-        (c, 0.6)
-    } else {
-        (c, 1.0)
-    }
-}
-
 /// The dots in the pill or strip, starting at `start` along it, whose middle is at `mid` across it.
 /// The hole session `i` of a row shares with neighbours that edit the same checkout.
 fn den(sessions: &[Session], spots: &[(f32, f32)], i: usize, st: &Style) -> Option<Den> {
-    if !st.critters || st.vertical || st.scene.art != Art::Burrow {
+    if st.vertical || st.look != Look::Burrow {
         return None;
     }
     let joined = |k: usize| sessions[k].edits_with(&sessions[k + 1]);
@@ -2014,90 +1984,18 @@ fn den(sessions: &[Session], spots: &[(f32, f32)], i: usize, st: &Style) -> Opti
 fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32, st: &mut Style) {
     let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
     let spots: Vec<(f32, f32)> = st.dots_at(sessions, start).into_iter().map(place).collect();
-    st.scene.news = critters::news(sessions, st.now).map(|i| (i, spots[i].0, spots[i].1));
+    st.scene.news = art::news(sessions, st.now).map(|i| (i, spots[i].0, spots[i].1));
     if st.ghost {
         return;
     }
     for (i, (s, &(cx, cy))) in sessions.iter().zip(&spots).enumerate() {
         st.scene.den = den(sessions, &spots, i, st);
-        draw_dot(p, cx, cy, i, s, t, st);
+        let f = Figure { s, i, x: cx, y: cy, r: st.dot / 2.0, now: st.now, t };
+        art::draw(p, &f, &st.scene);
         // Animals bring their young, and the panel has the rest.
-        if s.left.is_none() && !st.critters {
-            draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
-            draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
+        if s.left.is_none() && !st.look.animals() {
+            dots::extras(p, &f);
         }
-    }
-}
-
-fn draw_dot(p: &mut Painter, cx: f32, cy: f32, i: usize, s: &Session, t: f32, st: &Style) {
-    if st.critters {
-        critters::draw(p, cx, cy, st.dot / 2.0, i, s, st.now, t, &st.scene);
-        return;
-    }
-    draw_round_dot(p, cx, cy, s, t);
-}
-
-/// The plain round dot, used with critters off.
-fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
-    let c = status_color(&p.pal, s.status);
-    let r = DOT / 2.0;
-    match s.status {
-        Status::Idle => p.ring(cx, cy, r - 1.0, 1.3, c),
-        Status::Working if s.compacting.is_some() => {
-            // Compacting: rings that squeeze in onto a solid core.
-            for k in 0..2 {
-                let phase = (t * 0.9 + k as f32 * 0.5).fract();
-                let rr = r + 1.5 - phase * (r + 0.5);
-                p.ring(cx, cy, rr.max(1.5), 1.3, c.a(0.25 + 0.6 * phase));
-            }
-            p.circle(cx, cy, 1.8, c);
-        }
-        Status::Working => {
-            p.ring(cx, cy, r - 1.0, 1.8, c.a(0.22));
-            let (c, speed) = spinner(s, c);
-            let a0 = t * std::f32::consts::TAU * 0.8 * speed;
-            p.arc(cx, cy, r - 1.0, a0, 2.0, 1.8, c);
-        }
-        Status::Done => {
-            if !s.seen {
-                p.circle(cx, cy, r + 2.0, c.a(0.18));
-            }
-            p.circle(cx, cy, r - 0.5, if s.seen { c.a(0.55) } else { c });
-        }
-        Status::NeedsInput | Status::Error => {
-            if s.status == Status::NeedsInput || !s.seen {
-                let phase = (t * 1.1).fract();
-                p.circle(cx, cy, r + 0.5 + phase * 5.0, c.a(0.45 * (1.0 - phase)));
-            }
-            p.circle(cx, cy, r - 0.5, c);
-        }
-    }
-}
-
-/// Marks on a session's dot in the pill: a red corner badge when auto mode refused a call this
-/// turn, and a thin bar underneath filling up as the task list gets done.
-fn draw_dot_marks(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
-    if let Some((done, total)) = s.task_progress().filter(|(d, t)| d < t) {
-        let (x, y, w) = (cx - r, cy + r + 1.8, r * 2.0);
-        p.rrect(x, y, w, 1.6, 0.8, Some(p.pal.text.a(0.16)), None);
-        if done > 0 {
-            p.rrect(x, y, (w * done as f32 / total as f32).max(1.6), 1.6, 0.8, Some(p.pal.done), None);
-        }
-    }
-    if !s.denials.is_empty() {
-        let (bx, by) = (cx + r * 0.8, cy - r * 0.8);
-        p.circle(bx, by, 2.4, p.pal.background);
-        p.circle(bx, by, 1.6, p.pal.error);
-    }
-}
-
-/// Tiny dots slowly orbiting a session's dot, one per running subagent (at most 3).
-fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) {
-    let n = n.min(3);
-    let r = r + 2.5;
-    for i in 0..n {
-        let a = t * std::f32::consts::TAU * 0.25 + i as f32 * std::f32::consts::TAU / n as f32;
-        p.circle(cx + a.cos() * r, cy + a.sin() * r, 1.2, p.pal.working.a(0.85));
     }
 }
 
@@ -2105,13 +2003,8 @@ fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) 
 fn draw_subagent(p: &mut Painter, (x, cy): (f32, f32), right: f32, a: &Subagent, parent: &Session, t: f32, st: &Style) {
     let now = st.now;
     let dx = x - 8.0;
-    if a.running() && st.critters {
-        // Neighbors hop one after the other.
-        let hop = ((t * 1.6 - cy * 0.02).fract() * std::f32::consts::PI).sin() * 2.0;
-        cub(p, parent.animal(), dx - 1.0, cy + 1.0 - hop, 4.0);
-    } else if a.running() {
-        p.ring(dx, cy, 3.0, 1.2, p.pal.working.a(0.22));
-        p.arc(dx, cy, 3.0, t * std::f32::consts::TAU * 0.8, 2.0, 1.2, p.pal.working);
+    if a.running() {
+        art::subagent(p, st.look, parent, dx, cy, t);
     } else {
         p.circle(dx, cy, 2.2, p.pal.done.a(0.7));
     }
@@ -2249,12 +2142,12 @@ fn draw_pill(
     let call = urgent_color(&p.pal, sessions);
     // Critters are drawn for an opaque pill: it only fades while none of them is up to anything.
     let resting = |s: &Session| s.status == Status::Idle || (s.status == Status::Done && s.seen);
-    let opacity = if st.critters && !sessions.iter().all(resting) { 1.0 } else { opacity };
+    let opacity = if st.look.animals() && !sessions.iter().all(resting) { 1.0 } else { opacity };
     let bg = p.pal.background.a(if sessions.is_empty() { 0.55 } else { 0.86 } * opacity);
     let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 0.55).sin().abs();
     let i = 0.75;
     let (bw, bh, r) = (w - 2.0 * i, h - 2.0 * i, mid - i);
-    let burrow = st.critters && st.scene.art == Art::Burrow && !sessions.is_empty();
+    let burrow = st.look == Look::Burrow && !sessions.is_empty();
     if burrow {
         let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
         // The sun keeps clear of the label and the countdown, and crosses the top of a column.
@@ -2382,13 +2275,13 @@ fn draw_panel(
     mut st: Style,
 ) {
     let now = st.now;
-    let news = critters::news(sessions, now);
+    let news = art::news(sessions, now);
     st.scene.news = news.map(|i| {
         let above: f32 = sessions[..i].iter().map(|s| st.session_h(s)).sum();
         (i, st.row_x, PANEL_PAD + above + st.row_y())
     });
     let spots = panel_spots(&st, sessions);
-    let burrow = st.critters && st.scene.art == Art::Burrow && !sessions.is_empty();
+    let burrow = st.look == Look::Burrow && !sessions.is_empty();
     if burrow {
         draw_panel_landscape(p, w, h, &spots, t, lv, &st);
     } else {
@@ -2411,10 +2304,11 @@ fn draw_panel(
         }
         let small = st.folded(s);
         // Beside a critter saying goodbye the row fades, then closes.
-        let fade = critters::fade(s, now);
+        let fade = art::fade(s, now);
+        let f = Figure { s, i, x: st.row_x, y: dot_y, r: dot_r, now, t };
         let goodbye = |p: &mut Painter| {
             if !st.ghost {
-                critters::draw(p, st.row_x, dot_y, dot_r, i, s, now, t, &st.scene);
+                art::draw(p, &f, &st.scene);
             }
         };
         if fade <= 0.0 {
@@ -2423,16 +2317,16 @@ fn draw_panel(
         }
         if s.left.is_some() || st.ghost {
             // Drawn last, over its fading row, or on its way to here.
-        } else if st.critters {
-            critters::draw(p, st.row_x, dot_y, dot_r, i, s, now, t, &st.scene);
+        } else if st.look.animals() {
+            art::draw(p, &f, &st.scene);
             // Beside the top of its head, however large that is.
             let out = (dot_r - CRITTER_ROW_R) * 0.6;
             // Animals ask with their arms.
             if !answerable(s) {
-                critters::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
+                art::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
             }
         } else {
-            draw_dot(p, st.row_x, dot_y, i, s, t, &st);
+            art::draw(p, &f, &st.scene);
         }
 
         let x = st.text_x;
@@ -2593,7 +2487,7 @@ fn panel_spots(st: &Style, sessions: &[Session]) -> Vec<(f32, f32, f32)> {
             let small = st.folded(s);
             let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
             let r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
-            let spot = (st.row_x, top + middle * critters::room(s, st.now), r);
+            let spot = (st.row_x, top + middle * art::room(s, st.now), r);
             top += st.session_h(s);
             spot
         })
@@ -2724,7 +2618,7 @@ fn load_state() -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Corner, Large};
+    use crate::config::{Art, Corner, Large};
     use crate::clock::now_ms;
     use crate::limits::Window;
     use crate::session::{Task, TaskState};
@@ -2756,7 +2650,7 @@ mod tests {
 
     /// Center x of the `i`th dot in the strip.
     fn dot_x(i: usize) -> f64 {
-        (STRIP_PAD + DOT / 2.0 + i as f32 * (DOT + GAP)) as f64
+        (STRIP_PAD + dots::SIZE / 2.0 + i as f32 * (dots::SIZE + GAP)) as f64
     }
 
     fn pill_core(n: usize) -> Core {
@@ -3172,29 +3066,32 @@ mod tests {
     #[test]
     fn every_accessory_shows_on_every_animal() {
         let (mut s, mut fonts) = (session(0), Fonts::load());
-        for (art, animal) in [Art::Burrow, Art::Tiles].into_iter().flat_map(|art| Animal::ALL.map(|a| (art, a))) {
+        for (look, animal) in LOOKS.into_iter().flat_map(|look| Animal::ALL.map(|a| (look, a))) {
             // Standing up, so that all of it is above ground.
             s.status = Status::Done;
             let fits = || Accessory::ALL.into_iter().filter(|a| !animal.banned().contains(a));
             let looks: std::collections::HashSet<_> = fits()
                 .map(|accessory| {
                     s.critter = Some(Critter { repo: String::new(), animal, accessory, alone: false });
-                    portrait(&s, art, &mut fonts)
+                    portrait(&s, look, &mut fonts)
                 })
                 .collect();
-            assert_eq!(looks.len(), fits().count(), "{art:?} {animal:?}");
+            assert_eq!(looks.len(), fits().count(), "{look:?} {animal:?}");
         }
     }
 
+    const LOOKS: [Look; 2] = [Look::Burrow, Look::Tiles];
+
     /// What is drawn of `s` in its share of the pill, as a map from pixel to color.
-    fn portrait(s: &Session, art: Art, fonts: &mut Fonts) -> Vec<[u8; 4]> {
+    fn portrait(s: &Session, look: Look, fonts: &mut Fonts) -> Vec<[u8; 4]> {
         let pal = Palette::default();
         let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
         let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
         pix.fill(tiny_skia::Color::from_rgba8(17, 17, 27, 255));
         let mut p = Painter { pix: &mut pix, scale: 1.0, fonts, pal };
-        let scene = Scene { art, ..Scene::default() };
-        critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, CRITTER_DOT / 2.0, 0, s, s.since + 60_000, 0.3, &scene);
+        let scene = Scene { look, ..Scene::default() };
+        let f = Figure { s, i: 0, x: w / 2.0, y: h / 2.0 + CRITTER_LOW, r: CRITTER_DOT / 2.0, now: s.since + 60_000, t: 0.3 };
+        art::draw(&mut p, &f, &scene);
         pix.data().as_chunks::<4>().0.to_vec()
     }
 
@@ -3209,18 +3106,18 @@ mod tests {
         let wear = |s: &mut Session, animal: Animal| {
             s.critter = Some(Critter { repo: String::new(), animal, accessory: Accessory::Plain, alone: false });
         };
-        for art in [Art::Burrow, Art::Tiles] {
+        for look in LOOKS {
             let cast: Vec<_> = Animal::ALL
                 .into_iter()
                 .map(|animal| {
                     wear(&mut s, animal);
-                    portrait(&s, art, &mut fonts)
+                    portrait(&s, look, &mut fonts)
                 })
                 .collect();
             for i in 0..cast.len() {
                 for j in 0..i {
                     let n = pixels_apart(&cast[i], &cast[j]);
-                    assert!(n >= 60, "{art:?} {:?} {:?}: {n}", Animal::ALL[i], Animal::ALL[j]);
+                    assert!(n >= 60, "{look:?} {:?} {:?}: {n}", Animal::ALL[i], Animal::ALL[j]);
                 }
             }
             for animal in Animal::ALL {
@@ -3228,13 +3125,13 @@ mod tests {
                 let states = [(Status::Idle, true), (Status::Working, false), (Status::Done, false), (Status::NeedsInput, false), (Status::Error, false)];
                 let looks = states.map(|(status, seen)| {
                     (s.status, s.seen) = (status, seen);
-                    portrait(&s, art, &mut fonts)
+                    portrait(&s, look, &mut fonts)
                 });
                 (s.status, s.seen) = (Status::Working, false);
                 for i in 0..looks.len() {
                     for j in 0..i {
                         let n = pixels_apart(&looks[i], &looks[j]);
-                        assert!(n >= 40, "{art:?} {animal:?} {:?} {:?}: {n}", states[i], states[j]);
+                        assert!(n >= 40, "{look:?} {animal:?} {:?} {:?}: {n}", states[i], states[j]);
                     }
                 }
             }
@@ -3937,15 +3834,16 @@ mod tests {
         let pal = Palette::default();
         let mut fonts = Fonts::load();
         let mut s = burrow_core(&[Animal::Fox], 20.0, 0).state.sessions.remove("s0").unwrap();
-        let scene = Scene { art: Art::Burrow, ..Scene::default() };
+        let scene = Scene { look: Look::Burrow, ..Scene::default() };
         let (w, h, r) = (40.0f32, CRITTER_PILL_H, CRITTER_DOT / 2.0);
         let now = now_ms();
         let mut paint = |s: &Session, badge: bool| {
             let mut pix = Pixmap::new(w as u32 * 4, h as u32 * 4).unwrap();
             let mut p = Painter { pix: &mut pix, scale: 4.0, fonts: &mut fonts, pal };
+            let f = Figure { s, i: 0, x: w / 2.0, y: h / 2.0 + CRITTER_LOW, r, now, t: 0.4 };
             match badge {
-                true => critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, now, 0.4, &scene),
-                false => burrow::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, now, 0.4, &scene),
+                true => art::draw(&mut p, &f, &scene),
+                false => burrow::draw(&mut p, &f, &scene),
             }
             pix
         };
@@ -4057,7 +3955,7 @@ mod tests {
         // Ten sessions draw no wider than eight dots plus the "+2".
         let (w, h) = core.strip_size(22.0);
         assert_eq!(h, 22);
-        let eight = STRIP_PAD * 2.0 + 8.0 * DOT + 7.0 * GAP;
+        let eight = STRIP_PAD * 2.0 + 8.0 * dots::SIZE + 7.0 * GAP;
         assert!((w as f32) > eight && (w as f32) < eight + 40.0, "{w}");
         assert!(core.render_strip(w, h, 2.0, true).is_some());
     }

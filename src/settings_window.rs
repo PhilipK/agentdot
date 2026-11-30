@@ -41,7 +41,7 @@ impl App {
             .with_title("agentimals settings")
             .with_inner_size(LogicalSize::new(settings::W as f64, settings::height() as f64))
             .with_resizable(false);
-        let icon = crate::animals::icon(64).and_then(|pix| Icon::from_rgba(pix.data().to_vec(), 64, 64).ok());
+        let icon = crate::art::icon(64).and_then(|pix| Icon::from_rgba(pix.data().to_vec(), 64, 64).ok());
         let attrs = attrs.with_window_icon(icon);
         #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentimals", "agentimals");

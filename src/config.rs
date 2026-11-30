@@ -1,4 +1,4 @@
-use crate::animals::Animal;
+use crate::cast::Animal;
 use crate::render::Palette;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

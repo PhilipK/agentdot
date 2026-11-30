@@ -2,10 +2,9 @@
 //!
 //!     cargo run --release --example screenshots
 
-use agentimals::animals::Animal;
-use agentimals::busy;
+use agentimals::art::{self, Figure, Scene, badge};
+use agentimals::cast::{Accessory, Animal, Critter};
 use agentimals::config::{Art, Config, Corner, Large, Layout};
-use agentimals::critters::{self, Accessory, Critter, Scene};
 use agentimals::limits::{Hit, Window};
 use agentimals::message_window;
 use agentimals::overlay::Core;
@@ -649,7 +648,7 @@ fn limits() {
 
 /// The badges a working animal wears, one per kind of work.
 fn badges() {
-    let all = busy::ALL.into_iter().filter(|(b, _)| !matches!(b, Busy::Compact | Busy::Quiet));
+    let all = badge::ALL.into_iter().filter(|(b, _)| !matches!(b, Busy::Compact | Busy::Quiet));
     let cell_w = 100.0;
     let (w, h) = (cell_w * 5.0 + 16.0, 130.0);
     let mut scene = backdrop_plain(w, h);
@@ -660,7 +659,7 @@ fn badges() {
         // Nine badges: the second row of four is centered.
         let indent = if row == 1 { cell_w / 2.0 } else { 0.0 };
         let (x, y) = (8.0 + indent + (col as f32 + 0.5) * cell_w, 28.0 + row as f32 * 58.0);
-        busy::draw(&mut p, x, y, 2.6, 0.4, b, 1.0);
+        badge::draw(&mut p, x, y, 2.6, 0.4, b, 1.0);
         centered(&mut p, name, x, y + 29.0, 11.0, TEXT);
     }
     save_png(&scene, "badges.png");
@@ -828,7 +827,8 @@ fn cast() {
     let mut put = |x: f32, y: f32, crit: Critter, status: Status, seen: bool| {
         let mut s = session("cast", "p", "Demo", status, "x", 20_000, seen);
         s.critter = Some(crit);
-        critters::draw(&mut p, x, y, 11.0, 0, &s, NOW, 0.4, &Scene::default());
+        let f = Figure { s: &s, i: 0, x, y, r: 11.0, now: NOW, t: 0.4 };
+        art::draw(&mut p, &f, &Scene::default());
     };
     for (i, a) in Animal::ALL.into_iter().enumerate() {
         let x = left + (i as f32 + 0.5) * cell_w;
@@ -986,7 +986,7 @@ fn main() {
     frames();
     cast();
     styles();
-    agentimals::animals::icon(256).unwrap().save_png("docs/icon.png").unwrap();
+    art::icon(256).unwrap().save_png("docs/icon.png").unwrap();
     limits();
     badges();
     panel();

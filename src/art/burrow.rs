@@ -3,11 +3,12 @@
 //! done stands up, asking climbs out and waves, failed is feet in the air. The sky above shows the
 //! 5 hour usage as one day.
 
-use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
-use crate::critters::{Accessory, Den, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
+use super::head::{Coat, Pen, WHITE, cub, head, lower_half};
+use super::pose::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, pose, secs, spring, watch};
+use super::{Den, Figure, Scene, over, tiles};
+use crate::cast::{Accessory, Animal};
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::session::{Busy, Session, Status};
-use crate::tiles;
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
@@ -57,7 +58,7 @@ fn lifts(s: &Session) -> (f32, f32) {
 }
 
 /// What of a session shows in how its animal is drawn.
-struct Look {
+struct Who {
     animal: Animal,
     worn: Accessory,
     status: Status,
@@ -77,9 +78,9 @@ struct Look {
     done: f32,
 }
 
-impl Look {
-    fn of(s: &Session) -> Look {
-        Look {
+impl Who {
+    fn of(s: &Session) -> Who {
+        Who {
             animal: s.animal(),
             worn: s.critter.as_ref().map(|c| c.accessory).unwrap_or_default(),
             status: s.status,
@@ -105,16 +106,16 @@ impl Look {
         match self.status {
             Status::NeedsInput => Some(pal.attention),
             Status::Error if self.feet => Some(pal.error),
-            Status::Done if !self.seen => Some(Rgba::hex(0xffffff)),
+            Status::Done if !self.seen => Some(WHITE),
             _ => None,
         }
     }
 }
 
-/// Draw session `i`'s animal in its hole, in a place of radius `r` around (`cx`, `cy`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, now: u64, t: f32, scene: &Scene) {
-    let mut who = Look::of(s);
+/// Draw a session's animal in its hole.
+pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
+    let &Figure { s, i, x: cx, y: cy, r, now, t } = f;
+    let mut who = Who::of(s);
     let (head_r, gy) = (r * HEAD, cy + r * GROUND);
     if let Some(exit) = s.left {
         let e = (secs(exit.at, now) - LATE).max(0.0);
@@ -148,7 +149,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
     // Hops and knocks go up from where it stands, breathing goes both ways.
     lift -= pose.dy * 0.6 + (pose.sy - 1.0) * 0.5;
     if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
-        look(&mut pose, i, cx, gy - lift * head_r, scene, s.status == Status::NeedsInput);
+        watch(&mut pose, i, cx, gy - lift * head_r, scene, s.status == Status::NeedsInput);
     }
     stand(p, cx + pose.dx * r, gy, head_r, &who, lift, 1.0, &pose, true, t);
     for k in 0..who.cubs {
@@ -186,7 +187,7 @@ fn stand(
     gx: f32,
     gy: f32,
     r: f32,
-    s: &Look,
+    s: &Who,
     lift: f32,
     hole: f32,
     pose: &Pose,
@@ -314,7 +315,7 @@ fn arc(x: f32, rx: f32, ry: f32, part: f32) -> impl Iterator<Item = (f32, f32)> 
 }
 
 /// What one at work is busy with, on a stick beside it like the other signs, or in a thought.
-pub(crate) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy) {
+pub(super) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy) {
     let k = r / 9.0 * TOOL;
     let x = cx + r * TOOL_X;
     let thought = matches!(what, Busy::Think | Busy::Quiet);
@@ -323,7 +324,7 @@ pub(crate) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy
         let foot = cy + r * GROUND;
         p.rrect(x - r * 0.07, y, r * 0.14, foot - y, r * 0.07, Some(STICK), None);
     }
-    crate::busy::draw(p, x, y, k, t, what, -1.0);
+    super::badge::draw(p, x, y, k, t, what, -1.0);
 }
 
 /// Light from above on one that calls.
@@ -555,12 +556,12 @@ pub(crate) fn border(p: &mut Painter, w: f32, h: f32, c: Rgba, width: f32) {
 }
 
 /// A fox in its hole on a 64 px square.
-pub(crate) fn icon(p: &mut Painter) {
+pub(super) fn icon(p: &mut Painter) {
     p.rrect(0.0, 0.0, 64.0, 64.0, 15.0, Some(Rgba::hex(0x3f7f95)), None);
     p.rrect(0.0, 40.0, 64.0, 24.0, 15.0, Some(EARTH), None);
     p.rrect(0.0, 46.0, 64.0, 3.0, 0.0, Some(GRASS), None);
     p.rrect(0.0, 40.0, 64.0, 6.0, 0.0, Some(Rgba::hex(0x3f7f95)), None);
-    let who = Look {
+    let who = Who {
         animal: Animal::Fox,
         worn: Accessory::Plain,
         status: Status::Working,

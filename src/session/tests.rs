@@ -145,7 +145,7 @@ fn branch_follows_bash_into_worktrees() {
 
 #[test]
 fn critter_feels_what_happens() {
-    use crate::pet::Mood;
+    use crate::cast::Mood;
     let cheer = |st: &State, t| st.sessions["s1"].pet.cheer(t);
     let mut st = State::default();
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);

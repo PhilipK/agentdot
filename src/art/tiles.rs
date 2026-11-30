@@ -2,18 +2,20 @@
 //! of its own says what the session wants. Used in the macOS menu bar too, where there is no room
 //! for a burrow.
 
-use crate::animals::{Animal, Coat, Pen, head};
-use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, Scene, look, over, pose, secs, spring};
+use super::head::{Coat, DUSK, Pen, WHITE, head};
+use super::pose::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, pose, secs, spring, watch};
+use super::{Figure, Scene, badge as busy_badge, over};
+use crate::cast::{Accessory, Animal};
 use crate::render::{Painter, Rgba};
 use crate::session::{Session, Status};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
 
-const DUSK: Rgba = Rgba::hex(0x1b1c24);
-const WHITE: Rgba = Rgba::hex(0xffffff);
+/// Size of the working badge: 15 px across on a tile of radius 9.
+const TOOL: f32 = 1.5;
 
-/// Draw session `i`'s tile in a place of radius `r` around (`cx`, `cy`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, now: u64, t: f32, scene: &Scene) {
+/// Draw a session's tile.
+pub(super) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
+    let &Figure { s, i, x: cx, y: cy, r, now, t } = f;
     let (mut size, mut pose) = (r, Pose::still(Eyes::Shut));
     if let Some(exit) = s.left {
         let e = (secs(exit.at, now) - LATE).max(0.0) / (LEAVE_SECS - LATE);
@@ -25,7 +27,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         size *= spring((secs(s.started, now) - EGG_SECS * 0.3).max(0.0));
         pose = self::pose(s, now, t);
         if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
-            look(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
+            watch(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
         }
     }
     if size < r * 0.1 {
@@ -44,8 +46,16 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
     }
 }
 
+/// What one at work is busy with: big enough to tell from across the room, and on the side away from
+/// a flower so it does not hide it.
+pub(super) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, s: &Session) {
+    let flower = s.critter.as_ref().is_some_and(|c| c.accessory == Accessory::Flower);
+    let side = if flower { 1.0 } else { -1.0 };
+    busy_badge::draw(p, cx + side * r * 0.62, cy - r * 0.66, r / 9.0 * TOOL, t, s.busy(), -side);
+}
+
 /// What a tile shows.
-pub(crate) struct Face {
+pub(super) struct Face {
     pub animal: Animal,
     pub worn: Accessory,
     pub dim: f32,
@@ -53,7 +63,7 @@ pub(crate) struct Face {
 }
 
 /// The face in its square, with a light running along the bottom, `busy` of the way, for work.
-pub(crate) fn face(p: &mut Painter, cx: f32, cy: f32, r: f32, of: &Face, pose: &Pose, busy: Option<f32>) {
+pub(super) fn face(p: &mut Painter, cx: f32, cy: f32, r: f32, of: &Face, pose: &Pose, busy: Option<f32>) {
     let &Face { animal, worn, dim, belly } = of;
     let Coat { ground, .. } = animal.coat();
     let scale = p.scale;
@@ -111,7 +121,7 @@ fn badge(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
 
 /// What a status looks like as a shape in color `c`, about `q` in radius: an exclamation mark on a
 /// disc, a cross on a diamond, or a tick on a disc.
-pub(crate) fn sign(p: &mut Painter, x: f32, y: f32, q: f32, status: Status, c: Rgba) {
+pub(super) fn sign(p: &mut Painter, x: f32, y: f32, q: f32, status: Status, c: Rgba) {
     let back = Rgba::hex(0x11111b);
     p.circle(x, y, q * 1.28, back);
     let mut pen = Pen { p, x, y, r: q, sx: 1.0, sy: 1.0, dim: 0.0 };

@@ -1,11 +1,9 @@
 pub mod agents;
-pub mod animals;
+pub mod art;
 pub mod autohide;
-pub mod burrow;
-pub mod busy;
+pub mod cast;
 pub mod clock;
 pub mod config;
-pub mod critters;
 pub mod display;
 pub mod focus;
 pub mod install;
@@ -14,7 +12,6 @@ pub mod limits;
 pub mod message_window;
 pub mod migrate;
 pub mod overlay;
-pub mod pet;
 mod private;
 pub mod proc;
 pub mod render;
@@ -25,9 +22,7 @@ mod settings_window;
 mod shell;
 pub mod sound;
 mod text;
-pub mod tiles;
 pub mod transcript;
-pub mod voice;
 
 #[cfg(target_os = "linux")]
 mod ui_wayland;

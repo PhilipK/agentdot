@@ -1,7 +1,7 @@
 //! Animal voices. The animal decides the sound, so a project is known by ear, and the alert decides
 //! the melody, the same for all of them. Accessories have no say.
 
-use crate::animals::Animal;
+use super::Animal;
 use crate::session::Alert;
 use std::f32::consts::TAU;
 
@@ -27,19 +27,19 @@ const CALL_RATE: f32 = 22_050.0;
 /// An animal calling once: 16 bit little endian mono at `CALL_RATE`.
 fn call(animal: Animal) -> &'static [u8] {
     match animal {
-        Animal::Fox => include_bytes!("../assets/voices/fox.pcm"),
-        Animal::Frog => include_bytes!("../assets/voices/frog.pcm"),
-        Animal::Owl => include_bytes!("../assets/voices/owl.pcm"),
-        Animal::Rabbit => include_bytes!("../assets/voices/rabbit.pcm"),
-        Animal::Duck => include_bytes!("../assets/voices/duck.pcm"),
-        Animal::Bear => include_bytes!("../assets/voices/bear.pcm"),
-        Animal::Pig => include_bytes!("../assets/voices/pig.pcm"),
-        Animal::Octopus => include_bytes!("../assets/voices/octopus.pcm"),
-        Animal::Mouse => include_bytes!("../assets/voices/mouse.pcm"),
-        Animal::Crab => include_bytes!("../assets/voices/crab.pcm"),
-        Animal::Hedgehog => include_bytes!("../assets/voices/hedgehog.pcm"),
-        Animal::Cat => include_bytes!("../assets/voices/cat.pcm"),
-        Animal::Whale => include_bytes!("../assets/voices/whale.pcm"),
+        Animal::Fox => include_bytes!("../../assets/voices/fox.pcm"),
+        Animal::Frog => include_bytes!("../../assets/voices/frog.pcm"),
+        Animal::Owl => include_bytes!("../../assets/voices/owl.pcm"),
+        Animal::Rabbit => include_bytes!("../../assets/voices/rabbit.pcm"),
+        Animal::Duck => include_bytes!("../../assets/voices/duck.pcm"),
+        Animal::Bear => include_bytes!("../../assets/voices/bear.pcm"),
+        Animal::Pig => include_bytes!("../../assets/voices/pig.pcm"),
+        Animal::Octopus => include_bytes!("../../assets/voices/octopus.pcm"),
+        Animal::Mouse => include_bytes!("../../assets/voices/mouse.pcm"),
+        Animal::Crab => include_bytes!("../../assets/voices/crab.pcm"),
+        Animal::Hedgehog => include_bytes!("../../assets/voices/hedgehog.pcm"),
+        Animal::Cat => include_bytes!("../../assets/voices/cat.pcm"),
+        Animal::Whale => include_bytes!("../../assets/voices/whale.pcm"),
     }
 }
 

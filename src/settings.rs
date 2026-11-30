@@ -3,12 +3,12 @@
 //! painter. Platform neutral; `settings_window` puts it in a normal desktop window
 //! (`agentimals settings`).
 
-use crate::animals::{self, Animal};
+use crate::art;
+use crate::cast::{Animal, Book};
 use crate::autohide;
 use crate::config::{self, Art, Config, Corner, Large, Layout};
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Rgba};
-use crate::pet::Book;
 use crate::repo::Repo;
 use crate::sound;
 use crate::session::Alert;
@@ -632,7 +632,7 @@ fn draw_guide(p: &mut Painter, model: &Model, hover: Option<Hit>) {
             p.rrect(x + 2.0, top + 4.0, w - 4.0, 86.0, 8.0, Some(fill), None);
         }
         let home = model.repos.iter().find(|h| h.animal == animal);
-        animals::portrait(p, animal, cx, top + TILE_Y, TILE_R, home.is_some() || picked);
+        art::portrait(p, animal, cx, top + TILE_Y, TILE_R, home.is_some() || picked);
         let tw = p.fonts.measure(animal.name(), 11.0, true);
         p.text(animal.name(), cx - tw / 2.0, top + 70.0, 11.0, true, pal.text);
         let (who, c) = home.map_or(("free", pal.faint), |h| (h.name.as_str(), pal.subtle));
