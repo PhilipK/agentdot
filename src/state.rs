@@ -868,7 +868,8 @@ impl State {
                     task.state = TaskState::Done;
                 }
             }
-            "Notification" => match s(p, "notification_type").unwrap_or("") {
+            // Copilot CLI sends Notification fields in camelCase (notificationType).
+            "Notification" => match s(p, "notification_type").or_else(|| s(p, "notificationType")).unwrap_or("") {
                 "permission_prompt" => {
                     if sess.status != Status::NeedsInput {
                         let m = s(p, "message").map(|m| one_line(m, 80)).unwrap_or_default();
@@ -1643,6 +1644,15 @@ mod tests {
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 10);
         ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11);
         assert_eq!(st.sessions["s1"].status, Status::Done);
+    }
+
+    #[test]
+    fn copilot_notification_camel_case() {
+        let mut st = State::default();
+        ev(&mut st, "SessionStart", json!({"source": "new"}), 1);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "run it"}), 2);
+        let a = ev(&mut st, "Notification", json!({"notificationType": "permission_prompt", "message": "Allow bash?", "title": "Permission"}), 3);
+        assert_eq!((a, st.sessions["s1"].status), (Some(Alert::NeedsInput), Status::NeedsInput));
     }
 
     #[test]
