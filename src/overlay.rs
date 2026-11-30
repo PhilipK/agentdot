@@ -943,10 +943,12 @@ impl Core {
         None
     }
 
-    /// Start the settings window as its own process, unless the one started last is still open.
+    /// Start the settings window as its own process, or raise the one started last if it is still open.
     fn open_settings(&mut self) {
         if let Some(child) = &mut self.settings
             && matches!(child.try_wait(), Ok(None)) {
+                // Still open, maybe behind other windows: bring it forward.
+                focus::raise_process(child.id());
                 return;
             }
         let Ok(exe) = std::env::current_exe() else { return };
@@ -961,7 +963,10 @@ impl Core {
             cmd.creation_flags(0x0800_0000);
         }
         match cmd.spawn() {
-            Ok(child) => self.settings = Some(child),
+            Ok(child) => {
+                focus::raise_process(child.id());
+                self.settings = Some(child);
+            }
             Err(e) => eprintln!("agentimals: could not open settings: {e}"),
         }
     }
