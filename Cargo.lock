@@ -40,6 +40,7 @@ dependencies = [
  "smithay-client-toolkit 0.21.1",
  "softbuffer",
  "tiny-skia 0.12.0",
+ "ttf-parser",
  "wayland-client",
  "windows-sys 0.61.2",
  "winit",
