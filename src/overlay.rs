@@ -3,7 +3,7 @@
 //! desired logical size, and presents what `render` paints.
 
 use crate::autohide;
-use crate::config::{Config, Layout};
+use crate::config::{Config, Corner, Layout};
 use crate::animals::{Animal, cub};
 use crate::burrow::{self, Sky};
 use crate::config::Art;
@@ -27,6 +27,12 @@ const GAP: f32 = 6.0;
 pub const PANEL_W: f32 = 300.0;
 const ROW_H: f32 = 38.0;
 const PANEL_PAD: f32 = 4.0;
+/// Radius of the panel's corners.
+const PANEL_R: f32 = 11.0;
+/// Edges: of a burrow, and how strong the text color is in the edge of a plain pill and panel.
+const BURROW_EDGE: Rgba = Rgba(255, 255, 255, 0.14);
+const PILL_EDGE: f32 = 0.10;
+const PANEL_EDGE: f32 = 0.12;
 /// Footer at the bottom of the panel: the usage limit line and the settings cog.
 const FOOT_H: f32 = 22.0;
 /// Settings cog: its center's distance from the panel's right edge, and the click target size.
@@ -118,6 +124,9 @@ struct Style {
     sign: f32,
     /// What urgent sessions say in the panel, by id, wrapped to its width.
     asks: HashMap<String, Vec<String>>,
+    /// Leave the critters and dots out: they are on their way between the pill and the panel,
+    /// drawn over both.
+    ghost: bool,
 }
 
 impl Style {
@@ -172,6 +181,7 @@ impl Style {
             sign: if critters && !strip && art == Art::Burrow { 6.0 } else { 0.0 },
             scene: Scene { art, ..Scene::default() },
             asks: HashMap::new(),
+            ghost: false,
         }
     }
 
@@ -415,6 +425,60 @@ pub struct Core {
     config_mtime: Option<std::time::SystemTime>,
     /// Left button held on the pill or panel.
     press: Option<Press>,
+    /// The pill growing into the panel or the panel shrinking back, while it is on its way.
+    morph: Option<Morph>,
+}
+
+/// Time the pill takes to grow all the way into the panel, or the panel to shrink back.
+const MORPH_SECS: f32 = 0.24;
+
+/// A change between the pill and the panel under way, toward `expanded`.
+#[derive(Clone, Copy)]
+struct Morph {
+    at: Instant,
+    /// How open it was when it set off, 0 for the pill and 1 for the panel.
+    from: f32,
+}
+
+/// Slow at both ends.
+fn ease(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// A rectangle in window logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Rect {
+    fn contains(&self, x: f32, y: f32) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
+/// The pill and the panel in one window while one turns into the other, `e` of the way to the
+/// panel.
+struct Between {
+    pill: Rect,
+    /// Radius of the pill's corners.
+    round: f32,
+    panel: Rect,
+    e: f32,
+}
+
+impl Between {
+    /// The shape drawn now, and the radius of its corners: from the pill's to the panel's.
+    fn outline(&self) -> (Rect, f32) {
+        let (a, b, e) = (self.pill, self.panel, self.e);
+        let lerp = |a: f32, b: f32| a + (b - a) * e;
+        let r = Rect { x: lerp(a.x, b.x), y: lerp(a.y, b.y), w: lerp(a.w, b.w), h: lerp(a.h, b.h) };
+        (r, lerp(self.round, PANEL_R).min(r.w.min(r.h) / 2.0))
+    }
 }
 
 /// Moving this far (logical px) with the button held turns a click into a drag.
@@ -476,6 +540,7 @@ impl Core {
             watch_config: true,
             config_mtime: config_mtime(),
             press: None,
+            morph: None,
         };
         core.adopt(true);
         core
@@ -509,6 +574,7 @@ impl Core {
             watch_config: false,
             config_mtime: None,
             press: None,
+            morph: None,
         }
     }
 
@@ -521,6 +587,37 @@ impl Core {
         self.flash = flash.map(|f| (Instant::now(), f));
         let now = Instant::now();
         self.start = now.checked_sub(Duration::from_secs_f32(t)).unwrap_or(now);
+        self.morph = None;
+    }
+
+    /// Pose a demo core part way between the pill and the panel: `open` is 0 for the pill and 1
+    /// for the panel, on the way there when `expanded` and back otherwise.
+    #[doc(hidden)]
+    pub fn demo_morph(&mut self, expanded: bool, open: f32) {
+        self.expanded = expanded;
+        self.morph = Some(Morph { at: Instant::now(), from: open.clamp(0.0, 1.0) });
+    }
+
+    /// Open the panel or shut it, growing out of the pill or shrinking back into it where the
+    /// pill is in view to start from or end at.
+    fn set_expanded(&mut self, on: bool) {
+        if self.expanded == on {
+            return;
+        }
+        let from = self.openness().unwrap_or(if self.expanded { 1.0 } else { 0.0 });
+        self.expanded = on;
+        let pill = !self.bar && self.flash.is_none() && !self.dragging() && !self.pill_hidden(&self.lineup());
+        self.morph = pill.then(|| Morph { at: Instant::now(), from });
+    }
+
+    /// How open the panel is while it grows or shrinks, from 0 for the pill to 1 for the panel,
+    /// before easing. None once it has got there.
+    fn openness(&self) -> Option<f32> {
+        let m = self.morph?;
+        let to = if self.expanded { 1.0 } else { 0.0 };
+        let gone = m.at.elapsed().as_secs_f32() / MORPH_SECS;
+        let left = (to - m.from).abs() - gone;
+        (left > 0.0).then(|| to - left * (to - m.from).signum())
     }
 
     fn view(&self) -> View<'_> {
@@ -605,9 +702,14 @@ impl Core {
     }
 
     fn hidden_in(&self, view: &View) -> bool {
-        if self.expanded || self.flash.is_some() || self.dragging() {
+        if self.expanded || self.morph.is_some() || self.flash.is_some() || self.dragging() {
             return false;
         }
+        self.pill_hidden(view)
+    }
+
+    /// The pill, were it showing, would be hidden.
+    fn pill_hidden(&self, view: &View) -> bool {
         // Waiting out a usage limit: keep the countdown in view.
         if self.state.limits.blocked(ipc::now_ms()).is_some() {
             return false;
@@ -645,8 +747,13 @@ impl Core {
     }
 
     fn style(&self) -> Style {
+        self.style_for(self.expanded)
+    }
+
+    /// The style of the panel when `open`, or of the pill.
+    fn style_for(&self, open: bool) -> Style {
         let mut st = Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) };
-        if self.expanded {
+        if open {
             let room = st.panel_w - 12.0 - st.text_x;
             for s in self.lineup().sessions {
                 let asks = matches!(s.status, Status::NeedsInput | Status::Error) && !s.limited;
@@ -660,28 +767,48 @@ impl Core {
 
     /// How much larger than its nominal size the window's content is drawn right now.
     fn zoom(&self) -> f32 {
-        if self.cfg.large.pill() && !self.expanded && !self.bar { LARGE } else { 1.0 }
+        self.zoom_for(self.expanded)
     }
 
-    /// Window size in logical px.
+    /// How much larger than nominal the panel when `open`, or the pill, is drawn.
+    fn zoom_for(&self, open: bool) -> f32 {
+        if self.cfg.large.pill() && !open && !self.bar { LARGE } else { 1.0 }
+    }
+
+    /// Window size in logical px. While the pill grows into the panel or shrinks back, the window
+    /// has room for both.
     pub fn desired_size(&self) -> (u32, u32) {
         let view = self.lineup();
+        if self.openness().is_some() {
+            let (a, b) = (self.panel_size(&view), self.pill_size(&view));
+            return (a.0.max(b.0), a.1.max(b.1));
+        }
+        if self.expanded {
+            return self.panel_size(&view);
+        }
+        self.pill_size(&view)
+    }
+
+    /// Size of the panel in logical px.
+    fn panel_size(&self, view: &View) -> (u32, u32) {
+        let st = self.style_for(true);
+        let rows: f32 = view.sessions.iter().map(|s| st.session_h(s)).sum();
+        let h = PANEL_PAD * 2.0 + rows.max(ROW_H) + FOOT_H;
+        (st.panel_w as u32, h.ceil() as u32)
+    }
+
+    /// Size of the pill, or of what stands in for it, in logical px.
+    fn pill_size(&self, view: &View) -> (u32, u32) {
         let n = view.sessions.len();
         let lv = self.limit_view(ipc::now_ms());
-        if self.expanded {
-            let st = self.style();
-            let rows: f32 = view.sessions.iter().map(|s| st.session_h(s)).sum();
-            let h = PANEL_PAD * 2.0 + rows.max(ROW_H) + FOOT_H;
-            return (st.panel_w as u32, h.ceil() as u32);
-        }
         if self.bar {
             return (1, 1);
         }
-        if self.flash.is_none() && self.hidden_in(&view) {
+        if self.flash.is_none() && !self.dragging() && self.pill_hidden(view) {
             return (1, 1);
         }
-        let st = self.style();
-        let zoom = self.zoom();
+        let st = self.style_for(false);
+        let zoom = self.zoom_for(false);
         let sized = |(w, h): (f32, f32)| ((w * zoom).ceil() as u32, (h * zoom).ceil() as u32);
         if let Some((_, text)) = self.flash {
             return sized((PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true), st.pill_h));
@@ -691,7 +818,7 @@ impl Core {
             return sized(st.pill(countdown.map_or(st.pill_h, |len| PAD * 2.0 + len)));
         }
         let mut len = st.start + st.dots_len(view.sessions.iter().copied()) + st.end;
-        if let Some(label) = self.urgent_label(&view) {
+        if let Some(label) = self.urgent_label(view) {
             len += GAP + st.sign + self.fonts.measure(&label, LABEL_SIZE, true).min(120.0);
         }
         if let Some(c) = countdown {
@@ -701,6 +828,9 @@ impl Core {
     }
 
     fn animating(&self) -> bool {
+        if self.morph.is_some() {
+            return true;
+        }
         // Critters always breathe, blink or look around.
         if self.cfg.critters && !self.hidden() && !(self.state.sessions.is_empty() && self.leaving.is_empty()) {
             return true;
@@ -729,7 +859,7 @@ impl Core {
     /// How long the backend may sleep before the next `tick`.
     pub fn interval(&self) -> Duration {
         // macOS polls the pointer while the button is held.
-        if self.press.is_some() {
+        if self.press.is_some() || self.morph.is_some() {
             return Duration::from_millis(16);
         }
         if self.cfg.critters && !self.hidden() {
@@ -782,7 +912,7 @@ impl Core {
             }
             Request::Toggle => {
                 self.pinned = !self.pinned;
-                self.expanded = self.pinned;
+                self.set_expanded(self.pinned);
                 self.left_at = None;
                 self.changed();
             }
@@ -908,6 +1038,10 @@ impl Core {
 
     /// What is under the pointer, if anything.
     fn hit(&self, x: f64, y: f64) -> Option<Target> {
+        // Nothing holds still to be clicked on its way.
+        if self.morph.is_some() && !self.hover_strip {
+            return None;
+        }
         let view = self.lineup();
         if self.expanded && !self.hover_strip {
             let (x, y) = (x as f32, y as f32);
@@ -1039,6 +1173,7 @@ impl Core {
             let was_expanded = self.expanded;
             // Drag the dots alone; the panel shuts and stays shut until the drop.
             self.expanded = false;
+            self.morph = None;
             self.pinned = false;
             self.left_at = None;
             self.hover_since = None;
@@ -1144,17 +1279,23 @@ impl Core {
         let now = Instant::now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
-            && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120) {
-                self.expanded = true;
+            && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120)
+            && self.hover.is_some_and(|(x, y)| self.on_shape(x, y)) {
+                self.set_expanded(true);
                 self.changed();
             }
         if let Some(left) = self.left_at
             && self.expanded && now.duration_since(left) > Duration::from_millis(350) {
-                self.expanded = false;
+                self.set_expanded(false);
                 self.pinned = false;
                 self.left_at = None;
                 self.changed();
             }
+        // There: the window fits what it shows again.
+        if self.morph.is_some() && self.openness().is_none() {
+            self.morph = None;
+            self.dirty = true;
+        }
         if let Some((at, _)) = self.flash
             && now.duration_since(at) > Duration::from_millis(1500) {
                 self.flash = None;
@@ -1229,13 +1370,107 @@ impl Core {
     /// Paint a frame of logical size `w` x `h` at `scale` device px per logical px.
     pub fn render(&mut self, w: u32, h: u32, scale: f32) -> Option<Pixmap> {
         self.dirty = false;
+        if let Some(b) = self.between(&self.lineup()) {
+            return self.render_between(w, h, scale, &b);
+        }
+        self.paint(self.expanded, w, h, scale, false)
+    }
+
+    /// Where the pill and the panel sit in a window with room for both while one turns into the
+    /// other, each in the corner the window is anchored by.
+    fn between(&self, view: &View) -> Option<Between> {
+        let u = self.openness()?;
+        let (pill, panel) = (self.pill_size(view), self.panel_size(view));
+        let (w, h) = (pill.0.max(panel.0) as f32, pill.1.max(panel.1) as f32);
+        let corner = self.cfg.corner;
+        let right = matches!(corner, Corner::TopRight | Corner::BottomRight);
+        let bottom = matches!(corner, Corner::BottomRight | Corner::BottomLeft);
+        let place = |(bw, bh): (u32, u32)| {
+            let (bw, bh) = (bw as f32, bh as f32);
+            Rect { x: if right { w - bw } else { 0.0 }, y: if bottom { h - bh } else { 0.0 }, w: bw, h: bh }
+        };
+        let pill = place(pill);
+        // A pill is round at the ends, a burrow only at the corners.
+        let mut round = pill.w.min(pill.h) / 2.0;
+        if self.cfg.critters && self.cfg.style == Art::Burrow && !view.sessions.is_empty() {
+            round = round.min(burrow::CORNER * self.zoom_for(false));
+        }
+        Some(Between { pill, round, panel: place(panel), e: ease(u) })
+    }
+
+    /// The pointer at (`x`, `y`) is over what is drawn, the pill and the panel being whole shapes.
+    fn on_shape(&self, x: f64, y: f64) -> bool {
+        self.between(&self.lineup()).is_none_or(|b| b.outline().0.contains(x as f32, y as f32))
+    }
+
+    /// Paint the pill on its way to becoming the panel, or back: the outline grows from the one to
+    /// the other with the panel showing through it as the pill fades, and the critters move from
+    /// their places in the one to those in the other.
+    fn render_between(&mut self, w: u32, h: u32, scale: f32, b: &Between) -> Option<Pixmap> {
+        let e = b.e;
+        let size = |r: &Rect| (r.w.round() as u32, r.h.round() as u32);
+        let (pw, ph) = size(&b.pill);
+        let (qw, qh) = size(&b.panel);
+        let panel = self.paint(true, qw, qh, scale, true)?;
+        let pill = self.paint(false, pw, ph, scale, true)?;
+        let bw = (w as f32 * scale).round().max(1.0) as u32;
+        let bh = (h as f32 * scale).round().max(1.0) as u32;
+        let mut pix = Pixmap::new(bw, bh)?;
+        let mut mask = tiny_skia::Mask::new(bw, bh)?;
+        let (shape, radius) = b.outline();
+        let outline = crate::render::rrect_path(shape.x, shape.y, shape.w, shape.h, radius)?;
+        let tf = tiny_skia::Transform::from_scale(scale, scale);
+        mask.fill_path(&outline, tiny_skia::FillRule::Winding, true, tf);
+        let at = |r: &Rect| ((r.x * scale).round() as i32, (r.y * scale).round() as i32);
+        let paint = |opacity: f32| tiny_skia::PixmapPaint { opacity, ..Default::default() };
+        let id = tiny_skia::Transform::identity();
+        let (x, y) = at(&b.panel);
+        pix.draw_pixmap(x, y, panel.as_ref(), &paint(1.0), id, Some(&mask));
+        let (x, y) = at(&b.pill);
+        pix.draw_pixmap(x, y, pill.as_ref(), &paint(1.0 - e), id, Some(&mask));
+
+        // The critters, each from its place in the pill to its row in the panel.
+        let t = self.start.elapsed().as_secs_f32();
+        let sessions = self.cast();
+        let (from, to) = (self.style_for(false), self.style_for(true));
+        let zoom = self.zoom_for(false);
+        let across = if from.vertical { b.pill.w } else { b.pill.h };
+        let mid = across / zoom / 2.0;
+        let starts = from.dots_at(&sessions, from.start).into_iter().map(|at| {
+            let (x, y) = if from.vertical { (mid, at) } else { (at, mid + from.low) };
+            (b.pill.x + x * zoom, b.pill.y + y * zoom, from.dot / 2.0 * zoom)
+        });
+        let ends = panel_spots(&to, &sessions).into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
+        let burrow = to.critters && to.scene.art == Art::Burrow;
+        let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
+        // The pill and the panel were drawn without their edges: the outline has one.
+        let edge = if burrow { BURROW_EDGE } else { p.pal.text.a(PILL_EDGE + (PANEL_EDGE - PILL_EDGE) * e) };
+        let i = if burrow { 0.5 } else { 0.75 };
+        p.rrect(shape.x + i, shape.y + i, shape.w - 2.0 * i, shape.h - 2.0 * i, radius - i, None, Some((edge, 1.0)));
+        let scene = Scene { news: None, pointer: None, hush: false, ..to.scene };
+        for (i, ((s, a), z)) in sessions.iter().zip(starts).zip(ends).enumerate() {
+            let lerp = |a: f32, b: f32| a + (b - a) * e;
+            let (x, y, r) = (lerp(a.0, z.0), lerp(a.1, z.1), lerp(a.2, z.2));
+            if to.critters {
+                let c = status_color(&p.pal, s.status);
+                critters::draw(&mut p, x, y, r, i, s, c, to.now, t, &scene);
+            } else {
+                draw_round_dot(&mut p, x, y, s, t);
+            }
+        }
+        Some(pix)
+    }
+
+    /// Paint the panel when `open`, or the pill, `w` x `h` logical px. With `ghost` the critters
+    /// are left out.
+    fn paint(&mut self, open: bool, w: u32, h: u32, scale: f32, ghost: bool) -> Option<Pixmap> {
         let bw = (w as f32 * scale).round().max(1.0) as u32;
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
         let t = self.start.elapsed().as_secs_f32();
 
         // Take what we need out of self so the painter can borrow fonts mutably.
-        let expanded = self.expanded;
+        let expanded = open;
         let opacity = self.cfg.opacity;
         let now_ms = ipc::now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
@@ -1244,8 +1479,8 @@ impl Core {
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
-        let mut st = self.style();
-        let zoom = self.zoom();
+        let mut st = Style { ghost, ..self.style_for(open) };
+        let zoom = self.zoom_for(open);
         if !self.hover_strip {
             st.scene.pointer = self.hover.map(|(x, y)| (x as f32 / zoom, y as f32 / zoom));
         }
@@ -1407,6 +1642,9 @@ fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32
     let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
     let spots: Vec<(f32, f32)> = st.dots_at(sessions, start).into_iter().map(place).collect();
     st.scene.news = critters::news(sessions, st.now).map(|i| (i, spots[i].0, spots[i].1));
+    if st.ghost {
+        return;
+    }
     for (i, (s, &(cx, cy))) in sessions.iter().zip(&spots).enumerate() {
         draw_dot(p, cx, cy, i, s, t, st);
         // Animals bring their young, and the panel has the rest.
@@ -1654,14 +1892,16 @@ fn draw_pill(
         st.scene.hush = urgent;
         match urgent {
             true => burrow::border(p, w, h, call.a(pulse), 1.5),
-            false => burrow::border(p, w, h, Rgba(255, 255, 255, 0.14), 1.0),
+            false if !st.ghost => burrow::border(p, w, h, BURROW_EDGE, 1.0),
+            // The outline on its way draws the edge.
+            false => {}
         }
     } else if urgent {
         // A question or failure takes the whole border over until it is seen.
         p.rrect(i, i, bw, bh, r, Some(bg), Some((call.a(pulse), 1.5)));
     } else {
         // The border doubles as the usage ring, a full lap at 100%.
-        p.rrect(i, i, bw, bh, r, Some(bg), Some((p.pal.text.a(0.10), 1.0)));
+        p.rrect(i, i, bw, bh, r, Some(bg), (!st.ghost).then_some((p.pal.text.a(PILL_EDGE), 1.0)));
         if let Some(pct) = lv.session {
             p.stadium_progress(i, i, bw, bh, pct / 100.0, 1.5, lv.ring_color(&p.pal, pct).a(0.9));
         }
@@ -1765,15 +2005,18 @@ fn draw_panel(
         let above: f32 = sessions[..i].iter().map(|s| st.session_h(s)).sum();
         (i, st.row_x, PANEL_PAD + above + st.row_y())
     });
-    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(p.pal.background.a(0.95)), Some((p.pal.text.a(0.12), 1.0)));
+    let spots = panel_spots(&st, sessions);
+    let burrow = st.critters && st.scene.art == Art::Burrow && !sessions.is_empty();
+    if burrow {
+        draw_panel_landscape(p, w, h, &spots, t, lv, &st);
+    } else {
+        p.rrect(0.75, 0.75, w - 1.5, h - 1.5, PANEL_R, Some(p.pal.background.a(0.95)), (!st.ghost).then_some((p.pal.text.a(PANEL_EDGE), 1.0)));
+    }
     if sessions.is_empty() {
         p.text("No agent sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
     }
-    if st.critters && st.scene.art == Art::Burrow && !sessions.is_empty() {
-        draw_landscape_column(p, h, sessions, t, lv, &st);
-    }
     let mut next = PANEL_PAD;
-    for (i, s) in sessions.iter().enumerate() {
+    for (i, (s, &(_, dot_y, dot_r))) in sessions.iter().zip(&spots).enumerate() {
         let top = next;
         let block = st.session_h(s);
         next += block;
@@ -1784,21 +2027,20 @@ fn draw_panel(
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(fill), None);
         }
         let small = folded(s);
-        let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
-        let dot_y = top + middle * critters::room(s, now);
-        let dot_r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
         // Beside a critter saying goodbye the row fades, then closes.
         let fade = critters::fade(s, now);
         let goodbye = |p: &mut Painter| {
-            let c = status_color(&p.pal, s.status);
-            critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
+            if !st.ghost {
+                let c = status_color(&p.pal, s.status);
+                critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
+            }
         };
         if fade <= 0.0 {
             goodbye(p);
             continue;
         }
-        if s.left.is_some() {
-            // Drawn last, over its fading row.
+        if s.left.is_some() || st.ghost {
+            // Drawn last, over its fading row, or on its way to here.
         } else if st.critters {
             let c = status_color(&p.pal, s.status);
             critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
@@ -1937,32 +2179,62 @@ fn draw_panel(
         }
     }
     let foot = h - PANEL_PAD - FOOT_H;
-    p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
+    if !burrow {
+        p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
+    }
     draw_limit_row(p, w - COG_HIT, foot, lv);
     draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
 }
 
-/// The burrow landscape behind the critters in the panel: one column of sky with a ledge for each
-/// session, as in a vertical pill, the sun showing the usage.
-fn draw_landscape_column(p: &mut Painter, h: f32, sessions: &[Session], t: f32, lv: &LimitView, st: &Style) {
-    let (x, y) = (PANEL_PAD, PANEL_PAD);
-    let size = (st.text_x - 8.0 - x, h - PANEL_PAD - FOOT_H - y);
+/// Where the panel's critters stand: the middle and radius of each session's place.
+fn panel_spots(st: &Style, sessions: &[Session]) -> Vec<(f32, f32, f32)> {
     let mut top = PANEL_PAD;
-    let rows: Vec<f32> = sessions
+    sessions
         .iter()
         .map(|s| {
             let small = folded(s);
             let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
             let r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
-            let mid = top + middle * critters::room(s, st.now);
+            let spot = (st.row_x, top + middle * critters::room(s, st.now), r);
             top += st.session_h(s);
-            // Ledges sit at the ground of a critter of radius `row_r`.
-            mid + (r - st.row_r) * burrow::GROUND - y
+            spot
         })
-        .collect();
-    burrow::landscape(p, (x, y), size, size.1, lv.sky(), 0.0, st.row_r, Some(&rows), t, 1.0, false);
-    let edge = (x + 0.5, y + 0.5, size.0 - 1.0, size.1 - 1.0);
-    p.rrect(edge.0, edge.1, edge.2, edge.3, burrow::CORNER - 0.5, None, Some((Rgba(255, 255, 255, 0.14), 1.0)));
+        .collect()
+}
+
+/// The burrow landscape behind the whole panel, as in the pill: sky with the sun showing the usage,
+/// a ledge for each critter to stand on, and the ground under the footer. The sky dims behind the
+/// text so it reads.
+fn draw_panel_landscape(p: &mut Painter, w: f32, h: f32, spots: &[(f32, f32, f32)], t: f32, lv: &LimitView, st: &Style) {
+    let foot = h - PANEL_PAD - FOOT_H;
+    let r = st.row_r;
+    let ground = foot + 1.0;
+    burrow::landscape(p, (0.0, 0.0), (w, h), w, lv.sky(), ground - r * burrow::GROUND + 0.5, r, None, t, 1.0, false);
+    // Behind the text, fading in after the critters.
+    let (from, to) = (st.text_x - 10.0, st.text_x + 22.0);
+    let c = burrow::CORNER;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(from, 0.0);
+    pb.line_to(w - c, 0.0);
+    pb.quad_to(w, 0.0, w, c);
+    pb.line_to(w, ground - 7.0);
+    pb.line_to(from, ground - 7.0);
+    pb.close();
+    if let Some(path) = pb.finish() {
+        let dim = p.pal.background;
+        p.fade_shape(&path, (from, to), dim.a(0.0), dim.a(0.6));
+    }
+    // The sun stays bright over it. The moon is cut out of the sky's color, so it stays dim.
+    if let sky @ Sky::Day { .. } = lv.sky() {
+        burrow::orb(p, sky, (w, h), w, false);
+    }
+    let ledge = st.text_x - 10.0;
+    for &(_, y, sr) in spots {
+        burrow::ledge(p, -4.0, y + sr * burrow::GROUND - 0.5, ledge + 4.0);
+    }
+    if !st.ghost {
+        burrow::border(p, w, h, BURROW_EDGE, 1.0);
+    }
 }
 
 /// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
@@ -2681,6 +2953,59 @@ mod tests {
         assert_eq!(core.cfg.monitor.as_deref(), Some(r"\\.\DISPLAY1"));
         core.release();
         assert_eq!(core.cfg.monitor.as_deref(), Some(r"\\.\DISPLAY1"));
+    }
+
+    #[test]
+    fn the_pill_grows_into_the_panel_and_back() {
+        let mut core = pill_core(3);
+        core.cfg.critters = true;
+        let pill = core.desired_size();
+        core.set_expanded(true);
+        let panel = core.panel_size(&core.lineup());
+        // On its way the window has room for both, and nothing in it can be clicked.
+        assert_eq!(core.desired_size(), (pill.0.max(panel.0), pill.1.max(panel.1)));
+        assert!(core.morph.is_some() && core.hit(5.0, 5.0).is_none());
+        let (w, h) = core.desired_size();
+        assert!(core.render(w, h, 1.0).is_some());
+        // Half way it turns back, from where it got to.
+        core.morph = Some(Morph { at: Instant::now(), from: 0.5 });
+        core.set_expanded(false);
+        let back = core.openness().unwrap_or_default();
+        assert!(back > 0.4 && back < 0.51, "{back}");
+        // Once there, the window fits the pill again.
+        core.morph = Some(Morph { at: Instant::now() - Duration::from_secs(1), from: 1.0 });
+        core.tick();
+        assert!(core.morph.is_none());
+        assert_eq!(core.desired_size(), pill);
+    }
+
+    #[test]
+    fn the_outline_runs_from_the_pill_to_the_panel_in_the_corner() {
+        let pill = Rect { x: 200.0, y: 0.0, w: 100.0, h: 34.0 };
+        let panel = Rect { x: 0.0, y: 0.0, w: 300.0, h: 200.0 };
+        let at = |e| Between { pill, round: 11.0, panel, e }.outline();
+        assert_eq!(at(0.0), (pill, 11.0));
+        assert_eq!(at(1.0), (panel, PANEL_R));
+        let (mid, _) = at(0.5);
+        // Anchored top right: the right edge stays put.
+        assert_eq!((mid.x + mid.w, mid.y), (300.0, 0.0));
+        assert!(mid.contains(250.0, 20.0) && !mid.contains(10.0, 150.0));
+    }
+
+    #[test]
+    fn a_pointer_beside_a_shrinking_panel_does_not_open_it_again() {
+        let mut core = pill_core(2);
+        core.set_expanded(true);
+        core.morph = None;
+        core.set_expanded(false);
+        // Most of the way back to the pill.
+        core.morph = Some(Morph { at: Instant::now(), from: 0.1 });
+        let (w, h) = core.desired_size();
+        // Where the panel was, now the empty end of the window.
+        core.pointer_enter(5.0, h as f64 - 5.0);
+        core.hover_since = Some(Instant::now() - Duration::from_secs(1));
+        core.tick();
+        assert!(!core.expanded, "{w}x{h}");
     }
 
     #[test]

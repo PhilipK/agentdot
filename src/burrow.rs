@@ -334,17 +334,9 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
                     let (x, y) = (i as f32 * 37.0 % w, (i as f32 * 13.0) % (h - 14.0).max(1.0) + 3.0);
                     q.rrect(x.floor(), y.floor(), 1.0, 1.0, 0.0, Some(Rgba(255, 255, 255, 0.4 + 0.35 * (t * 2.0 + i as f32).sin())), None);
                 }
-                let (x, y) = if rows.is_some() { (w - 9.0, 8.0) } else { (long - 12.0, 8.0) };
-                q.circle(x, y, 4.0, Rgba::hex(0xf2ecd0));
-                q.circle(x + 1.8, y - 1.0, 3.4, over(top, bottom, 8.0 / h));
+                orb(&mut q, sky, (w, h), long, rows.is_some());
             }
-            Sky::Day { used, .. } => {
-                let used = used.clamp(0.0, 1.0);
-                let along = 7.0 + (long - 14.0) * used;
-                let (x, y) = if rows.is_some() { (7.0, along) } else { (along, 6.5 + (used - 0.45).abs() * 9.0) };
-                q.circle(x, y, 6.5, Rgba(255, 214, 120, 0.22));
-                q.circle(x, y, 3.4, if used > 0.8 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) });
-            }
+            Sky::Day { .. } => orb(&mut q, sky, (w, h), long, rows.is_some()),
             Sky::Plain => {}
         }
         let ground = middle + r * GROUND - 0.5;
@@ -391,6 +383,33 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
     }
     let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
     p.pix.draw_pixmap((at.0 * scale).round() as i32, (at.1 * scale).round() as i32, pix.as_ref(), &paint, Transform::identity(), None);
+}
+
+/// The sun or moon of a landscape `w` x `h` whose animals take up the first `long` along it, in a
+/// column down the side when `column`.
+pub(crate) fn orb(p: &mut Painter, sky: Sky, (w, h): (f32, f32), long: f32, column: bool) {
+    let (top, bottom) = sky.colors();
+    match sky {
+        Sky::Night => {
+            let (x, y) = if column { (w - 9.0, 8.0) } else { (long - 12.0, 8.0) };
+            p.circle(x, y, 4.0, Rgba::hex(0xf2ecd0));
+            p.circle(x + 1.8, y - 1.0, 3.4, over(top, bottom, 8.0 / h));
+        }
+        Sky::Day { used, .. } => {
+            let used = used.clamp(0.0, 1.0);
+            let along = 7.0 + (long - 14.0) * used;
+            let (x, y) = if column { (7.0, along) } else { (along, 6.5 + (used - 0.45).abs() * 9.0) };
+            p.circle(x, y, 6.5, Rgba(255, 214, 120, 0.22));
+            p.circle(x, y, 3.4, if used > 0.8 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) });
+        }
+        Sky::Plain => {}
+    }
+}
+
+/// A ledge of earth from `x0` to `x1` with grass on top at `y`, rounded at the ends.
+pub(crate) fn ledge(p: &mut Painter, x0: f32, y: f32, x1: f32) {
+    p.rrect(x0, y, x1 - x0, 4.5, 2.25, Some(EARTH), None);
+    p.rrect(x0, y, x1 - x0 - 1.0, 1.1, 0.55, Some(GRASS), None);
 }
 
 /// The landscape's edge.
