@@ -5,7 +5,7 @@
 use crate::animals::{Animal, Coat, Pen, head};
 use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, Scene, look, over, pose, secs, spring};
 use crate::render::{Painter, Rgba};
-use crate::state::{Session, Status};
+use crate::session::{Session, Status};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 const DUSK: Rgba = Rgba::hex(0x1b1c24);

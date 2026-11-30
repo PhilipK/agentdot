@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod animals;
 pub mod autohide;
 pub mod burrow;
@@ -18,12 +19,14 @@ mod private;
 pub mod proc;
 pub mod render;
 pub mod repo;
+pub mod session;
 pub mod settings;
 mod settings_window;
 mod shell;
 pub mod sound;
-pub mod state;
+mod text;
 pub mod tiles;
+pub mod transcript;
 pub mod voice;
 
 #[cfg(target_os = "linux")]

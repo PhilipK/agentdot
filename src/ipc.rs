@@ -2,7 +2,8 @@
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
 use crate::clock::now_ms;
-use crate::state::{Agent, HookMsg, Origin};
+use crate::agents::{self, HookMsg};
+use crate::session::{Agent, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -141,7 +142,7 @@ fn trim(v: &mut Value, depth: usize) {
 fn origin() -> Origin {
     let chain = crate::proc::ancestors(24);
     // The nearest agent CLI in the chain owns this session.
-    let agent = chain.iter().find_map(|(p, n)| Agent::from_process(n).map(|a| (*p, a)));
+    let agent = chain.iter().find_map(|(p, n)| agents::by_process(n).map(|a| (*p, a)));
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     Origin {
         kitty_window_id: env("KITTY_WINDOW_ID"),

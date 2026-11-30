@@ -1,6 +1,6 @@
 //! Auto hide mode: the overlay stays hidden until a session has something for the user.
 
-use crate::state::{Session, Status};
+use crate::session::{Session, Status};
 use std::path::Path;
 
 /// True when this session should pull the overlay into view: an unseen finished turn within
@@ -36,7 +36,8 @@ pub fn save(path: &Path, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{HookMsg, Origin, State};
+    use crate::agents::{HookMsg, parse};
+    use crate::session::{Origin, State};
     use serde_json::json;
 
     const LINGER: u64 = 25_000;
@@ -48,7 +49,8 @@ mod tests {
                 p[k] = v;
             }
         }
-        state.apply(HookMsg { origin: Origin::default(), payload: p, ts, takes_messages: false });
+        let msg = HookMsg { origin: Origin::default(), payload: p, ts, takes_messages: false };
+        state.apply(parse(&msg).unwrap());
     }
 
     fn shown(state: &State, now: u64) -> bool {

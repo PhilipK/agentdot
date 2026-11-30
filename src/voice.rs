@@ -2,7 +2,7 @@
 //! the melody, the same for all of them. Accessories have no say.
 
 use crate::animals::Animal;
-use crate::state::Alert;
+use crate::session::Alert;
 use std::f32::consts::TAU;
 
 const RATE: u32 = 44_100;

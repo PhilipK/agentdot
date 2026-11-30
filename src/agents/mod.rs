@@ -1,0 +1,62 @@
+//! The coding agents sessions run in, and how their hooks report what happens. A new agent adds
+//! its process name and what its payloads spell differently; sessions never see any of that.
+
+mod hooks;
+mod tools;
+
+pub use hooks::{parse, session_id};
+
+use crate::session::{Agent, Origin};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One message from `agentimals hook` to the daemon.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HookMsg {
+    pub origin: Origin,
+    pub payload: Value,
+    /// Unix millis when the hook fired.
+    pub ts: u64,
+    /// A Stop hook waiting for the session's messages, as a JSON array of strings.
+    #[serde(default)]
+    pub takes_messages: bool,
+}
+
+/// The agent a process of this name is, if any.
+pub fn by_process(name: &str) -> Option<Agent> {
+    [("claude", Agent::Claude), ("copilot", Agent::Copilot)]
+        .into_iter()
+        .find(|(process, _)| crate::proc::is_named(name, process))
+        .map(|(_, agent)| agent)
+}
+
+/// A field of a payload that is a string with something in it.
+fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// The first of several fields that is there.
+fn any<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| s(v, key))
+}
+
+/// An id given as a string or a number.
+fn id_str(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_go_by_process_name() {
+        assert_eq!(by_process("claude"), Some(Agent::Claude));
+        assert_eq!(by_process("Copilot.exe"), Some(Agent::Copilot));
+        assert_eq!(by_process("bash"), None);
+    }
+}

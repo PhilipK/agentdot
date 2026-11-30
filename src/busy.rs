@@ -3,86 +3,24 @@
 //! says more than "working".
 
 use crate::render::{Painter, Rgba};
-use crate::state::Session;
+use crate::session::Busy;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Path, PathBuilder, Rect};
 
-/// What a working session is up to, as far as its badge goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Busy {
-    /// Between tool calls, or starting a subagent.
-    Think,
-    /// Reading files.
-    Read,
-    /// Grep, glob and the like.
-    Search,
-    /// Editing or writing files.
-    Write,
-    /// A shell command.
-    Run,
-    /// Fetching or searching the web.
-    Web,
-    /// Updating the task list or the plan.
-    Plan,
-    /// Nothing to do but wait for background agents.
-    Tea,
-    /// Any other tool: MCP servers, skills.
-    Tool,
-    /// Compacting its context.
-    Squeeze,
-    /// Gone quiet for a while.
-    Quiet,
-}
-
-impl Busy {
-    pub fn all() -> [Busy; 11] {
-        use Busy::*;
-        [Think, Read, Search, Write, Run, Web, Plan, Tea, Tool, Squeeze, Quiet]
-    }
-
-    pub fn of(s: &Session) -> Busy {
-        if s.compacting.is_some() {
-            return Busy::Squeeze;
-        }
-        if s.quiet_since.is_some() {
-            return Busy::Quiet;
-        }
-        if s.awaiting_background() {
-            return Busy::Tea;
-        }
-        Busy::of_tool(s.activity.split(" · ").next().unwrap_or_default())
-    }
-
-    /// The badge for a tool name, as Claude Code or Copilot CLI spell it.
-    pub fn of_tool(name: &str) -> Busy {
-        match name.trim().to_ascii_lowercase().replace(['_', '-', ' '], "").as_str() {
-            "" | "thinking" | "agent" | "task" => Busy::Think,
-            "read" | "view" | "notebookread" | "cat" => Busy::Read,
-            "grep" | "glob" | "ls" | "search" | "find" | "toolsearch" | "lsp" => Busy::Search,
-            "edit" | "write" | "multiedit" | "notebookedit" | "create" | "strreplaceeditor" | "applypatch" => Busy::Write,
-            "bash" | "powershell" | "shell" | "bashoutput" | "killshell" | "monitor" => Busy::Run,
-            "webfetch" | "websearch" | "fetch" => Busy::Web,
-            "todowrite" | "updatetodo" | "taskcreate" | "taskupdate" | "tasklist" | "exitplanmode" => Busy::Plan,
-            _ => Busy::Tool,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Busy::Think => "thinking",
-            Busy::Read => "reading",
-            Busy::Search => "searching",
-            Busy::Write => "writing",
-            Busy::Run => "running",
-            Busy::Web => "browsing",
-            Busy::Plan => "planning",
-            Busy::Tea => "waiting on agents",
-            Busy::Tool => "using a tool",
-            Busy::Squeeze => "compacting",
-            Busy::Quiet => "quiet",
-        }
-    }
-}
+/// Every badge, as it is called.
+pub const ALL: [(Busy, &str); 11] = [
+    (Busy::Think, "thinking"),
+    (Busy::Read, "reading"),
+    (Busy::Search, "searching"),
+    (Busy::Write, "writing"),
+    (Busy::Run, "running"),
+    (Busy::Web, "browsing"),
+    (Busy::Plan, "planning"),
+    (Busy::Wait, "waiting on agents"),
+    (Busy::Tool, "using a tool"),
+    (Busy::Compact, "compacting"),
+    (Busy::Quiet, "quiet"),
+];
 
 /// Points in badge units around a center: the badge is about 5 units in radius, one unit `k` px.
 struct Pen {
@@ -158,9 +96,9 @@ pub fn draw(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, what: Busy, side: f
         Busy::Run => run(p, &pen, t, c),
         Busy::Web => web(p, &pen, t, c),
         Busy::Plan => plan(p, &pen, t, c),
-        Busy::Tea => tea(p, &pen, t, c),
+        Busy::Wait => tea(p, &pen, t, c),
         Busy::Tool => tool(p, &pen, t, c),
-        Busy::Squeeze => squeeze(p, &pen, t, c),
+        Busy::Compact => squeeze(p, &pen, t, c),
     }
 }
 
@@ -328,24 +266,4 @@ fn squeeze(p: &mut Painter, pen: &Pen, t: f32, c: Rgba) {
         pen.line(p, &[(x + side * 1.4, -1.6), (x, 0.0), (x + side * 1.4, 1.6)], 0.8, c);
     }
     pen.dot(p, 0.0, 0.0, 0.6 + 0.5 * q, c);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tools_map_to_badges() {
-        assert_eq!(Busy::of_tool("Thinking"), Busy::Think);
-        assert_eq!(Busy::of_tool("Read"), Busy::Read);
-        assert_eq!(Busy::of_tool("view"), Busy::Read);
-        assert_eq!(Busy::of_tool("Grep"), Busy::Search);
-        assert_eq!(Busy::of_tool("MultiEdit"), Busy::Write);
-        assert_eq!(Busy::of_tool("str_replace_editor"), Busy::Write);
-        assert_eq!(Busy::of_tool("Bash"), Busy::Run);
-        assert_eq!(Busy::of_tool("WebSearch"), Busy::Web);
-        assert_eq!(Busy::of_tool("TodoWrite"), Busy::Plan);
-        assert_eq!(Busy::of_tool("Agent"), Busy::Think);
-        assert_eq!(Busy::of_tool("linear list issues"), Busy::Tool);
-    }
 }

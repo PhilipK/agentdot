@@ -11,7 +11,7 @@ use crate::render::{Fonts, Painter, Rgba};
 use crate::pet::Book;
 use crate::repo::Repo;
 use crate::sound;
-use crate::state::Alert;
+use crate::session::Alert;
 use serde_json::Value;
 
 /// Window width in logical px.

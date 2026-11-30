@@ -142,19 +142,7 @@ pub fn parse_context(v: &Value) -> Option<(String, u8)> {
 
 /// If the last assistant entry of the transcript is a usage refusal: (lifts at unix ms, weekly).
 pub fn transcript_hit(path: &str) -> Option<(u64, bool)> {
-    use std::io::{Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
-    let last = text
-        .lines()
-        .rev()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v.get("type").and_then(Value::as_str) == Some("assistant"))?;
-    refusal(&last)
+    refusal(&crate::transcript::last_answer(path)?)
 }
 
 fn refusal(entry: &Value) -> Option<(u64, bool)> {
@@ -240,7 +228,7 @@ fn face_of(session: &str) -> Option<String> {
     use std::io::BufRead;
     let mut out = String::new();
     std::io::BufReader::new(crate::ipc::send(&crate::ipc::Request::Status).ok()?).read_line(&mut out).ok()?;
-    let all: Vec<crate::state::Session> = serde_json::from_str(&out).ok()?;
+    let all: Vec<crate::session::Session> = serde_json::from_str(&out).ok()?;
     let s = all.into_iter().find(|s| s.id == session)?;
     Some(crate::animals::text_face(s.animal(), s.status))
 }

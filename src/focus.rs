@@ -3,7 +3,7 @@
 //! AppleScript); then the platform raises the window that belongs to the nearest ancestor process
 //! (KWin script on Linux, NSRunningApplication on macOS, SetForegroundWindow on Windows).
 
-use crate::state::Origin;
+use crate::session::Origin;
 
 /// Runs in a background thread so the overlay never stalls.
 pub fn focus(origin: Origin) {
@@ -164,7 +164,7 @@ fn iterm_focus(mode: &str, want: &str) {
 /// tmux: select the session's window and pane, switching a client to it when none shows it.
 #[cfg(unix)]
 mod tmux {
-    use crate::state::Origin;
+    use crate::session::Origin;
     use std::process::{Command, Stdio};
 
     /// A terminal attached to the tmux server.
@@ -276,7 +276,7 @@ mod tests {
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use crate::state::Origin;
+    use crate::session::Origin;
     use std::process::{Command, Stdio};
 
     pub fn activate(origin: &Origin) -> Result<(), String> {
@@ -330,7 +330,7 @@ if (best) {{
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use crate::state::Origin;
+    use crate::session::Origin;
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -391,7 +391,7 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use crate::state::Origin;
+    use crate::session::Origin;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{

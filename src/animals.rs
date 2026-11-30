@@ -6,7 +6,7 @@ use crate::critters::{Accessory, Eyes, Mouth, Place, Pose, over};
 use crate::critters::{draw_balloon, draw_bow, draw_cape, draw_crown, draw_eyepatch, draw_flower, draw_glasses};
 use crate::critters::{draw_headband, draw_headphones, draw_scarf, draw_top_hat};
 use crate::render::{Painter, Rgba};
-use crate::state::Status;
+use crate::session::Status;
 use crate::tiles::{self, Face};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::f32::consts::{PI, TAU};

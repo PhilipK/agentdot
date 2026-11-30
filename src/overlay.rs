@@ -15,7 +15,8 @@ use crate::limits::{self, Hit};
 use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
-use crate::state::{Agent, Alert, Denial, Exit, HookMsg, Origin, Session, State, Status, Subagent};
+use crate::agents::{self, HookMsg};
+use crate::session::{Agent, Alert, Busy, Denial, Exit, Origin, Session, State, Status, Subagent};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -1071,9 +1072,9 @@ impl Core {
     /// asking separately could be answered before the event, and a turn that goes on would look
     /// done.
     fn hook(&mut self, msg: HookMsg) -> Option<Vec<String>> {
-        let id = crate::state::session_id(&msg.payload).map(str::to_string);
+        let id = agents::session_id(&msg.payload).map(str::to_string);
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
-        let mut alert = self.parting(|core| core.state.apply(msg));
+        let mut alert = self.parting(|core| core.state.apply(agents::parse(&msg)?));
         let msgs = takes.then(|| id.as_deref().map(|id| self.take_queued(id)).unwrap_or_default());
         if let (Some(id), Some(_)) = (&id, msgs.as_ref().filter(|m| !m.is_empty())) {
             self.carry_on(id);
@@ -1365,7 +1366,7 @@ impl Core {
         if let Some(s) = self.state.sessions.get_mut(id)
             && s.status == Status::Done {
                 s.status = Status::Working;
-                s.activity = "Reading your message".into();
+                (s.activity, s.busy) = ("Reading your message".into(), Busy::Think);
             }
     }
 
@@ -2726,40 +2727,12 @@ mod tests {
     use crate::config::{Corner, Large};
     use crate::clock::now_ms;
     use crate::limits::Window;
-    use crate::state::{Task, TaskState};
+    use crate::session::{Task, TaskState};
 
     fn session(i: usize) -> Session {
         let now = now_ms();
-        Session {
-            id: format!("s{i}"),
-            cwd: format!("/src/p{i}"),
-            title: None,
-            status: Status::Working,
-            activity: String::new(),
-            origin: Origin::default(),
-            transcript: None,
-            started: now - 100_000 + i as u64,
-            since: now,
-            last_event: now,
-            subagents: Vec::new(),
-            spawns: Vec::new(),
-            seen: false,
-            limited: false,
-            limit_pending: false,
-            tasks: Vec::new(),
-            denials: Vec::new(),
-            compacting: None,
-            quiet_since: None,
-            pet: Default::default(),
-            critter: None,
-            edits: None,
-            feature: None,
-            wrote: Vec::new(),
-            branch: None,
-            left: None,
-            shares: None,
-            titles: Default::default(),
-        }
+        let started = now - 100_000 + i as u64;
+        Session { status: Status::Working, activity: String::new(), started, ..Session::new(format!("s{i}"), format!("/src/p{i}"), now) }
     }
 
     fn bar_core(n: usize) -> Core {

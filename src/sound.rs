@@ -1,7 +1,7 @@
 //! Alert sounds through each platform's stock player: its own sound files, or animal voices.
 
 use crate::animals::Animal;
-use crate::state::Alert;
+use crate::session::Alert;
 use std::path::Path;
 
 /// Runtime choice from `agentimals mute`. Muted silences every sound; false when never toggled.
@@ -68,7 +68,7 @@ fn run(cmd: &str, args: &[&str]) {
 #[cfg(target_os = "linux")]
 mod imp {
     use crate::animals::Animal;
-    use crate::state::Alert;
+    use crate::session::Alert;
 
     pub fn play(alert: Alert, volume: f32) {
         let file = match alert {
@@ -90,7 +90,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use crate::animals::Animal;
-    use crate::state::Alert;
+    use crate::session::Alert;
 
     pub fn play(alert: Alert, volume: f32) {
         let file = match alert {
@@ -146,7 +146,7 @@ mod tests {
 #[cfg(windows)]
 mod imp {
     use crate::animals::Animal;
-    use crate::state::Alert;
+    use crate::session::Alert;
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 
     /// PlaySound has no volume control; the system volume applies.

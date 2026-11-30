@@ -5,7 +5,7 @@ use crate::animals::Animal;
 use crate::config::Art;
 use crate::pet::Mood;
 use crate::render::{Painter, Rgba};
-use crate::state::{Exit, Session, Status};
+use crate::session::{Exit, Session, Status};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{Path, PathBuilder, Rect};
@@ -109,16 +109,6 @@ pub fn seed(name: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
     h.finish()
-}
-
-impl Session {
-    /// Its animal, or one to stand in until it has one.
-    pub(crate) fn animal(&self) -> Animal {
-        match &self.critter {
-            Some(c) => c.animal,
-            None => Animal::ALL[(seed(&self.id) % Animal::ALL.len() as u64) as usize],
-        }
-    }
 }
 
 /// Points around a circle as large as a head, in unit space, y down.
@@ -439,7 +429,7 @@ pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, no
         Art::Tiles => crate::tiles::draw(p, cx, cy, r, i, s, now, t, scene),
     }
     if s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
-        let what = crate::busy::Busy::of(s);
+        let what = s.busy();
         if scene.art == Art::Burrow {
             crate::burrow::tool(p, cx, cy, r, t, what);
             return;

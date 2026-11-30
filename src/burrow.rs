@@ -4,10 +4,9 @@
 //! 5 hour usage as one day.
 
 use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
-use crate::busy::Busy;
 use crate::critters::{Accessory, Den, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
 use crate::render::{Fonts, Painter, Palette, Rgba};
-use crate::state::{Session, Status};
+use crate::session::{Busy, Session, Status};
 use crate::tiles;
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};

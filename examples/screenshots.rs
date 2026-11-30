@@ -3,16 +3,15 @@
 //!     cargo run --release --example screenshots
 
 use agentimals::animals::Animal;
-use agentimals::busy::{self, Busy};
+use agentimals::busy;
 use agentimals::config::{Art, Config, Corner, Large, Layout};
 use agentimals::critters::{self, Accessory, Critter, Scene};
 use agentimals::limits::{Hit, Window};
 use agentimals::message_window;
 use agentimals::overlay::Core;
-use agentimals::pet::Pet;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
 use agentimals::settings::{self, Home, Model};
-use agentimals::state::{Agent, Compaction, Denial, Exit, Origin, Session, State, Status, Subagent, Task, TaskState};
+use agentimals::session::{Agent, Busy, Compaction, Denial, Exit, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
 use tiny_skia::{
@@ -34,36 +33,28 @@ const HOUR: u64 = 60 * MIN;
 const NOW: u64 = 1_800_000_000_000;
 
 fn session(id: &str, project: &str, title: &str, status: Status, activity: &str, since_ago: u64, seen: bool) -> Session {
-    let now = NOW;
     Session {
-        id: id.into(),
-        cwd: format!("/home/me/src/{project}"),
         title: Some(title.into()),
         status,
         activity: activity.into(),
-        origin: Origin::default(),
-        transcript: None,
-        started: now - 2 * HOUR + id.len() as u64,
-        since: now - since_ago,
-        last_event: now,
-        subagents: Vec::new(),
-        spawns: Vec::new(),
+        busy: busy_with(activity),
+        started: NOW - 2 * HOUR + id.len() as u64,
+        since: NOW - since_ago,
         seen,
-        limited: false,
-        limit_pending: false,
-        tasks: Vec::new(),
-        denials: Vec::new(),
-        compacting: None,
-        quiet_since: None,
-        pet: Pet::default(),
         critter: Some(critter(animal_of(project), Accessory::Plain)),
-        edits: None,
-        feature: None,
-        wrote: Vec::new(),
-        branch: None,
-        left: None,
-        shares: None,
-        titles: Default::default(),
+        ..Session::new(id, format!("/home/me/src/{project}"), NOW)
+    }
+}
+
+/// What a session that says so is up to.
+fn busy_with(activity: &str) -> Busy {
+    match activity.split(" · ").next().unwrap_or_default() {
+        "Edit" => Busy::Write,
+        "Read" => Busy::Read,
+        "Bash" => Busy::Run,
+        "2 background agents" => Busy::Wait,
+        "Thinking" => Busy::Think,
+        _ => Busy::Tool,
     }
 }
 
@@ -658,19 +649,19 @@ fn limits() {
 
 /// The badges a working animal wears, one per kind of work.
 fn badges() {
-    let all: Vec<Busy> = Busy::all().into_iter().filter(|b| !matches!(b, Busy::Squeeze | Busy::Quiet)).collect();
+    let all = busy::ALL.into_iter().filter(|(b, _)| !matches!(b, Busy::Compact | Busy::Quiet));
     let cell_w = 100.0;
     let (w, h) = (cell_w * 5.0 + 16.0, 130.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-    for (i, b) in all.into_iter().enumerate() {
+    for (i, (b, name)) in all.enumerate() {
         let (row, col) = (i / 5, i % 5);
         // Nine badges: the second row of four is centered.
         let indent = if row == 1 { cell_w / 2.0 } else { 0.0 };
         let (x, y) = (8.0 + indent + (col as f32 + 0.5) * cell_w, 28.0 + row as f32 * 58.0);
         busy::draw(&mut p, x, y, 2.6, 0.4, b, 1.0);
-        centered(&mut p, b.name(), x, y + 29.0, 11.0, TEXT);
+        centered(&mut p, name, x, y + 29.0, 11.0, TEXT);
     }
     save_png(&scene, "badges.png");
 }
