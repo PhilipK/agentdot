@@ -11,20 +11,34 @@ repository. It climbs out and waves when it needs you.**
   <img src="docs/hero.gif" alt="agentimals in a screen corner: sessions work, one finishes, one asks for permission, hovering opens the panel" width="500">
 </p>
 
-Runs on Linux (built for KDE Plasma on Wayland), Windows and macOS. [Install](#install) ·
-[Guide](docs/guide.md) with all the details
+Run a few coding agents at once and you soon lose track of which one is done and which one is
+waiting for you. agentimals keeps them all in sight, above your other windows, and takes you to the
+right terminal in one click.
 
-## What is it doing?
+It runs on Linux (built for KDE Plasma on Wayland), Windows and macOS. [Install it](#install), or
+read the [guide](docs/guide.md) for all the details.
+
+## See what each session is doing
+
+An animal at work peeks over the rim of its hole, one that is done stands up, and one that needs you
+climbs all the way out and waves. A question or a failed turn also shows the project's name and
+plays a sound.
 
 <p align="center">
   <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, quiet, limit reached, each with what it means" width="466">
 </p>
 
+While it works, a badge shows what it is busy with:
+
 <p align="center">
   <img src="docs/badges.png" alt="the badges of a working agentimal: thinking, reading, searching, writing, running, browsing, planning, waiting on agents, using a tool" width="516">
 </p>
 
-## Whose is it?
+## One animal per repository
+
+A repository gets its animal the first time you run a session there and keeps it, so you soon know
+that the fox is your web app. Each animal has its own voice too. Two sessions in the same repository
+can be told apart by what they wear, and you can pick the animals yourself in the settings.
 
 <p align="center">
   <img src="docs/critter-cast.png" alt="all thirteen animals asleep, working, done, asking and failed, and a cat in each of the 12 looks; one animal per repository, sessions in the same one wear different looks" width="628">
@@ -32,25 +46,38 @@ Runs on Linux (built for KDE Plasma on Wayland), Windows and macOS. [Install](#i
 
 ## Hover for the details
 
+Point at the animals and they open into a panel with every session. Click a row to jump to its
+terminal. Drag the animals to wherever on the screen you want them.
+
 <p align="center">
   <img src="docs/panel.png" alt="expanded panel with a note on each part: repository, title, branch and current tool, task list, subagents, question, last answer, denials, usage limits, settings" width="560">
 </p>
 
 ## Write to a session at work
 
+Thought of something while Claude is busy? Leave it a message, and it carries on with that as soon as
+the turn ends.
+
 <p align="center">
   <img src="docs/message.gif" alt="hover a working session, click its speech bubble, write a line, press Enter; Claude gets it when the turn ends" width="500">
 </p>
 
-Claude Code only. Off until you turn on "Message bubble" in the settings ([more](docs/guide.md#messages)).
+This is for Claude Code only, and off until you turn on "Message bubble" in the settings
+([more](docs/guide.md#messages)).
 
-## How much of the plan is left?
+## Know how much of your plan is left
+
+The sky follows your 5 hour limit: the more you have used, the later in the day. When you hit the
+limit, night falls and a countdown shows when you can go on.
 
 <p align="center">
   <img src="docs/limits.png" alt="the sky as a day: morning at 32 percent used, afternoon at 63, dusk at 88, and night with a countdown once the limit is reached" width="528">
 </p>
 
 ## Make it yours
+
+There are three styles, and the pill they sit in can be a row or a column, small or large. It can also
+stay hidden until something needs you ([auto hide](docs/guide.md#auto-hide)).
 
 <p align="center">
   <img src="docs/styles.png" alt="the same four sessions as a burrow, as tiles and in the classic style" width="500">
@@ -60,13 +87,13 @@ Claude Code only. Off until you turn on "Message bubble" in the settings ([more]
   <img src="docs/layouts.png" alt="the pill as a row and as a column, each at normal and at large size" width="500">
 </p>
 
-Plain dots, when faces are too much:
+Rather not have faces at work? Turn them into plain dots:
 
 <p align="center">
   <img src="docs/dots.png" alt="plain dots in each state" width="466">
 </p>
 
-On macOS they live in the menu bar:
+On macOS the animals live in the menu bar:
 
 <p align="center">
   <img src="docs/menubar.png" alt="agentimals in a dark and a light macOS menu bar, next to wifi, battery and the clock" width="440">
