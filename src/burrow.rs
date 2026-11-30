@@ -118,7 +118,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         mound(p, cx, gy, head_r, age);
         return;
     }
-    who.hush = scene.hush && !who.calls() && !(s.status == Status::Done && !s.seen);
+    who.hush = scene.hush && !who.calls() && (s.status != Status::Done || s.seen);
     let mut pose = pose(s, now, t);
     let e = secs(s.since, now) - LATE;
     let (from, to) = lifts(s);
