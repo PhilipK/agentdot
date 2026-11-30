@@ -2,17 +2,17 @@
 //! whatever their session is up to. Only heads are drawn here; `burrow` and `tiles` put them
 //! somewhere.
 
-use crate::critters::{Accessory, Base, Eyes, Mouth, Place, Pose, Species, over};
+use crate::critters::{Accessory, Eyes, Mouth, Place, Pose, over};
 use crate::critters::{draw_balloon, draw_bow, draw_cape, draw_crown, draw_eyepatch, draw_flower, draw_glasses};
 use crate::critters::{draw_headband, draw_headphones, draw_scarf, draw_top_hat};
 use crate::render::{Painter, Rgba};
 use crate::state::Status;
 use crate::tiles::{self, Face};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{PathBuilder, Rect};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Animal {
     Fox,
@@ -31,6 +31,54 @@ pub enum Animal {
 }
 
 use Animal::*;
+
+/// The species of versions up to 0.9 and the animals that stand in for them, in the config and in
+/// what those versions wrote down.
+const CLASSIC: [(&str, Animal); 32] = [
+    ("blob", Whale),
+    ("cat", Cat),
+    ("bunny", Rabbit),
+    ("alien", Frog),
+    ("sprout", Frog),
+    ("imp", Fox),
+    ("block", Bear),
+    ("fox", Fox),
+    ("hare", Rabbit),
+    ("robot", Mouse),
+    ("planter", Hedgehog),
+    ("bull", Bear),
+    ("bun", Duck),
+    ("lynx", Cat),
+    ("hopper", Frog),
+    ("bug", Duck),
+    ("radish", Pig),
+    ("ox", Pig),
+    ("ghost", Owl),
+    ("bat", Owl),
+    ("phantom", Owl),
+    ("jelly", Octopus),
+    ("spirit", Owl),
+    ("demon", Crab),
+    ("heart", Pig),
+    ("kitty", Cat),
+    ("honey", Rabbit),
+    ("devil", Fox),
+    ("star", Duck),
+    ("starfruit", Crab),
+    ("drop", Frog),
+    ("seed", Hedgehog),
+];
+
+impl<'de> Deserialize<'de> for Animal {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Animal, D::Error> {
+        let name = String::deserialize(d)?;
+        let classic = || CLASSIC.iter().find(|(n, _)| n.eq_ignore_ascii_case(name.trim())).map(|c| c.1);
+        Animal::by_name(&name).or_else(classic).ok_or_else(|| {
+            let known = Animal::ALL.map(Animal::name).join(", ");
+            serde::de::Error::custom(format!("unknown animal \"{name}\", use one of: {known}"))
+        })
+    }
+}
 
 impl Animal {
     pub const ALL: [Animal; 13] = [Fox, Frog, Owl, Rabbit, Duck, Bear, Pig, Octopus, Mouse, Crab, Hedgehog, Cat, Whale];
@@ -57,43 +105,9 @@ impl Animal {
         Animal::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(name.trim()))
     }
 
-    /// The classic species that stands in for this animal.
-    pub fn species(self) -> Species {
-        let name = match self {
-            Fox => "fox",
-            Frog => "drop",
-            Owl => "ghost",
-            Rabbit => "bunny",
-            Duck => "bug",
-            Bear => "imp",
-            Pig => "ox",
-            Octopus => "seed",
-            Mouse => "hare",
-            Crab => "planter",
-            Hedgehog => "honey",
-            Cat => "cat",
-            Whale => "blob",
-        };
-        Species::by_name(name).expect("a species of the cast")
-    }
-
-    /// The animal that stands in for a classic species.
-    pub fn of(species: Species) -> Animal {
-        match species.name() {
-            "fox" | "devil" | "imp" => Fox,
-            "alien" | "sprout" | "hopper" | "drop" => Frog,
-            "ghost" | "bat" | "phantom" | "spirit" => Owl,
-            "bunny" | "hare" | "honey" => Rabbit,
-            "star" | "bun" | "bug" => Duck,
-            "bull" | "block" => Bear,
-            "ox" | "heart" | "radish" => Pig,
-            "jelly" => Octopus,
-            "blob" => Whale,
-            "robot" => Mouse,
-            "demon" | "starfruit" => Crab,
-            "planter" | "seed" => Hedgehog,
-            _ => Cat,
-        }
+    /// An animal as any version wrote it down: before there were animals, by the species it was.
+    pub(crate) fn saved(animal: Option<Animal>, species: Option<Animal>) -> Animal {
+        animal.or(species).unwrap_or(Cat)
     }
 
     /// Five characters that stand for the animal in plain text, `E` where its eyes go.
@@ -347,7 +361,7 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
     let lid = if asleep { dark } else { WHITE };
     let sides = [-1.0f32, 1.0];
     let (eye_y, gap) = animal.eyes();
-    let place = Place { cx: pen.x, cy: pen.y, r: pen.r, sx: pen.sx, sy: pen.sy, belly: 0.0 };
+    let place = Place { cx: pen.x, cy: pen.y, r: pen.r, sx: pen.sx, sy: pen.sy };
     let cloth = pen.tone(CLOTH);
     match worn {
         Accessory::Cape => {
@@ -355,7 +369,7 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
             pen.poly(&collar, CLOTH);
             draw_cape(pen.p, &place, cloth);
         }
-        Accessory::Balloon => draw_balloon(pen.p, &place, Base::Round, cloth),
+        Accessory::Balloon => draw_balloon(pen.p, &place, cloth),
         _ => {}
     }
     match animal {
@@ -494,21 +508,21 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
     // Scarves go over the nose: what is below it is mostly underground.
     let muffler = Place { cy: pen.y - 0.22 * pen.r, ..place };
     match worn {
-        Accessory::Scarf => draw_scarf(pen.p, &muffler, Base::Round, cloth),
-        Accessory::Headband => draw_headband(pen.p, &place, Base::Round, 0.0, cloth),
-        Accessory::Bow => draw_bow(pen.p, &place, Base::Round, cloth),
+        Accessory::Scarf => draw_scarf(pen.p, &muffler, cloth),
+        Accessory::Headband => draw_headband(pen.p, &place, 0.0, cloth),
+        Accessory::Bow => draw_bow(pen.p, &place, cloth),
         Accessory::Glasses => {
             let (x, y) = pen.at(0.0, eye_y);
             draw_glasses(pen.p, x, y, pen.r, gap, cloth);
         }
-        Accessory::TopHat => draw_top_hat(pen.p, &place, Base::Round, cloth),
-        Accessory::Headphones => draw_headphones(pen.p, &place, Base::Round, 0.0, cloth),
+        Accessory::TopHat => draw_top_hat(pen.p, &place, cloth),
+        Accessory::Headphones => draw_headphones(pen.p, &place, 0.0, cloth),
         Accessory::Eyepatch => {
             let shifted = Place { cy: pen.y + eye_y * pen.r, ..place };
-            draw_eyepatch(pen.p, &shifted, Base::Round, 0.0, gap, cloth);
+            draw_eyepatch(pen.p, &shifted, 0.0, gap, cloth);
         }
-        Accessory::Flower => draw_flower(pen.p, &place, Base::Round, WHITE, cloth),
-        Accessory::Crown => draw_crown(pen.p, &place, Base::Round, cloth),
+        Accessory::Flower => draw_flower(pen.p, &place, WHITE, cloth),
+        Accessory::Crown => draw_crown(pen.p, &place, cloth),
         Accessory::Plain | Accessory::Balloon | Accessory::Cape => {}
     }
 }
@@ -564,9 +578,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn animals_go_by_name_and_have_a_species_of_their_own() {
-        let species: std::collections::HashSet<Species> = Animal::ALL.map(Animal::species).into_iter().collect();
-        assert_eq!(species.len(), Animal::ALL.len());
+    fn animals_go_by_name() {
         for a in Animal::ALL {
             assert_eq!(Animal::by_name(&format!(" {} ", a.name().to_uppercase())), Some(a));
             assert_eq!(serde_json::to_string(&a).unwrap(), format!("\"{}\"", a.name()));
@@ -585,14 +597,15 @@ mod tests {
     }
 
     #[test]
-    fn classic_species_that_are_animals_stay_what_they_are() {
-        for a in Animal::ALL {
-            if let Some(species) = Species::by_name(a.name()) {
-                assert_eq!((Animal::of(species), a.species()), (a, species));
-            }
+    fn classic_species_become_animals() {
+        let read = |name: &str| serde_json::from_value::<Animal>(name.into());
+        for (name, animal) in CLASSIC {
+            assert_eq!(read(name).unwrap(), animal);
         }
-        // And every animal stands in for some species.
-        let used: std::collections::HashSet<Animal> = Species::all().map(Animal::of).collect();
-        assert_eq!(used.len(), Animal::ALL.len());
+        for a in Animal::ALL {
+            assert_eq!(read(&a.name().to_uppercase()).unwrap(), a);
+        }
+        let err = read("gohst").unwrap_err().to_string();
+        assert!(err.contains("gohst") && err.contains("hedgehog"), "{err}");
     }
 }

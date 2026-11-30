@@ -8,14 +8,13 @@ use crate::config::{Config, Corner, Layout};
 use crate::animals::{Animal, cub};
 use crate::burrow::{self, Sky};
 use crate::config::Art;
-use crate::critters::{self, Accessory, Critter, Den, Scene, Species};
+use crate::critters::{self, Accessory, Critter, Den, Scene};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
 use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
-use crate::voice::Voice;
 use crate::state::{Agent, Alert, Denial, Exit, HookMsg, Origin, Session, State, Status, Subagent};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -798,7 +797,7 @@ impl Core {
     }
 
     /// The lineup as it is drawn: accessories, unless turned off, are worn by animals that met
-    /// their like when they came, and by every classic creature.
+    /// their like when they came.
     fn cast(&self) -> Vec<Session> {
         let lineup = self.lineup();
         let shares = shares(&lineup.sessions);
@@ -807,7 +806,7 @@ impl Core {
             s.shares = shares.get(&s.id).cloned();
         }
         for c in sessions.iter_mut().filter_map(|s| s.critter.as_mut()) {
-            if !self.cfg.accessories || self.cfg.style != Art::Classic && c.alone {
+            if !self.cfg.accessories || c.alone {
                 c.accessory = Accessory::Plain;
             }
         }
@@ -1052,12 +1051,9 @@ impl Core {
     }
 
     /// The voice of a session's critter, unless voices are off.
-    fn voice_of(&self, id: Option<&str>) -> Option<Voice> {
+    fn voice_of(&self, id: Option<&str>) -> Option<Animal> {
         let critter = self.state.sessions.get(id?)?.critter.as_ref()?;
-        self.cfg.voice(Some(match self.cfg.style {
-            Art::Classic => Voice::Species(critter.species),
-            Art::Burrow | Art::Tiles => Voice::Animal(critter.animal.unwrap_or_else(|| Animal::of(critter.species))),
-        }))
+        self.cfg.voice(critter.animal)
     }
 
     /// Sound an alert about the session `id`, or about none in particular.
@@ -1161,9 +1157,9 @@ impl Core {
         self.changed();
     }
 
-    /// Give sessions without one their critter: the species of their repository, and an accessory
-    /// no other session of that species or animal wears. With `all`, check the others against the config
-    /// too, in case their repository's species changed.
+    /// Give sessions without one their critter: the animal of their repository, and an accessory no
+    /// other session of that animal wears. With `all`, check the others against the config too, in
+    /// case their repository's animal changed.
     fn adopt(&mut self, all: bool) {
         if !self.cfg.critters {
             return;
@@ -1184,35 +1180,22 @@ impl Core {
             // Where it started counts, not where it went since.
             let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
             let repo = Repo::of(std::path::Path::new(dir));
-            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &p)| (p.species, p.animal));
-            let running: Vec<(Species, Animal)> = others.iter().map(|o| (o.species, o.animal())).collect();
-            let (species, animal) =
-                picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
-            let alone = others.iter().all(|o| o.animal() != animal);
-            let mut worn: Vec<Accessory> =
-                others.iter().filter(|o| o.species == species || o.animal() == animal).map(|o| o.accessory).collect();
-            // One that came alone looks plain, whatever it wears as a classic creature.
-            if others.iter().any(|o| o.alone && o.animal() == animal) {
-                worn.push(Accessory::Plain);
+            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &a)| a);
+            let running: Vec<Animal> = others.iter().map(|o| o.animal).collect();
+            let animal =
+                picked.unwrap_or_else(|| book.animal_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
+            if sess.critter.as_ref().is_some_and(|c| c.animal == animal && !animal.banned().contains(&c.accessory)) {
+                continue;
             }
-            match &mut sess.critter {
-                Some(c) if (c.species, c.animal) == (species, Some(animal)) && !animal.banned().contains(&c.accessory) => continue,
-                // The accessory stays with one that only its animal changed for, unless this animal bars it
-                // or it is worn already.
-                Some(c)
-                    if c.species == species
-                        && !animal.banned().contains(&c.accessory)
-                        && (c.alone && alone || !worn.contains(&c.accessory)) =>
-                {
-                    c.animal = Some(animal);
-                    c.alone &= alone;
-                    continue;
-                }
-                _ => {}
+            let like: Vec<&Critter> = others.iter().filter(|o| o.animal == animal).collect();
+            let mut worn: Vec<Accessory> = like.iter().map(|o| o.accessory).collect();
+            // One that came alone looks plain, whatever it has to wear.
+            if like.iter().any(|o| o.alone) {
+                worn.push(Accessory::Plain);
             }
             // By id alone, so a resumed session usually finds its own again.
             let accessory = Accessory::pick(&worn, critters::seed(&id), animal.banned());
-            sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal), alone });
+            sess.critter = Some(Critter { repo: repo.key, animal, accessory, alone: like.is_empty() });
         }
         if self.live && self.state.book != before {
             self.state.book.save();
@@ -1828,8 +1811,7 @@ impl Core {
             let lerp = |a: f32, b: f32| a + (b - a) * e;
             let (x, y, r) = (lerp(a.0, z.0), lerp(a.1, z.1), lerp(a.2, z.2));
             if to.critters {
-                let c = status_color(&p.pal, s.status);
-                critters::draw(&mut p, x, y, r, i, s, c, to.now, t, &scene);
+                critters::draw(&mut p, x, y, r, i, s, to.now, t, &scene);
             } else {
                 draw_round_dot(&mut p, x, y, s, t);
             }
@@ -2039,7 +2021,7 @@ fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32
         st.scene.den = den(sessions, &spots, i, st);
         draw_dot(p, cx, cy, i, s, t, st);
         // Animals bring their young, and the panel has the rest.
-        if s.left.is_none() && (!st.critters || st.scene.art == Art::Classic) {
+        if s.left.is_none() && !st.critters {
             draw_satellites(p, cx, cy, st.dot / 2.0, s.running_subagents(), t);
             draw_dot_marks(p, cx, cy, st.dot / 2.0, s);
         }
@@ -2048,8 +2030,7 @@ fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32
 
 fn draw_dot(p: &mut Painter, cx: f32, cy: f32, i: usize, s: &Session, t: f32, st: &Style) {
     if st.critters {
-        let c = status_color(&p.pal, s.status);
-        critters::draw(p, cx, cy, st.dot / 2.0, i, s, c, st.now, t, &st.scene);
+        critters::draw(p, cx, cy, st.dot / 2.0, i, s, st.now, t, &st.scene);
         return;
     }
     draw_round_dot(p, cx, cy, s, t);
@@ -2123,12 +2104,10 @@ fn draw_satellites(p: &mut Painter, cx: f32, cy: f32, r: f32, n: usize, t: f32) 
 fn draw_subagent(p: &mut Painter, (x, cy): (f32, f32), right: f32, a: &Subagent, parent: &Session, t: f32, st: &Style) {
     let now = st.now;
     let dx = x - 8.0;
-    if a.running() && st.critters && st.scene.art != Art::Classic {
+    if a.running() && st.critters {
         // Neighbors hop one after the other.
         let hop = ((t * 1.6 - cy * 0.02).fract() * std::f32::consts::PI).sin() * 2.0;
         cub(p, parent.animal(), dx - 1.0, cy + 1.0 - hop, 4.0);
-    } else if a.running() && st.critters {
-        critters::draw_duckling(p, dx, cy, t);
     } else if a.running() {
         p.ring(dx, cy, 3.0, 1.2, p.pal.working.a(0.22));
         p.arc(dx, cy, 3.0, t * std::f32::consts::TAU * 0.8, 2.0, 1.2, p.pal.working);
@@ -2434,8 +2413,7 @@ fn draw_panel(
         let fade = critters::fade(s, now);
         let goodbye = |p: &mut Painter| {
             if !st.ghost {
-                let c = status_color(&p.pal, s.status);
-                critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
+                critters::draw(p, st.row_x, dot_y, dot_r, i, s, now, t, &st.scene);
             }
         };
         if fade <= 0.0 {
@@ -2445,12 +2423,11 @@ fn draw_panel(
         if s.left.is_some() || st.ghost {
             // Drawn last, over its fading row, or on its way to here.
         } else if st.critters {
-            let c = status_color(&p.pal, s.status);
-            critters::draw(p, st.row_x, dot_y, dot_r, i, s, c, now, t, &st.scene);
+            critters::draw(p, st.row_x, dot_y, dot_r, i, s, now, t, &st.scene);
             // Beside the top of its head, however large that is.
             let out = (dot_r - CRITTER_ROW_R) * 0.6;
-            // Animals in a burrow ask with their arms.
-            if st.scene.art == Art::Classic || !answerable(s) {
+            // Animals ask with their arms.
+            if !answerable(s) {
                 critters::draw_say(p, st.row_x + 2.0 + out, dot_y - dot_r - 9.0, s, now, t);
             }
         } else {
@@ -2926,7 +2903,7 @@ mod tests {
     }
 
     #[test]
-    fn alerts_are_in_the_voice_of_the_sessions_species() {
+    fn alerts_are_in_the_voice_of_the_sessions_animal() {
         let mut core = pill_core(2);
         core.cfg.critters = true;
         for s in core.state.sessions.values_mut() {
@@ -2934,22 +2911,17 @@ mod tests {
         }
         assert_eq!(core.voice_of(Some("s0")), None);
         core.adopt(false);
-        core.cfg.style = Art::Classic;
-        let species = core.state.sessions["s0"].critter.as_ref().unwrap().species;
+        let animal = core.state.sessions["s0"].critter.as_ref().unwrap().animal;
         // Whatever it wears.
         for a in Accessory::ALL {
             core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().accessory = a;
-            assert_eq!(core.voice_of(Some("s0")), Some(Voice::Species(species)));
+            assert_eq!(core.voice_of(Some("s0")), Some(animal));
         }
         assert_eq!((core.voice_of(None), core.voice_of(Some("gone"))), (None, None));
         core.cfg.critter_sounds = false;
         assert_eq!(core.voice_of(Some("s0")), None);
         (core.cfg.critter_sounds, core.cfg.critters) = (true, false);
         assert_eq!(core.voice_of(Some("s0")), None);
-        // Animals have voices of their own.
-        (core.cfg.critters, core.cfg.style) = (true, Art::Burrow);
-        core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().animal = Some(Animal::Owl);
-        assert_eq!(core.voice_of(Some("s0")), Some(Voice::Animal(Animal::Owl)));
     }
 
     fn event(id: &str, name: &str, takes_messages: bool) -> HookMsg {
@@ -3196,7 +3168,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_of_a_repo_share_a_species() {
+    fn sessions_of_a_repo_share_an_animal() {
         let mut core = pill_core(4);
         core.cfg.critters = true;
         for (id, cwd) in [("s0", "/nowhere/app"), ("s1", "/nowhere/app"), ("s2", "/nowhere/web"), ("s3", "/nowhere/app")] {
@@ -3204,8 +3176,8 @@ mod tests {
         }
         core.adopt(false);
         let of = |core: &Core, id: &str| core.state.sessions[id].critter.clone().unwrap();
-        assert_eq!(of(&core, "s0").species, of(&core, "s1").species);
-        assert_ne!(of(&core, "s0").species, of(&core, "s2").species);
+        assert_eq!(of(&core, "s0").animal, of(&core, "s1").animal);
+        assert_ne!(of(&core, "s0").animal, of(&core, "s2").animal);
         let worn = ["s0", "s1", "s3"].map(|id| of(&core, id).accessory);
         assert!(worn[0] != worn[1] && worn[0] != worn[2] && worn[1] != worn[2], "{worn:?}");
         // Moving elsewhere changes nothing.
@@ -3213,36 +3185,31 @@ mod tests {
         core.state.sessions.get_mut("s0").unwrap().cwd = "/nowhere/web".into();
         core.adopt(true);
         assert_eq!(of(&core, "s0"), was);
-        // The config wins, and dropping it again brings back the repository's own species.
-        let other = Species::all().find(|&s| s != was.species && s != of(&core, "s2").species).unwrap();
-        core.cfg.repo_critters.insert("App".into(), other.into());
+        // The config wins, and dropping it again brings back the repository's own animal.
+        let other = Animal::ALL.into_iter().find(|&a| a != was.animal && a != of(&core, "s2").animal).unwrap();
+        core.cfg.repo_critters.insert("App".into(), other);
         core.adopt(true);
-        assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).species), [other; 3]);
+        assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).animal), [other; 3]);
         assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).accessory), worn);
         core.cfg.repo_critters.clear();
         core.adopt(true);
-        assert_eq!(of(&core, "s1").species, was.species);
+        assert_eq!(of(&core, "s1").animal, was.animal);
     }
 
     #[test]
-    fn every_accessory_shows_on_every_species() {
-        let (mut s, mut fonts, pal) = (session(0), Fonts::load(), Palette::default());
-        for (species, status) in Species::all().flat_map(|sp| [(sp, Status::Working), (sp, Status::Error)]) {
-            s.status = status;
-            let looks: std::collections::HashSet<Vec<u8>> = Accessory::ALL
-                .into_iter()
+    fn every_accessory_shows_on_every_animal() {
+        let (mut s, mut fonts) = (session(0), Fonts::load());
+        for (art, animal) in [Art::Burrow, Art::Tiles].into_iter().flat_map(|art| Animal::ALL.map(|a| (art, a))) {
+            // Standing up, so that all of it is above ground.
+            s.status = Status::Done;
+            let fits = || Accessory::ALL.into_iter().filter(|a| !animal.banned().contains(a));
+            let looks: std::collections::HashSet<_> = fits()
                 .map(|accessory| {
-                    s.critter = Some(Critter { repo: String::new(), species, accessory, animal: None, alone: false });
-                    // One session's share of the pill.
-                    let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
-                    let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
-                    let mut p = Painter { pix: &mut pix, scale: 1.0, fonts: &mut fonts, pal };
-                    let (x, y) = (w / 2.0, h / 2.0 + CRITTER_LOW);
-                    critters::draw(&mut p, x, y, CRITTER_DOT / 2.0, 0, &s, pal.done, s.since, 0.3, &Scene { art: Art::Classic, ..Scene::default() });
-                    pix.data().to_vec()
+                    s.critter = Some(Critter { repo: String::new(), animal, accessory, alone: false });
+                    portrait(&s, art, &mut fonts)
                 })
                 .collect();
-            assert_eq!(looks.len(), Accessory::ALL.len(), "{} {status:?}", species.name());
+            assert_eq!(looks.len(), fits().count(), "{art:?} {animal:?}");
         }
     }
 
@@ -3254,8 +3221,7 @@ mod tests {
         pix.fill(tiny_skia::Color::from_rgba8(17, 17, 27, 255));
         let mut p = Painter { pix: &mut pix, scale: 1.0, fonts, pal };
         let scene = Scene { art, ..Scene::default() };
-        let c = status_color(&pal, s.status);
-        critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, CRITTER_DOT / 2.0, 0, s, c, s.since + 60_000, 0.3, &scene);
+        critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, CRITTER_DOT / 2.0, 0, s, s.since + 60_000, 0.3, &scene);
         pix.data().as_chunks::<4>().0.to_vec()
     }
 
@@ -3268,8 +3234,7 @@ mod tests {
     fn animals_and_states_are_told_apart_at_a_glance() {
         let (mut s, mut fonts) = (session(0), Fonts::load());
         let wear = |s: &mut Session, animal: Animal| {
-            let species = animal.species();
-            s.critter = Some(Critter { repo: String::new(), species, accessory: Accessory::Plain, animal: Some(animal), alone: false });
+            s.critter = Some(Critter { repo: String::new(), animal, accessory: Accessory::Plain, alone: false });
         };
         for art in [Art::Burrow, Art::Tiles] {
             let cast: Vec<_> = Animal::ALL
@@ -3312,7 +3277,7 @@ mod tests {
             let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
             (s.status, s.activity) = (status, "Allow? Bash · Run database migration: npm run migrate on staging now".into());
         }
-        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+        for style in [Art::Burrow, Art::Tiles] {
             for (layout, large, expanded) in [
                 (Layout::Horizontal, Large::Off, false),
                 (Layout::Vertical, Large::Off, false),
@@ -3375,7 +3340,7 @@ mod tests {
         let mut core = pill_core(3);
         core.cfg.critters = true;
         for (id, animal) in [("s0", Animal::Rabbit), ("s1", Animal::Duck), ("s2", Animal::Bear)] {
-            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal), alone: false };
+            let critter = Critter { repo: String::new(), animal, accessory: Accessory::Plain, alone: false };
             let s = core.state.sessions.get_mut(id).unwrap();
             (s.critter, s.since) = (Some(critter), s.since - 60_000);
         }
@@ -3405,7 +3370,7 @@ mod tests {
             let mut core = pill_core(0);
             core.cfg.critters = true;
             core.cfg.style = Art::Burrow;
-            core.cfg.repo_critters.insert("app".into(), Animal::Fox.species().into());
+            core.cfg.repo_critters.insert("app".into(), Animal::Fox);
             let arrive = |core: &mut Core, i: u64| {
                 let mut s = session(i as usize);
                 (s.id, s.cwd, s.started) = (format!("{n}-{i}"), "/nowhere/app".into(), i);
@@ -3435,20 +3400,18 @@ mod tests {
         let mut core = pill_core(3);
         core.cfg.critters = true;
         for (id, animal, alone) in [("s0", Animal::Fox, false), ("s1", Animal::Fox, false), ("s2", Animal::Owl, true)] {
-            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Crown, animal: Some(animal), alone };
+            let critter = Critter { repo: String::new(), animal, accessory: Accessory::Crown, alone };
             core.state.sessions.get_mut(id).unwrap().critter = Some(critter);
         }
         let worn = |core: &Core| core.cast().iter().map(|s| s.critter.as_ref().unwrap().accessory).collect::<Vec<_>>();
         assert_eq!(worn(&core), [Accessory::Crown, Accessory::Crown, Accessory::Plain]);
-        core.cfg.style = Art::Classic;
-        assert_eq!(worn(&core), [Accessory::Crown; 3]);
-        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+        for style in [Art::Burrow, Art::Tiles] {
             (core.cfg.style, core.cfg.accessories) = (style, false);
             assert_eq!(worn(&core), [Accessory::Plain; 3]);
         }
         // Turned on again, each has its own back.
         core.cfg.accessories = true;
-        assert_eq!(worn(&core), [Accessory::Crown; 3]);
+        assert_eq!(worn(&core), [Accessory::Crown, Accessory::Crown, Accessory::Plain]);
     }
 
     #[test]
@@ -3896,7 +3859,7 @@ mod tests {
         core.cfg.critters = true;
         for (i, &animal) in animals.iter().enumerate() {
             let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
-            s.critter = Some(Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal), alone: true });
+            s.critter = Some(Critter { repo: String::new(), animal, accessory: Accessory::Plain, alone: true });
             (s.started, s.since, s.activity) = (s.started - 60_000, s.since - 60_000, "Edit · a.rs".into());
         }
         core.state.limits.five_hour = Some(Window { used, resets_at: now_ms() + left });
@@ -4008,7 +3971,7 @@ mod tests {
             let mut pix = Pixmap::new(w as u32 * 4, h as u32 * 4).unwrap();
             let mut p = Painter { pix: &mut pix, scale: 4.0, fonts: &mut fonts, pal };
             match badge {
-                true => critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, pal.working, now, 0.4, &scene),
+                true => critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, now, 0.4, &scene),
                 false => burrow::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, now, 0.4, &scene),
             }
             pix
@@ -4016,8 +3979,7 @@ mod tests {
         let ground = ((h / 2.0 + CRITTER_LOW + r * burrow::GROUND) * 4.0) as usize * w as usize * 4;
         let mut total = 0.0;
         for animal in Animal::ALL {
-            s.critter.as_mut().unwrap().animal = Some(animal);
-            s.critter.as_mut().unwrap().species = animal.species();
+            s.critter.as_mut().unwrap().animal = animal;
             let (bare, with) = (paint(&s, false), paint(&s, true));
             let body: Vec<usize> = (0..ground).filter(|&i| bare.pixels()[i].alpha() > 200).collect();
             let hidden = body.iter().filter(|&&i| bare.pixels()[i] != with.pixels()[i]).count() as f32 / body.len() as f32;
@@ -4073,7 +4035,7 @@ mod tests {
         assert_eq!(rims(&[]), 0);
         assert!(rims(&[0, 2]) > 100 && rims(&[0, 1, 2]) > rims(&[0, 1]));
         // Every other way of drawing it still works, all three in one hole too.
-        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+        for style in [Art::Burrow, Art::Tiles] {
             for (layout, large, expanded) in [(Layout::Horizontal, Large::Both, false), (Layout::Vertical, Large::Off, false), (Layout::Horizontal, Large::Off, true)] {
                 let mut core = editing(&[0, 1, 2]);
                 (core.cfg.style, core.cfg.layout, core.cfg.large, core.expanded) = (style, layout, large, expanded);

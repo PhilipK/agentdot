@@ -278,7 +278,7 @@ pub struct Session {
     /// Its critter's mood and belly.
     #[serde(default)]
     pub pet: Pet,
-    /// Its species and accessory, once critters are on.
+    /// Its animal and accessory, once critters are on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critter: Option<Critter>,
     /// Folder the main agent last worked in (edited a file, or took its shell to a worktree), when

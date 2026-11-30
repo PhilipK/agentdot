@@ -1,7 +1,5 @@
 use crate::animals::Animal;
-use crate::critters::Species;
 use crate::render::Palette;
-use crate::voice::Voice;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -92,13 +90,13 @@ impl<'de> Deserialize<'de> for Large {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Art {
-    /// Animals in holes, further out the more they need you.
+    /// Animals in holes, further out the more they need you. Takes over from the classic style of
+    /// versions up to 0.9.
     #[default]
+    #[serde(alias = "classic")]
     Burrow,
     /// Faces on colored squares.
     Tiles,
-    /// Small creatures in the color of their status.
-    Classic,
 }
 
 impl Art {
@@ -107,40 +105,7 @@ impl Art {
         match self {
             Art::Burrow => "burrow",
             Art::Tiles => "tiles",
-            Art::Classic => "classic",
         }
-    }
-}
-
-/// Who a repository was given in the config, by the name of an animal or a classic species. The
-/// other one is whatever stands in for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pick {
-    pub animal: Animal,
-    pub species: Species,
-}
-
-impl From<Animal> for Pick {
-    fn from(animal: Animal) -> Pick {
-        Pick { animal, species: animal.species() }
-    }
-}
-
-impl From<Species> for Pick {
-    fn from(species: Species) -> Pick {
-        Pick { animal: Animal::of(species), species }
-    }
-}
-
-impl<'de> Deserialize<'de> for Pick {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Pick, D::Error> {
-        let name = String::deserialize(d)?;
-        let animal = Animal::by_name(&name).map(Pick::from);
-        animal.or_else(|| Species::by_name(&name).map(Pick::from)).ok_or_else(|| {
-            let animals = Animal::ALL.map(Animal::name).join(", ");
-            let classic = Species::all().map(Species::name).collect::<Vec<_>>().join(", ");
-            serde::de::Error::custom(format!("unknown critter \"{name}\", use one of: {animals}; or of the classic ones: {classic}"))
-        })
     }
 }
 
@@ -210,7 +175,7 @@ pub struct Config {
     pub sound_needs_input: bool,
     /// Play a sound when a session finishes its turn.
     pub sound_done: bool,
-    /// With critters on: each animal or species has its own voice; off plays the system's sounds.
+    /// With critters on: each animal has its own voice; off plays the system's sounds.
     pub critter_sounds: bool,
     /// Sound volume, 0.0 to 1.0. Windows has no volume for its own sounds, only critter voices.
     pub volume: f32,
@@ -226,7 +191,7 @@ pub struct Config {
     pub show_session_limit: bool,
     /// Color the usage ring and bar by level (green, yellow, orange, red); off keeps them `usage`.
     pub session_limit_levels: bool,
-    /// Draw sessions as small creatures with a mood and a belly; off draws plain dots.
+    /// Draw sessions as animals with a mood and a belly; off draws plain dots.
     pub critters: bool,
     /// What sessions look like with `critters` on. The macOS menu bar has tiles for a burrow.
     pub style: Art,
@@ -236,7 +201,7 @@ pub struct Config {
     pub status_face: bool,
     /// Animals picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
-    pub repo_critters: std::collections::BTreeMap<String, Pick>,
+    pub repo_critters: std::collections::BTreeMap<String, Animal>,
     /// Name each session's branch in the panel.
     pub show_branch: bool,
     /// Write sessions messages: the speech bubble on a working Claude Code session's panel row.
@@ -286,17 +251,14 @@ impl Default for Config {
 }
 
 impl Config {
-    /// The voice a sound is played in; none means the system's sounds.
-    pub fn voice(&self, voice: Option<Voice>) -> Option<Voice> {
-        voice.filter(|_| self.critters && self.critter_sounds)
+    /// The animal a sound is played in the voice of; none means the system's sounds.
+    pub fn voice(&self, animal: Animal) -> Option<Animal> {
+        (self.critters && self.critter_sounds).then_some(animal)
     }
 
-    /// Some critter's voice, for trying out the sounds.
-    pub fn sample_voice(&self) -> Option<Voice> {
-        self.voice(match self.style {
-            Art::Classic => Species::all().next().map(Voice::Species),
-            Art::Burrow | Art::Tiles => Some(Voice::Animal(Animal::Cat)),
-        })
+    /// Some animal's voice, for trying out the sounds.
+    pub fn sample_voice(&self) -> Option<Animal> {
+        self.voice(Animal::Cat)
     }
 
     /// Gaps from the pill to its corner's side edge and top or bottom edge, logical px.
@@ -387,23 +349,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_go_by_animal_or_classic_species() {
+    fn repositories_go_by_animal_or_classic_species() {
         let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"a": "Owl", "b": "star", "c": "fox"}}"#).unwrap();
-        let pick = |repo: &str| (cfg.repo_critters[repo].animal, cfg.repo_critters[repo].species.name());
-        assert_eq!(pick("a"), (Animal::Owl, "ghost"));
-        assert_eq!(pick("b"), (Animal::Duck, "star"));
-        assert_eq!(pick("c"), (Animal::Fox, "fox"));
-        let err = serde_json::from_str::<Config>(r#"{"repo_critters": {"a": "owll"}}"#).unwrap_err().to_string();
-        assert!(err.contains("owll") && err.contains("hedgehog") && err.contains("starfruit"), "{err}");
+        assert_eq!(["a", "b", "c"].map(|repo| cfg.repo_critters[repo]), [Animal::Owl, Animal::Duck, Animal::Fox]);
+        assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"a": "owll"}}"#).is_err());
     }
 
     #[test]
     fn styles_go_by_name() {
-        for art in [Art::Burrow, Art::Tiles, Art::Classic] {
-            let cfg: Config = serde_json::from_str(&format!(r#"{{"style": "{}"}}"#, art.name())).unwrap();
-            assert_eq!(cfg.style, art);
+        let style = |name: &str| serde_json::from_value::<Config>(serde_json::json!({ "style": name })).unwrap().style;
+        for art in [Art::Burrow, Art::Tiles] {
+            assert_eq!(style(art.name()), art);
         }
         assert_eq!(Config::default().style, Art::Burrow);
+        // Gone, but still in somebody's file.
+        assert_eq!(style("classic"), Art::Burrow);
     }
 
     #[test]
@@ -452,13 +412,6 @@ mod tests {
         assert_eq!(Large::ALL.map(|l| (l.pill(), l.panel())), [(false, false), (true, false), (false, true), (true, true)]);
         let err = serde_json::from_str::<Config>(r#"{"large": "huge"}"#).unwrap_err().to_string();
         assert!(err.contains("huge") && err.contains("panel"), "{err}");
-    }
-
-    #[test]
-    fn repo_critters_by_name() {
-        let cfg: Config = serde_json::from_str(r#"{"repo_critters": {"agentimals": "ghost"}}"#).unwrap();
-        assert_eq!(cfg.repo_critters["agentimals"].species.name(), "ghost");
-        assert!(serde_json::from_str::<Config>(r#"{"repo_critters": {"agentimals": "gohst"}}"#).is_err());
     }
 
     #[test]

@@ -77,11 +77,11 @@ limit, night falls and a countdown shows when you can go on.
 
 ## Make it yours
 
-There are three styles, and the pill they sit in can be a row or a column, small or large. It can also
+There are two styles, and the pill they sit in can be a row or a column, small or large. It can also
 stay hidden until something needs you ([auto hide](docs/guide.md#auto-hide)).
 
 <p align="center">
-  <img src="docs/styles.png" alt="the same four sessions as a burrow, as tiles and in the classic style" width="500">
+  <img src="docs/styles.png" alt="the same four sessions as a burrow and as tiles" width="500">
 </p>
 
 <p align="center">

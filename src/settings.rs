@@ -12,7 +12,6 @@ use crate::pet::Book;
 use crate::repo::Repo;
 use crate::sound;
 use crate::state::Alert;
-use crate::voice::Voice;
 use serde_json::Value;
 
 /// Window width in logical px.
@@ -52,7 +51,7 @@ const NOTE: &str = "Point at a setting to see what it does. Colors and margin ar
 const VOLUMES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const OPACITIES: [f32; 4] = [0.6, 0.75, 0.9, 1.0];
 const LINGERS: [u64; 4] = [10, 25, 60, 120];
-const STYLES: [Art; 3] = [Art::Burrow, Art::Tiles, Art::Classic];
+const STYLES: [Art; 2] = [Art::Burrow, Art::Tiles];
 const LAYOUTS: [Layout; 2] = [Layout::Horizontal, Layout::Vertical];
 const CORNERS: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
 
@@ -128,7 +127,7 @@ impl Item {
             Item::Layout => "Run the pill as a row or a column",
             Item::Large => "Twice the size in the pill, the panel that opens from it, or both",
             Item::MenuBar => "Off floats a full size pill, as on Linux",
-            Item::Style => "Animals in burrows, their portraits, or the classic creatures",
+            Item::Style => "Animals in their burrows, or their portraits",
             Item::Accessories => "Hats, scarves and such tell two of a kind apart",
             Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on, in the panel",
@@ -150,7 +149,7 @@ impl Item {
             Item::Linger => Control::Choice(&["10s", "25s", "1m", "2m"]),
             Item::Large => Control::Choice(&["Off", "Pill", "Panel", "Both"]),
             Item::Layout => Control::Choice(&["Horizontal", "Vertical"]),
-            Item::Style => Control::Choice(&["Burrow", "Tiles", "Classic"]),
+            Item::Style => Control::Choice(&["Burrow", "Tiles"]),
             Item::Corner => Control::Corner,
             _ => Control::Toggle,
         }
@@ -320,7 +319,7 @@ fn homes(cfg: &Config) -> Vec<Home> {
         let name = path.file_name().map_or(key.to_string(), |n| n.to_string_lossy().into_owned());
         let twin = out.iter().any(|h| h.name == name);
         let pin = pinned.map_or(if twin { key.to_string() } else { name.clone() }, |(name, _)| name.clone());
-        out.push(Home { name, pin, animal: pinned.map_or(animal, |(_, p)| p.animal) });
+        out.push(Home { name, pin, animal: pinned.map_or(animal, |(_, &p)| p) });
     }
     out
 }
@@ -419,7 +418,7 @@ impl Model {
                 let (animal, home) = (self.picked?, self.repos.get_mut(i)?);
                 home.animal = animal;
                 let pin = home.pin.clone();
-                self.cfg.repo_critters.insert(pin.clone(), animal.into());
+                self.cfg.repo_critters.insert(pin.clone(), animal);
                 return Some(Change::Pin(pin, animal));
             }
             _ => {}
@@ -508,7 +507,7 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
 /// Let the animal just picked be heard, whatever sounds are on, unless all are muted.
 pub fn introduce(model: &Model) {
     if let Some(animal) = model.picked.filter(|_| !model.muted) {
-        sound::play(Alert::Done, Some(Voice::Animal(animal)), model.cfg.volume);
+        sound::play(Alert::Done, Some(animal), model.cfg.volume);
     }
 }
 
@@ -809,7 +808,7 @@ mod tests {
         let spot = hit(&fonts, &m, x, guide_top() + CHIPS_Y, h);
         assert_eq!(spot, Some(Hit::Repo(1)));
         assert_eq!(m.apply(spot.unwrap()), Some(Change::Pin("api".into(), Animal::Owl)));
-        assert_eq!((m.repos[1].animal, m.cfg.repo_critters["api"].animal), (Animal::Owl, Animal::Owl));
+        assert_eq!((m.repos[1].animal, m.cfg.repo_critters["api"]), (Animal::Owl, Animal::Owl));
         // Another click puts it back, and a broken config takes nothing.
         m.error = Some("expected value".into());
         assert_eq!(m.apply(Hit::Repo(0)), None);

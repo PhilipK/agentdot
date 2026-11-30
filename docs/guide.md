@@ -61,7 +61,7 @@ A repository gets an animal the first time a session runs there and keeps it, wo
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
 With more than thirteen repositories some share. Each session also has one of 12 looks (plain, or an
 accessory such as a scarf, a top hat or a balloon), which it keeps, and
-the only one of its kind when it starts stays plain (in the classic style it dresses up too).
+the only one of its kind when it starts stays plain.
 Turn Accessories off in the settings, or set `accessories` to `false`, and nobody wears any.
 
 To pick animals yourself, click one in the field guide of the [settings](#settings) window and then
@@ -72,8 +72,7 @@ URL, or by full path (the rest keep choosing on their own):
 "repo_critters": { "agentimals": "owl", "webapp": "cat" }
 ```
 
-Classic species names work too; the animal that stands in for one is used where needed, and the
-other way around.
+The names of the creatures of earlier versions work too; each has an animal that stands in for it.
 
 ### Styles
 
@@ -82,15 +81,12 @@ Pick one under Style in the [settings](#settings), or set `style`:
 * **`burrow`** (default): animals in their holes under a sky that shows your plan usage.
 * **`tiles`**: their faces on colored squares, with a tick, an exclamation mark or a cross. The
   macOS menu bar uses these for a burrow.
-* **`classic`**: the creatures of earlier versions, 32 species in the color of their status. A thin
-  bar underneath shows the task list and a red corner badge that auto mode refused a tool call; in
-  the other styles the panel tells.
 
-Each repository keeps both an animal and a classic species, so nothing is lost by switching.
+The `classic` style of versions up to 0.9 is gone; with it set you get the burrow.
 
 ### Belly and mood
 
-* **Belly:** cheeks (in the classic style the belly) fill as the session's context window does, and
+* **Belly:** cheeks fill as the session's context window does, and
   empty with a burp when the context is compacted. The number comes from the status line, so Copilot
   sessions stay slim.
 * **Mood:** cheerful, content or grumpy, shown in the mouth and, after a turn, the eyes. Finished
@@ -98,7 +94,7 @@ Each repository keeps both an animal and a classic species, so nothing is lost b
   denials do the opposite. It drifts back to content within a couple of hours, slow answers cost
   nothing, and running into the usage limit is not held against anyone.
 
-Animals, species, and the moods of the last 200 sessions are kept in `critters.json` next to the
+Animals and the moods of the last 200 sessions are kept in `critters.json` next to the
 config, so a resumed session gets its mood back.
 
 ### In the status line
@@ -148,8 +144,7 @@ there, `cd`s into it or makes it in Bash) shows the worktree's branch, also afte
 merged and removed, until the agent works elsewhere. Turn the branch off with "Git branch" in
 the settings, or `show_branch`.
 
-Subagents show up too: in the pill, up to three young in front of a hole (with plain dots or the
-classic style, dots in orbit). In the panel each
+Subagents show up too: in the pill, up to three young in front of a hole (with plain dots, dots in orbit). In the panel each
 session lists its subagents (up to four, then "+N more") with their type or task,
 current tool and run time. Finished ones linger for 20 s.
 
@@ -218,8 +213,7 @@ A short sound plays when a session needs you (permission prompt, question or fai
 `sound_needs_input`, on by default) and when a turn finishes (`sound_done`, off by default).
 Set either to `false` in the config to drop it; `volume` sets the loudness.
 
-With agentimals on, each animal calls in its own voice, so you can hear which repository it is (the
-classic species have synthesized ones). The melody says what happened, the same for every
+With agentimals on, each animal calls in its own voice, so you can hear which repository it is. The melody says what happened, the same for every
 agentimal: a finished turn falls and settles, a
 question or permission prompt rises twice, a failed turn is three low thuds. Accessories make no
 difference. If two repositories sound too much alike, give one another agentimal with
@@ -311,7 +305,7 @@ shows it and saves nothing until it is fixed.
 
 `colors` defaults to Catppuccin Mocha; set only the ones you want to change. Each is `#rrggbb`
 (also `#rgb`, or `#rrggbbaa` for extra transparency). `working`, `done`, `attention` and `error`
-color plain dots and classic sessions; `attention` and `error` also the rims, borders and labels of
+color plain dots; `attention` and `error` also the rims, borders and labels of
 questions and failures, `error` the limit countdown. Coats and sky are not configurable. The usage
 bar goes `done`, then `warning` from 50%, `attention` from 80% and `error` from 95%, the ring `usage`
 and from 95% `error`; both stay `usage` with `session_limit_levels` off. `opacity` fades the pill
@@ -475,7 +469,7 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
 ## Upgrading from agentdot
 
 agentimals was called agentdot up to 0.4.0. Install it as below; `agentimals install` stops agentdot,
-takes over its hooks, status line and autostart, and copies its settings, species and moods. Then
+takes over its hooks, status line and autostart, and copies its settings, animals and moods. Then
 delete the old `agentdot` binary (on Windows `agentdotd.exe` too) and config folder, and point global
 shortcuts at `agentimals`.
 

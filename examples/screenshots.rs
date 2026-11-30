@@ -4,8 +4,8 @@
 
 use agentimals::animals::Animal;
 use agentimals::busy::{self, Busy};
-use agentimals::config::{Art, Config, Corner, Large, Layout, Pick};
-use agentimals::critters::{self, Accessory, Critter, Scene, Species};
+use agentimals::config::{Art, Config, Corner, Large, Layout};
+use agentimals::critters::{self, Accessory, Critter, Scene};
 use agentimals::limits::{Hit, Window};
 use agentimals::message_window;
 use agentimals::overlay::Core;
@@ -56,7 +56,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         compacting: None,
         quiet_since: None,
         pet: Pet::default(),
-        critter: Some(critter(species_of(project), Accessory::Plain)),
+        critter: Some(critter(animal_of(project), Accessory::Plain)),
         edits: None,
         feature: None,
         wrote: Vec::new(),
@@ -689,7 +689,7 @@ fn critter_sheets() {
     let rows = [
         (Status::Idle, true), (Status::Working, true), (Status::Done, false), (Status::NeedsInput, true), (Status::Error, true),
     ];
-    let bodies = ["cat", "robot", "bug", "ghost", "devil", "starfruit", "seed"];
+    let bodies = ["cat", "mouse", "duck", "owl", "fox", "crab", "hedgehog"];
     for scale in [1.0f32, 4.0] {
         let pills: Vec<Pixmap> = bodies
             .iter()
@@ -807,7 +807,7 @@ fn frames() {
 }
 
 /// The animals the made up projects drew.
-fn species_of(project: &str) -> &'static str {
+fn animal_of(project: &str) -> &'static str {
     match project {
         "webapp" => "fox",
         "docs" => "bear",
@@ -817,8 +817,7 @@ fn species_of(project: &str) -> &'static str {
 }
 
 fn critter(name: &str, accessory: Accessory) -> Critter {
-    let pick = Animal::by_name(name).map(Pick::from).or_else(|| Species::by_name(name).map(Pick::from)).unwrap();
-    Critter { repo: String::new(), species: pick.species, accessory, animal: Some(pick.animal), alone: false }
+    Critter { repo: String::new(), animal: Animal::by_name(name).unwrap(), accessory, alone: false }
 }
 
 /// Every animal in every state, and the accessories that tell siblings apart.
@@ -838,7 +837,7 @@ fn cast() {
     let mut put = |x: f32, y: f32, crit: Critter, status: Status, seen: bool| {
         let mut s = session("cast", "p", "Demo", status, "x", 20_000, seen);
         s.critter = Some(crit);
-        critters::draw(&mut p, x, y, 11.0, 0, &s, Rgba::hex(0), NOW, 0.4, &Scene::default());
+        critters::draw(&mut p, x, y, 11.0, 0, &s, NOW, 0.4, &Scene::default());
     };
     for (i, a) in Animal::ALL.into_iter().enumerate() {
         let x = left + (i as f32 + 0.5) * cell_w;
@@ -865,7 +864,7 @@ fn cast() {
 
 /// The same sessions in each style.
 fn styles() {
-    let cases = [("burrow (default)", Art::Burrow), ("tiles", Art::Tiles), ("classic", Art::Classic)];
+    let cases = [("burrow (default)", Art::Burrow), ("tiles", Art::Tiles)];
     let (w, h) = (500.0, 90.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
@@ -873,7 +872,7 @@ fn styles() {
         let mut core = demo(Config { style, ..Config::default() }, busy());
         core.demo_pose(false, None, None, 0.3);
         let ((pw, ph), pix) = overlay(&mut core);
-        let cx = 8.0 + (i as f32 + 0.5) * (w - 16.0) / 3.0;
+        let cx = 8.0 + (i as f32 + 0.5) * (w - 16.0) / cases.len() as f32;
         place(&mut scene, &pix, cx - pw / 2.0, 18.0);
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
         let tw = p.fonts.measure(caption, 11.0, false);
@@ -943,7 +942,7 @@ fn settings_window() {
         }
     }
     let cfg = Config { sound_done: true, ..Config::default() };
-    let home = |name: &str| Home { name: name.into(), pin: name.into(), animal: Animal::by_name(species_of(name)).unwrap() };
+    let home = |name: &str| Home { name: name.into(), pin: name.into(), animal: Animal::by_name(animal_of(name)).unwrap() };
     let repos = ["webapp", "api", "docs", "infra"].map(home).to_vec();
     let model = Model { cfg, auto_hide: false, muted: false, error: None, repos, picked: Animal::by_name("duck") };
     let mut win = Pixmap::new((ww * SCALE) as u32, (wh * SCALE) as u32).unwrap();
