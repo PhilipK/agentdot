@@ -42,7 +42,7 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString"] }
-core-graphics = "0.24"
+core-graphics = "0.25"
 foreign-types = "0.5"
 
 [target.'cfg(windows)'.dependencies]
@@ -69,7 +69,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-gif = "0.13"
+gif = "0.14"
 
 # One process that is always there, and a hook that starts on every tool call: worth a slower build.
 [profile.release]
