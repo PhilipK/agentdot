@@ -79,79 +79,146 @@ pub enum Item {
     LimitLevels,
 }
 
+/// A setting: what it says and what it changes.
+struct Setting {
+    label: &'static str,
+    description: &'static str,
+    control: Control,
+    /// Sits under the row above, which switches it on.
+    indented: bool,
+}
+
 enum Control {
-    Toggle,
-    Choice(&'static [&'static str]),
-    Corner,
+    /// A field of config.json that is on or off.
+    Toggle { key: &'static str, get: fn(&Config) -> bool, field: fn(&mut Config) -> &mut bool },
+    /// Auto hide and mute, kept in files of their own.
+    AutoHide,
+    Mute,
+    /// A field of config.json with a few values to pick from.
+    Choice { key: &'static str, faces: Faces, selected: fn(&Config) -> Option<usize>, choose: fn(&mut Config, usize) -> Option<Value> },
+}
+
+/// What the values of a choice look like.
+#[derive(Clone, Copy)]
+enum Faces {
+    Labels(&'static [&'static str]),
+    Corners,
+}
+
+impl Control {
+    fn is_toggle(&self) -> bool {
+        !matches!(self, Control::Choice { .. })
+    }
+}
+
+/// A toggle of the config field called that.
+macro_rules! toggle {
+    ($field:ident) => {
+        Control::Toggle { key: stringify!($field), get: |c| c.$field, field: |c| &mut c.$field }
+    };
+}
+
+/// A choice between `$values` of the config field called that, written down as `$value` has it.
+macro_rules! choice {
+    ($field:ident, $faces:expr, $values:expr, $same:expr, $value:expr) => {
+        Control::Choice {
+            key: stringify!($field),
+            faces: $faces,
+            selected: |c| $values.iter().position(|v| $same(v, &c.$field)),
+            choose: |c, i| {
+                c.$field = *$values.get(i)?;
+                Some($value(c.$field))
+            },
+        }
+    };
+}
+
+fn near(a: &f32, b: &f32) -> bool {
+    (a - b).abs() < 0.005
+}
+
+fn same<T: PartialEq>(a: &T, b: &T) -> bool {
+    a == b
 }
 
 impl Item {
-    fn label(self) -> &'static str {
+    /// All there is to say about a setting, but for when it has no effect (`Model::inert`) and
+    /// where it goes (`columns`).
+    fn setting(self) -> Setting {
+        use Faces::{Corners, Labels};
+        let row = |label, description, control| Setting { label, description, control, indented: false };
+        let under = |label, description, control| Setting { label, description, control, indented: true };
         match self {
-            Item::SoundNeedsInput => "When a session needs you",
-            Item::SoundDone => "When a turn finishes",
-            Item::CritterSounds => "Agentimal voices",
-            Item::Volume => "Volume",
-            Item::Mute => "Mute all sounds",
-            Item::AutoHide => "Auto hide",
-            Item::Linger => "Finished turns show for",
-            Item::HideWhenEmpty => "Hide when no sessions run",
-            Item::Opacity => "Opacity",
-            Item::Corner => "Corner",
-            Item::Layout => "Layout",
-            Item::Large => "Large",
-            Item::MenuBar => "Menu bar",
-            Item::Critters => "Agentimals",
-            Item::Style => "Style",
-            Item::Accessories => "Accessories",
-            Item::Branch => "Git branch",
-            Item::Messages => "Message bubble",
-            Item::Limit => "Plan usage",
-            Item::LimitLevels => "Color usage by level",
-        }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Item::SoundNeedsInput => "Sound for permission prompts, questions and failed turns",
-            Item::SoundDone => "Sound when a session hands the turn back to you",
-            Item::CritterSounds => "Each repository has its own voice; off plays system sounds",
-            Item::Volume if cfg!(windows) => "Loudness of agentimal voices",
-            Item::Volume => "Loudness of all sounds",
-            Item::Mute => "Silence everything, like agentimals mute",
-            Item::AutoHide => "Stay hidden until a session needs you",
-            Item::Linger => "How long a finished turn stays in view unless you look",
-            Item::HideWhenEmpty => "No pill at all while idle",
-            Item::Opacity => "How solid the collapsed pill is while nothing is going on",
-            Item::Corner => "Pick one, or drag the pill anywhere",
-            Item::Layout => "Run the pill as a row or a column",
-            Item::Large => "Twice the size in the pill, the panel that opens from it, or both",
-            Item::MenuBar => "Off floats a full size pill, as on Linux",
-            Item::Style => "Animals in their burrows, or their portraits",
-            Item::Accessories => "Hats, scarves and such tell two of a kind apart",
-            Item::Critters => "One kind per repository; off draws plain dots",
-            Item::Branch => "Name the git branch a session is on, in the panel",
-            Item::Messages => "Write to a working Claude session from its panel row",
-            Item::Limit => "5 hour usage: the time of day in a burrow, else a ring around the pill",
-            Item::LimitLevels => "The sky darkens, the bar goes from teal to sand, orange and red",
-        }
-    }
-
-    /// Sits under the row above, which switches it on.
-    fn indented(self) -> bool {
-        matches!(self, Item::Linger | Item::LimitLevels | Item::Style | Item::Accessories)
-    }
-
-    fn control(self) -> Control {
-        match self {
-            Item::Volume => Control::Choice(&["25%", "50%", "75%", "100%"]),
-            Item::Opacity => Control::Choice(&["60%", "75%", "90%", "100%"]),
-            Item::Linger => Control::Choice(&["10s", "25s", "1m", "2m"]),
-            Item::Large => Control::Choice(&["Off", "Pill", "Panel", "Both"]),
-            Item::Layout => Control::Choice(&["Horizontal", "Vertical"]),
-            Item::Style => Control::Choice(&["Burrow", "Tiles"]),
-            Item::Corner => Control::Corner,
-            _ => Control::Toggle,
+            Item::Mute => row("Mute all sounds", "Silence everything, like agentimals mute", Control::Mute),
+            Item::SoundNeedsInput => row(
+                "When a session needs you",
+                "Sound for permission prompts, questions and failed turns",
+                toggle!(sound_needs_input),
+            ),
+            Item::SoundDone => {
+                row("When a turn finishes", "Sound when a session hands the turn back to you", toggle!(sound_done))
+            }
+            Item::CritterSounds => row(
+                "Agentimal voices",
+                "Each repository has its own voice; off plays system sounds",
+                toggle!(critter_sounds),
+            ),
+            Item::Volume => row(
+                "Volume",
+                if cfg!(windows) { "Loudness of agentimal voices" } else { "Loudness of all sounds" },
+                choice!(volume, Labels(&["25%", "50%", "75%", "100%"]), VOLUMES, near, |v| Value::from(v as f64)),
+            ),
+            Item::AutoHide => row("Auto hide", "Stay hidden until a session needs you", Control::AutoHide),
+            Item::Linger => under(
+                "Finished turns show for",
+                "How long a finished turn stays in view unless you look",
+                choice!(auto_hide_linger_secs, Labels(&["10s", "25s", "1m", "2m"]), LINGERS, same, Value::from),
+            ),
+            Item::HideWhenEmpty => row("Hide when no sessions run", "No pill at all while idle", toggle!(hide_when_empty)),
+            Item::Opacity => row(
+                "Opacity",
+                "How solid the collapsed pill is while nothing is going on",
+                choice!(opacity, Labels(&["60%", "75%", "90%", "100%"]), OPACITIES, near, |v| Value::from(v as f64)),
+            ),
+            Item::Corner => row(
+                "Corner",
+                "Pick one, or drag the pill anywhere",
+                choice!(corner, Corners, CORNERS, same, |v: Corner| Value::from(v.name())),
+            ),
+            Item::Layout => row(
+                "Layout",
+                "Run the pill as a row or a column",
+                choice!(layout, Labels(&["Horizontal", "Vertical"]), LAYOUTS, same, |v: Layout| Value::from(v.name())),
+            ),
+            Item::Large => row(
+                "Large",
+                "Twice the size in the pill, the panel that opens from it, or both",
+                choice!(large, Labels(&["Off", "Pill", "Panel", "Both"]), Large::ALL, same, Large::value),
+            ),
+            Item::MenuBar => row("Menu bar", "Off floats a full size pill, as on Linux", toggle!(menu_bar)),
+            Item::Critters => row("Agentimals", "One kind per repository; off draws plain dots", toggle!(critters)),
+            Item::Style => under(
+                "Style",
+                "Animals in their burrows, or their portraits",
+                choice!(style, Labels(&["Burrow", "Tiles"]), STYLES, same, |v: Art| Value::from(v.name())),
+            ),
+            Item::Accessories => {
+                under("Accessories", "Hats, scarves and such tell two of a kind apart", toggle!(accessories))
+            }
+            Item::Branch => row("Git branch", "Name the git branch a session is on, in the panel", toggle!(show_branch)),
+            Item::Messages => {
+                row("Message bubble", "Write to a working Claude session from its panel row", toggle!(messages))
+            }
+            Item::Limit => row(
+                "Plan usage",
+                "5 hour usage: the time of day in a burrow, else a ring around the pill",
+                toggle!(show_session_limit),
+            ),
+            Item::LimitLevels => under(
+                "Color usage by level",
+                "The sky darkens, the bar goes from teal to sand, orange and red",
+                toggle!(session_limit_levels),
+            ),
         }
     }
 }
@@ -341,21 +408,11 @@ impl Model {
     }
 
     fn on(&self, item: Item) -> bool {
-        match item {
-            Item::SoundNeedsInput => self.cfg.sound_needs_input,
-            Item::SoundDone => self.cfg.sound_done,
-            Item::CritterSounds => self.cfg.critter_sounds,
-            Item::Mute => self.muted,
-            Item::AutoHide => self.auto_hide,
-            Item::HideWhenEmpty => self.cfg.hide_when_empty,
-            Item::MenuBar => self.cfg.menu_bar,
-            Item::Critters => self.cfg.critters,
-            Item::Accessories => self.cfg.accessories,
-            Item::Branch => self.cfg.show_branch,
-            Item::Messages => self.cfg.messages,
-            Item::Limit => self.cfg.show_session_limit,
-            Item::LimitLevels => self.cfg.session_limit_levels,
-            Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout | Item::Large | Item::Style => false,
+        match item.setting().control {
+            Control::Toggle { get, .. } => get(&self.cfg),
+            Control::AutoHide => self.auto_hide,
+            Control::Mute => self.muted,
+            Control::Choice { .. } => false,
         }
     }
 
@@ -383,15 +440,8 @@ impl Model {
 
     /// The highlighted choice; none when the config holds a value off the list.
     fn selected(&self, item: Item) -> Option<usize> {
-        let near = |opts: &[f32], v: f32| opts.iter().position(|o| (o - v).abs() < 0.005);
-        match item {
-            Item::Volume => near(&VOLUMES, self.cfg.volume),
-            Item::Opacity => near(&OPACITIES, self.cfg.opacity),
-            Item::Linger => LINGERS.iter().position(|&l| l == self.cfg.auto_hide_linger_secs),
-            Item::Large => Large::ALL.iter().position(|&l| l == self.cfg.large),
-            Item::Layout => LAYOUTS.iter().position(|&l| l == self.cfg.layout),
-            Item::Style => STYLES.iter().position(|&s| s == self.cfg.style),
-            Item::Corner => CORNERS.iter().position(|&c| c == self.cfg.corner),
+        match item.setting().control {
+            Control::Choice { selected, .. } => selected(&self.cfg),
             _ => None,
         }
     }
@@ -399,78 +449,48 @@ impl Model {
     /// Apply a click and say what to save. Config changes are refused while config.json is broken.
     pub fn apply(&mut self, hit: Hit) -> Option<Change> {
         match hit {
-            Hit::OpenConfig | Hit::Row(_) => return None,
-            Hit::Toggle(Item::Mute) => {
-                self.muted = !self.muted;
-                return Some(Change::Mute(self.muted));
-            }
-            Hit::Toggle(Item::AutoHide) => {
-                self.auto_hide = !self.auto_hide;
-                return Some(Change::AutoHide(self.auto_hide));
-            }
+            Hit::OpenConfig | Hit::Row(_) => None,
             Hit::Animal(i) => {
                 let animal = *Animal::ALL.get(i)?;
                 self.picked = (self.picked != Some(animal)).then_some(animal);
-                return None;
+                None
             }
-            _ if self.error.is_some() => return None,
+            Hit::Repo(_) if self.error.is_some() => None,
             Hit::Repo(i) => {
                 let (animal, home) = (self.picked?, self.repos.get_mut(i)?);
                 home.animal = animal;
                 let pin = home.pin.clone();
                 self.cfg.repo_critters.insert(pin.clone(), animal);
-                return Some(Change::Pin(pin, animal));
+                Some(Change::Pin(pin, animal))
             }
-            _ => {}
+            Hit::Toggle(item) => match item.setting().control {
+                Control::Mute => {
+                    self.muted = !self.muted;
+                    Some(Change::Mute(self.muted))
+                }
+                Control::AutoHide => {
+                    self.auto_hide = !self.auto_hide;
+                    Some(Change::AutoHide(self.auto_hide))
+                }
+                Control::Toggle { key, field, .. } if self.error.is_none() => {
+                    let on = field(&mut self.cfg);
+                    *on = !*on;
+                    Some(Change::Config(key, Value::Bool(*on)))
+                }
+                _ => None,
+            },
+            Hit::Choice(item, i) => match item.setting().control {
+                Control::Choice { key, choose, .. } if self.error.is_none() => {
+                    let value = choose(&mut self.cfg, i)?;
+                    // Picking a corner puts the pill back into it, wherever it was dragged to.
+                    if item == Item::Corner {
+                        self.cfg.offset = None;
+                    }
+                    Some(Change::Config(key, value))
+                }
+                _ => None,
+            },
         }
-        let c = &mut self.cfg;
-        let flip = |key, v: &mut bool| {
-            *v = !*v;
-            Change::Config(key, Value::Bool(*v))
-        };
-        Some(match hit {
-            Hit::Toggle(Item::SoundNeedsInput) => flip("sound_needs_input", &mut c.sound_needs_input),
-            Hit::Toggle(Item::SoundDone) => flip("sound_done", &mut c.sound_done),
-            Hit::Toggle(Item::CritterSounds) => flip("critter_sounds", &mut c.critter_sounds),
-            Hit::Toggle(Item::HideWhenEmpty) => flip("hide_when_empty", &mut c.hide_when_empty),
-            Hit::Toggle(Item::MenuBar) => flip("menu_bar", &mut c.menu_bar),
-            Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
-            Hit::Toggle(Item::Accessories) => flip("accessories", &mut c.accessories),
-            Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
-            Hit::Toggle(Item::Messages) => flip("messages", &mut c.messages),
-            Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
-            Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
-            Hit::Choice(Item::Volume, i) => {
-                c.volume = *VOLUMES.get(i)?;
-                Change::Config("volume", Value::from(c.volume as f64))
-            }
-            Hit::Choice(Item::Opacity, i) => {
-                c.opacity = *OPACITIES.get(i)?;
-                Change::Config("opacity", Value::from(c.opacity as f64))
-            }
-            Hit::Choice(Item::Linger, i) => {
-                c.auto_hide_linger_secs = *LINGERS.get(i)?;
-                Change::Config("auto_hide_linger_secs", Value::from(c.auto_hide_linger_secs))
-            }
-            Hit::Choice(Item::Layout, i) => {
-                c.layout = *LAYOUTS.get(i)?;
-                Change::Config("layout", Value::from(c.layout.name()))
-            }
-            Hit::Choice(Item::Large, i) => {
-                c.large = *Large::ALL.get(i)?;
-                Change::Config("large", c.large.value())
-            }
-            Hit::Choice(Item::Style, i) => {
-                c.style = *STYLES.get(i)?;
-                Change::Config("style", Value::from(c.style.name()))
-            }
-            Hit::Choice(Item::Corner, i) => {
-                c.corner = *CORNERS.get(i)?;
-                c.offset = None;
-                Change::Config("corner", Value::from(c.corner.name()))
-            }
-            _ => return None,
-        })
     }
 }
 
@@ -534,10 +554,10 @@ pub fn open_config() {
 
 /// Choice segments of a row as (x, width), ending at `right`.
 fn segments(fonts: &Fonts, item: Item, right: f32) -> Vec<(f32, f32)> {
-    let widths: Vec<f32> = match item.control() {
-        Control::Choice(labels) => labels.iter().map(|l| (fonts.measure(l, 11.0, false) + 16.0).max(34.0)).collect(),
-        Control::Corner => vec![CORNER_SEG_W; CORNERS.len()],
-        Control::Toggle => return Vec::new(),
+    let Control::Choice { faces, .. } = item.setting().control else { return Vec::new() };
+    let widths: Vec<f32> = match faces {
+        Faces::Labels(labels) => labels.iter().map(|l| (fonts.measure(l, 11.0, false) + 16.0).max(34.0)).collect(),
+        Faces::Corners => vec![CORNER_SEG_W; CORNERS.len()],
     };
     let mut x = right - widths.iter().sum::<f32>();
     widths
@@ -574,7 +594,7 @@ pub fn hit(fonts: &Fonts, model: &Model, x: f32, y: f32, h: f32) -> Option<Hit> 
     }
     let card = cards().into_iter().find(|c| x >= c.x && x < c.x + CARD_W && y >= c.y && y < c.y + c.h)?;
     let (top, item) = card.rows().find(|&(top, _)| y >= top && y < top + ROW_H)?;
-    if let Control::Toggle = item.control() {
+    if item.setting().control.is_toggle() {
         return Some(Hit::Toggle(item));
     }
     let on_control = (y - (top + ROW_H / 2.0)).abs() <= SEG_H / 2.0 + 2.0;
@@ -640,6 +660,7 @@ fn draw_guide(p: &mut Painter, model: &Model, hover: Option<Hit>) {
 
 fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top: f32, item: Item) {
     let pal = p.pal;
+    let setting = item.setting();
     let fade = if model.inert(item).is_some() { DIM } else { 1.0 };
     let hovered = hover.and_then(Hit::item) == Some(item);
     if hovered {
@@ -648,12 +669,11 @@ fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top
     let cy = top + ROW_H / 2.0;
     let right = card.right();
     let segs = segments(p.fonts, item, right);
-    let left = card.x + CARD_PAD + if item.indented() { INDENT } else { 0.0 };
+    let left = card.x + CARD_PAD + if setting.indented { INDENT } else { 0.0 };
     let text_right = segs.first().map_or(right - SWITCH_W, |s| s.0) - 8.0;
-    let label = p.fonts.fit(item.label(), 12.5, false, text_right - left);
+    let label = p.fonts.fit(setting.label, 12.5, false, text_right - left);
     p.text(&label, left, cy + 4.5, 12.5, false, pal.text.a(fade));
-    let control = item.control();
-    if let Control::Toggle = control {
+    let Control::Choice { faces, .. } = setting.control else {
         let on = model.on(item);
         let (x, y) = (right - SWITCH_W, cy - SWITCH_H / 2.0);
         let track = if on { pal.working.a(fade) } else { pal.text.a(if hovered { 0.24 } else { 0.16 } * fade) };
@@ -661,7 +681,7 @@ fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top
         let kx = if on { x + SWITCH_W - SWITCH_H / 2.0 } else { x + SWITCH_H / 2.0 };
         p.circle(kx, cy, SWITCH_H / 2.0 - 2.5, if on { pal.background } else { pal.text.a(0.8 * fade) });
         return;
-    }
+    };
     let sel = model.selected(item);
     let (x0, total) = (segs[0].0, segs.iter().map(|s| s.1).sum());
     p.rrect(x0, cy - SEG_H / 2.0, total, SEG_H, 6.0, Some(pal.text.a(0.06)), Some((pal.text.a(0.10), 1.0)));
@@ -674,12 +694,12 @@ fn draw_row(p: &mut Painter, model: &Model, hover: Option<Hit>, card: &Card, top
             p.rrect(bx, by, bw, bh, 4.5, Some(pal.text.a(0.09)), None);
         }
         let fg = if selected { pal.background } else { pal.subtle.a(fade) };
-        match control {
-            Control::Choice(labels) => {
+        match faces {
+            Faces::Labels(labels) => {
                 let tw = p.fonts.measure(labels[i], 11.0, selected);
                 p.text(labels[i], sx + (sw - tw) / 2.0, cy + 4.0, 11.0, selected, fg);
             }
-            _ => draw_corner_icon(p, sx + sw / 2.0, cy, CORNERS[i], fg),
+            Faces::Corners => draw_corner_icon(p, sx + sw / 2.0, cy, CORNERS[i], fg),
         }
     }
 }
@@ -719,8 +739,8 @@ fn footer_note(model: &Model, item: Option<Item>) -> (String, Note) {
     }
     let Some(item) = item else { return (NOTE.to_string(), Note::Idle) };
     let text = match model.inert(item) {
-        Some(why) => format!("{}. No effect while {why}.", item.description()),
-        None => item.description().to_string(),
+        Some(why) => format!("{}. No effect while {why}.", item.setting().description),
+        None => item.setting().description.to_string(),
     };
     (text, Note::Help)
 }
@@ -791,6 +811,26 @@ mod tests {
         // An off list value highlights nothing.
         m.cfg.opacity = 0.42;
         assert_eq!(m.selected(Item::Opacity), None);
+    }
+
+    #[test]
+    fn the_config_reads_back_what_each_setting_saves() {
+        for (_, item) in cards().iter().flat_map(Card::rows).collect::<Vec<_>>() {
+            let choices = match item.setting().control {
+                Control::Choice { faces: Faces::Labels(labels), .. } => labels.len(),
+                Control::Choice { faces: Faces::Corners, .. } => CORNERS.len(),
+                _ => 1,
+            };
+            for i in 0..choices {
+                let mut m = model();
+                let hit = if item.setting().control.is_toggle() { Hit::Toggle(item) } else { Hit::Choice(item, i) };
+                let Some(Change::Config(key, value)) = m.apply(hit) else { continue };
+                let cfg: Config = serde_json::from_value(serde_json::json!({ key: value })).unwrap();
+                let read = Model { cfg, ..model() };
+                assert_eq!((read.on(item), read.selected(item)), (m.on(item), m.selected(item)), "{item:?}");
+                assert!(item.setting().control.is_toggle() || m.selected(item) == Some(i), "{item:?} {i}");
+            }
+        }
     }
 
     #[test]
@@ -874,10 +914,10 @@ mod tests {
         let room = link_box(&fonts, height()).0 - 12.0 - PAD;
         for card in cards() {
             for (_, item) in card.rows() {
-                let left = card.x + CARD_PAD + if item.indented() { INDENT } else { 0.0 };
+                let left = card.x + CARD_PAD + if item.setting().indented { INDENT } else { 0.0 };
                 let segs = segments(&fonts, item, card.right());
                 let end = segs.first().map_or(card.right() - SWITCH_W, |s| s.0) - 8.0;
-                assert!(left + fonts.measure(item.label(), 12.5, false) <= end, "{item:?}");
+                assert!(left + fonts.measure(item.setting().label, 12.5, false) <= end, "{item:?}");
                 for m in [&inert, &muted] {
                     assert!(fonts.measure(&footer_note(m, Some(item)).0, 11.5, false) <= room, "{item:?}");
                 }
