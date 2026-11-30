@@ -7,7 +7,7 @@ use crate::config::{Config, Corner, Layout};
 use crate::animals::{Animal, cub};
 use crate::burrow::{self, Sky};
 use crate::config::Art;
-use crate::critters::{self, Accessory, Critter, Scene, Species};
+use crate::critters::{self, Accessory, Critter, Den, Scene, Species};
 use crate::focus;
 use crate::ipc::{self, Conn, Request};
 use crate::limits::{self, Hit};
@@ -15,8 +15,9 @@ use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
 use crate::voice::Voice;
-use crate::state::{Agent, Alert, Denial, Exit, HookMsg, Session, State, Status, Subagent};
-use std::collections::HashMap;
+use crate::state::{Agent, Alert, Denial, Exit, HookMsg, Origin, Session, State, Status, Subagent};
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
@@ -137,6 +138,10 @@ struct Style {
     sign: f32,
     /// What urgent sessions say in the panel, by id, wrapped to its width.
     asks: HashMap<String, Vec<String>>,
+    /// See `shares`.
+    shares: HashMap<String, String>,
+    /// Sessions folded for want of room, by id.
+    small: HashSet<String>,
     /// Leave the critters and dots out: they are on their way between the pill and the panel,
     /// drawn over both.
     ghost: bool,
@@ -164,7 +169,8 @@ impl Style {
                     (false, true) => LARGE_PAD,
                     (false, false) => PAD,
                 };
-                (pad, pad, CRITTER_GAP)
+                // The last one's sign keeps off the edge.
+                (pad, if art == Art::Burrow && !strip { pad + 1.0 } else { pad }, CRITTER_GAP)
             }
             (false, false) => {
                 let pad = if strip { STRIP_PAD } else { PAD };
@@ -196,6 +202,8 @@ impl Style {
             sign: if critters && !strip && art == Art::Burrow { 6.0 } else { 0.0 },
             scene: Scene { art, ..Scene::default() },
             asks: HashMap::new(),
+            shares: HashMap::new(),
+            small: HashSet::new(),
             ghost: false,
         }
     }
@@ -232,18 +240,41 @@ impl Style {
     }
 
     /// Lines under a session's first two, before its subagents: its branch and activity, its
-    /// question with a way to answer, task progress, then auto mode denials.
+    /// question with a way to answer, who else edits there, task progress, then auto mode denials.
     fn info_lines(&self, s: &Session) -> usize {
         usize::from(self.has_detail(s))
             + self.ask(s).len()
             + usize::from(answerable(s))
+            + usize::from(self.shares.contains_key(&s.id))
             + usize::from(s.task_progress().is_some())
             + usize::from(!s.denials.is_empty())
     }
 
+    /// Takes a single line in the panel: nothing to tell, or no room for it.
+    fn folded(&self, s: &Session) -> bool {
+        folded(s) || self.small.contains(&s.id)
+    }
+
+    /// Fold sessions until the panel's rows are no more than `room` high: those looked at first,
+    /// then those at work, then finished ones, each the one that has been so longest. Those that
+    /// call stay whole.
+    fn fit(&mut self, sessions: &[&Session], room: f32) {
+        let mut rows: f32 = sessions.iter().map(|s| self.session_h(s)).sum();
+        let mut spare: Vec<&&Session> = sessions.iter().filter(|s| !s.status.is_urgent() && !folded(s)).collect();
+        spare.sort_by_key(|s| (s.status == Status::Done && !s.seen, s.status == Status::Working, s.since));
+        for s in spare {
+            if rows <= room {
+                return;
+            }
+            rows -= self.session_h(s);
+            self.small.insert(s.id.clone());
+            rows += self.session_h(s);
+        }
+    }
+
     /// Panel height of a session including its task, denial and subagent rows.
     fn session_h(&self, s: &Session) -> f32 {
-        if folded(s) {
+        if self.folded(s) {
             return FOLDED_H * critters::room(s, self.now);
         }
         let (rows, more) = sub_rows(s);
@@ -328,9 +359,22 @@ fn status_color(pal: &Palette, st: Status) -> Rgba {
     }
 }
 
-/// The session to call out: the most urgent one not seen yet.
+/// What others editing the same checkout are called, by the id of the session they share it with.
+fn shares(sessions: &[&Session]) -> HashMap<String, String> {
+    let name = |s: &Session| title(s).map_or_else(|| s.project(), str::to_string);
+    let with = |s: &&Session| sessions.iter().find(|o| o.id != s.id && o.edits_with(s)).map(|o| (s.id.clone(), name(o)));
+    sessions.iter().filter_map(with).collect()
+}
+
+/// Order in which sessions call for the user: failures, questions, finished turns, and of the same
+/// kind the one that has waited longest.
+fn call_order(s: &Session) -> (Reverse<Status>, u64) {
+    (Reverse(s.status), s.since)
+}
+
+/// The session to call out: the first to call that is not seen yet.
 fn most_urgent<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Option<&'a Session> {
-    sessions.into_iter().filter(|s| s.status.is_urgent() && !s.seen && s.left.is_none()).max_by_key(|s| (s.status, s.since))
+    sessions.into_iter().filter(|s| s.status.is_urgent() && !s.seen && s.left.is_none()).min_by_key(|s| call_order(s))
 }
 
 /// The color to call it out in.
@@ -353,6 +397,11 @@ fn stable_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
     let zeros: String = text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
     fonts.measure(&zeros, size, true).max(fonts.measure(text, size, true))
 }
+
+/// Less than this into the 5 hours, the pace says little.
+const EARLY_MS: u64 = 20 * 60_000;
+/// Running out this close to the reset is not worth a word.
+const SLACK_MS: u64 = 10 * 60_000;
 
 /// Usage limit data one frame needs.
 #[derive(Clone, Copy, Default)]
@@ -377,6 +426,24 @@ impl LimitView {
     /// in until the limit is close.
     fn ring_color(&self, pal: &Palette, pct: f32) -> Rgba {
         if self.levels && pct >= 95.0 { pal.error } else { pal.usage }
+    }
+
+    /// How much of the 5 hours has gone by, 0 to 1, once enough has to say something of the pace.
+    fn pace(&self) -> Option<f32> {
+        self.session?;
+        let gone = limits::SESSION_MS.checked_sub(self.resets_in?)?;
+        (gone >= EARLY_MS).then(|| gone as f32 / limits::SESSION_MS as f32)
+    }
+
+    /// Millis until the 5 hour limit is hit at the pace so far, when that is well before it resets.
+    fn runs_out_in(&self) -> Option<u64> {
+        let (used, pace, left) = (self.session?, self.pace()?, self.resets_in?);
+        if !(1.0..100.0).contains(&used) {
+            return None;
+        }
+        let gone = pace as f64 * limits::SESSION_MS as f64;
+        let lasts = (gone * (100.0 - used as f64) / used as f64) as u64;
+        (lasts + SLACK_MS < left).then_some(lasts)
     }
 
     fn sky(&self) -> Sky {
@@ -431,6 +498,11 @@ pub struct Core {
     dirty: bool,
     /// The pointer moved since the last frame: the critters' eyes and the highlight follow it.
     moved: bool,
+    aim: Option<Aim>,
+    /// The session last jumped to.
+    jumped: Option<String>,
+    /// Height of the screen, when the backend knows it.
+    screen_h: Option<f32>,
     /// When the last frame was drawn.
     drawn: Option<Instant>,
     /// The settings window started from the cog, so a second click does not open another.
@@ -507,6 +579,18 @@ impl Between {
         (r, lerp(self.round, PANEL_R).min(r.w.min(r.h) / 2.0))
     }
 }
+
+/// The animal the pointer was on as the panel opened over it: what a click means until the pointer
+/// moves.
+struct Aim {
+    id: String,
+    /// The pointer, in the window as it was.
+    at: (f64, f64),
+    gaps: (f64, f64),
+}
+
+/// How far (logical px) the pointer may stray and still mean the animal it was on.
+const AIM_SLACK: f64 = 6.0;
 
 /// Moving this far (logical px) with the button held turns a click into a drag.
 const DRAG_START: f64 = 4.0;
@@ -600,6 +684,9 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             moved: false,
+            aim: None,
+            jumped: None,
+            screen_h: None,
             drawn: None,
             settings: None,
             message: None,
@@ -639,6 +726,9 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             moved: false,
+            aim: None,
+            jumped: None,
+            screen_h: None,
             drawn: None,
             settings: None,
             message: None,
@@ -681,6 +771,7 @@ impl Core {
         }
         let from = self.openness().unwrap_or(if self.expanded { 1.0 } else { 0.0 });
         self.expanded = on;
+        self.aim = None;
         let pill = !self.bar && self.flash.is_none() && !self.dragging() && !self.pill_hidden(&self.lineup());
         self.morph = pill.then(|| Morph { at: Instant::now(), from });
     }
@@ -722,7 +813,12 @@ impl Core {
     /// The lineup as it is drawn: accessories, unless turned off, are worn by animals that met
     /// their like when they came, and by every classic creature.
     fn cast(&self) -> Vec<Session> {
-        let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
+        let lineup = self.lineup();
+        let shares = shares(&lineup.sessions);
+        let mut sessions: Vec<Session> = lineup.sessions.into_iter().cloned().collect();
+        for s in &mut sessions {
+            s.shares = shares.get(&s.id).cloned();
+        }
         for c in sessions.iter_mut().filter_map(|s| s.critter.as_mut()) {
             if !self.cfg.accessories || self.cfg.style != Art::Classic && c.alone {
                 c.accessory = Accessory::Plain;
@@ -826,11 +922,18 @@ impl Core {
         let mut st = Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) };
         if open {
             let room = st.panel_w - 12.0 - st.text_x;
-            for s in self.lineup().sessions {
+            let sessions = self.lineup().sessions;
+            st.shares = shares(&sessions);
+            for s in &sessions {
                 let asks = matches!(s.status, Status::NeedsInput | Status::Error) && !s.limited;
                 if asks && !s.activity.is_empty() {
                     st.asks.insert(s.id.clone(), self.fonts.wrap(&s.activity, ASK_SIZE, false, room, ASK_MAX));
                 }
+            }
+            if let Some(h) = self.screen_h {
+                // The far end keeps the same distance from the edge as a pill in the corner.
+                let gap = if self.bar { 0 } else { self.cfg.gaps().1 };
+                st.fit(&sessions, h - (gap + self.cfg.margin) as f32 - PANEL_PAD * 2.0 - FOOT_H);
             }
         }
         st
@@ -1159,6 +1262,10 @@ impl Core {
 
     /// What is under the pointer, if anything.
     fn hit(&self, x: f64, y: f64) -> Option<Target> {
+        if let Some(aim) = self.aim.as_ref().filter(|_| self.expanded && !self.hover_strip)
+            && self.view().sessions.iter().any(|s| s.id == aim.id) {
+                return Some(Target::Session(aim.id.clone()));
+            }
         // Nothing holds still to be clicked on its way.
         if self.morph.is_some() && !self.hover_strip {
             return None;
@@ -1182,7 +1289,7 @@ impl Core {
                         return None;
                     }
                     let (bx, by) = bubble_at(st.panel_w, top, st.lead());
-                    if self.cfg.messages && can_message(s) && (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
+                    if self.cfg.messages && can_message(s) && !st.folded(s) && (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
                         return Some(Target::Message(s.id.clone()));
                     }
                     return Some(Target::Session(s.id.clone()));
@@ -1313,25 +1420,77 @@ impl Core {
         msgs
     }
 
-    /// Focus the session that most needs the user: questions first, then finished turns.
+    /// Focus the session that most needs the user, the one the label names first.
     fn jump(&mut self) {
-        let pick = self
-            .view()
-            .sessions
-            .into_iter()
-            .filter(|s| !s.seen || s.status.is_urgent())
-            .filter(|s| s.status >= Status::Done)
-            .min_by_key(|s| (!s.status.is_urgent(), s.since))
-            .map(|s| s.id.clone());
-        if let Some(s) = pick.and_then(|id| self.state.sessions.get_mut(&id)) {
-            s.mark_seen();
-            focus::focus(s.origin.clone());
-            self.changed();
+        if let Some(origin) = self.answer_call() {
+            focus::focus(origin);
+        }
+    }
+
+    /// Where to jump next: to whoever calls and was not looked at, then by turns to those that
+    /// were but still wait. One stopped by the usage limit comes last, as nothing can be done for it.
+    fn next_call(&self) -> Option<String> {
+        let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
+        let mut calls = self.view().sessions;
+        calls.retain(|s| s.status.is_urgent() || (s.status == Status::Done && !s.seen));
+        calls.sort_by_key(|s| (blocked && s.limited, s.seen, call_order(s)));
+        let first = calls.first()?;
+        let last = calls.iter().position(|s| Some(&s.id) == self.jumped.as_ref()).filter(|_| first.seen);
+        // After the last one of its kind it is the first one's turn again.
+        let next = last.and_then(|i| calls.get(i + 1)).unwrap_or(first);
+        Some(next.id.clone())
+    }
+
+    /// Mark the next session to jump to as seen. Returns where it is.
+    fn answer_call(&mut self) -> Option<Origin> {
+        let id = self.next_call()?;
+        let s = self.state.sessions.get_mut(&id)?;
+        s.mark_seen();
+        let origin = s.origin.clone();
+        self.jumped = Some(id);
+        self.changed();
+        Some(origin)
+    }
+
+    /// Tell the core how tall the screen it is on is, for the panel to fit.
+    pub fn set_screen_height(&mut self, h: Option<f32>) {
+        if self.screen_h != h {
+            self.screen_h = h;
+            self.dirty = true;
+        }
+    }
+
+    /// The session under the pointer on the pill, to remember while the panel opens over it.
+    fn aim(&self) -> Option<Aim> {
+        let at = self.hover.filter(|_| !self.bar)?;
+        match self.hit(at.0, at.1)? {
+            Target::Session(id) => Some(Aim { id, at, gaps: self.corner_gaps(at) }),
+            _ => None,
+        }
+    }
+
+    /// How far a point of the window is from the corner it is anchored by, which stays put as the
+    /// window changes size.
+    fn corner_gaps(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let (w, h) = self.desired_size();
+        let right = matches!(self.cfg.corner, Corner::TopRight | Corner::BottomRight);
+        let bottom = matches!(self.cfg.corner, Corner::BottomRight | Corner::BottomLeft);
+        (if right { w as f64 - x } else { x }, if bottom { h as f64 - y } else { y })
+    }
+
+    /// Forget the animal aimed at once the pointer has moved off it. Until the window has its new
+    /// size, the pointer is still reported in the old one.
+    fn keep_aim(&mut self) {
+        let (Some(aim), Some(at)) = (&self.aim, self.hover) else { return };
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) <= AIM_SLACK;
+        if !near(at, aim.at) && !near(self.corner_gaps(at), aim.gaps) {
+            self.aim = None;
         }
     }
 
     pub fn pointer_enter(&mut self, x: f64, y: f64) {
         self.hover = Some((x, y));
+        self.keep_aim();
         self.hover_since = Some(Instant::now());
         self.left_at = None;
         self.dirty = true;
@@ -1341,6 +1500,7 @@ impl Core {
         // macOS reports where the pointer is, moved or not.
         self.moved |= self.hover != Some((x, y));
         self.hover = Some((x, y));
+        self.keep_aim();
         // Moving on after a drop starts the hover dwell again.
         if self.hover_since.is_none() && self.press.is_none() {
             self.hover_since = Some(Instant::now());
@@ -1382,6 +1542,7 @@ impl Core {
             let was_expanded = self.expanded;
             // Drag the dots alone; the panel shuts and stays shut until the drop.
             self.expanded = false;
+            self.aim = None;
             self.morph = None;
             self.pinned = false;
             self.left_at = None;
@@ -1495,7 +1656,9 @@ impl Core {
         if let Some(since) = self.hover_since
             && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120)
             && self.hover.is_some_and(|(x, y)| self.on_shape(x, y)) {
+                let aim = self.aim();
                 self.set_expanded(true);
+                self.aim = aim;
                 self.changed();
             }
         if let Some(left) = self.left_at
@@ -1864,6 +2027,20 @@ fn spinner(s: &Session, c: Rgba) -> (Rgba, f32) {
 }
 
 /// The dots in the pill or strip, starting at `start` along it, whose middle is at `mid` across it.
+/// The hole session `i` of a row shares with neighbours that edit the same checkout.
+fn den(sessions: &[Session], spots: &[(f32, f32)], i: usize, st: &Style) -> Option<Den> {
+    if !st.critters || st.vertical || st.scene.art != Art::Burrow {
+        return None;
+    }
+    let joined = |k: usize| sessions[k].edits_with(&sessions[k + 1]);
+    let first = (0..i).rev().take_while(|&k| joined(k)).last().unwrap_or(i);
+    let last = (i + 1..sessions.len()).take_while(|&k| joined(k - 1)).last().unwrap_or(i);
+    let half = (st.dot + st.gap) / 2.0;
+    let at = |k: usize| spots[k].0;
+    let end = |k: usize, d: f32| if k == i { at(i) + d * 2.0 } else { at(i) + d };
+    (first < last).then(|| Den { left: at(first), right: at(last), from: end(first, -half), to: end(last, half) })
+}
+
 fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32, st: &mut Style) {
     let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
     let spots: Vec<(f32, f32)> = st.dots_at(sessions, start).into_iter().map(place).collect();
@@ -1872,6 +2049,7 @@ fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32
         return;
     }
     for (i, (s, &(cx, cy))) in sessions.iter().zip(&spots).enumerate() {
+        st.scene.den = den(sessions, &spots, i, st);
         draw_dot(p, cx, cy, i, s, t, st);
         // Animals bring their young, and the panel has the rest.
         if s.left.is_none() && (!st.critters || st.scene.art == Art::Classic) {
@@ -2143,6 +2321,10 @@ fn draw_pill(
         return;
     }
     draw_dots(p, st.start, mid, sessions, t, &mut st);
+    if burrow && !urgent {
+        let long = if st.vertical { w } else { st.start + st.dots_len(sessions) + st.end };
+        burrow::sun(p, lv.sky(), lv.pace(), long, opacity);
+    }
     let mut at = st.start + st.dots_len(sessions) + GAP + st.sign;
     if let Some(label) = label {
         let reserve = countdown.as_ref().map_or(0.0, |c| GAP + st.sign + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
@@ -2196,8 +2378,10 @@ fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
         p.rrect(bx, by, (bar_w * pct / 100.0).max(3.0), 3.0, 1.5, Some(lv.color(&p.pal, pct)), None);
     }
     let mut info = Vec::new();
+    let lasts = lv.runs_out_in().map(|ms| format!("lasts {}", limits::short(ms)));
     if let Some(r) = lv.resets_in {
-        info.push(format!("resets {}", limits::short(r)));
+        let word = if lasts.is_some() { "of" } else { "resets" };
+        info.push(format!("{word} {}", limits::short(r)));
     }
     if let Some(wk) = lv.week {
         info.push(format!("week {wk:.0}%"));
@@ -2207,6 +2391,11 @@ fn draw_limit_row(p: &mut Painter, w: f32, top: f32, lv: &LimitView) {
     let info = p.fonts.fit(&info, 10.5, false, avail);
     let iw = p.fonts.measure(&info, 10.5, false);
     p.text(&info, right - iw, base, 10.5, false, p.pal.faint);
+    if let Some(lasts) = lasts {
+        let lw = p.fonts.measure(&lasts, 10.5, false);
+        let c = if lv.levels { p.pal.attention } else { p.pal.subtle };
+        p.text(&lasts, right - iw - 4.0 - lw, base, 10.5, false, c);
+    }
 }
 
 fn draw_flash(p: &mut Painter, w: f32, h: f32, text: &str, opacity: f32) {
@@ -2253,7 +2442,7 @@ fn draw_panel(
             let fill = call.map_or(p.pal.text.a(0.07), |c| c.a(if hovered { 0.17 } else { 0.11 }));
             p.rrect(PANEL_PAD, top + 1.0, w - PANEL_PAD * 2.0, block - 2.0, 8.0, Some(fill), None);
         }
-        let small = folded(s);
+        let small = st.folded(s);
         // Beside a critter saying goodbye the row fades, then closes.
         let fade = critters::fade(s, now);
         let goodbye = |p: &mut Painter| {
@@ -2384,6 +2573,14 @@ fn draw_panel(
             j += 1;
         }
 
+        if let Some(other) = st.shares.get(&s.id) {
+            let cy = line_y(j);
+            p.circle(x + 4.0, cy, 2.5, burrow::TOGETHER);
+            let text = p.fonts.fit(&format!("Same checkout as {other}"), 10.5, false, right - sx);
+            p.text(&text, sx, cy + 3.5, 10.5, false, burrow::TOGETHER);
+            j += 1;
+        }
+
         let (subs, more) = sub_rows(s);
         let info = st.info_lines(s);
         let lines = info + subs.len() + usize::from(more > 0);
@@ -2428,7 +2625,7 @@ fn panel_spots(st: &Style, sessions: &[Session]) -> Vec<(f32, f32, f32)> {
     sessions
         .iter()
         .map(|s| {
-            let small = folded(s);
+            let small = st.folded(s);
             let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
             let r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
             let spot = (st.row_x, top + middle * critters::room(s, st.now), r);
@@ -2463,6 +2660,7 @@ fn draw_panel_landscape(p: &mut Painter, w: f32, h: f32, spots: &[(f32, f32, f32
     // The sun stays bright over it. The moon is cut out of the sky's color, so it stays dim.
     if let sky @ Sky::Day { .. } = lv.sky() {
         burrow::orb(p, sky, h, w);
+        burrow::sun(p, sky, lv.pace(), w, 1.0);
     }
     let ledge = st.text_x - 10.0;
     for &(_, y, sr) in spots {
@@ -2562,7 +2760,8 @@ fn load_state() -> State {
 mod tests {
     use super::*;
     use crate::config::{Corner, Large};
-    use crate::state::Origin;
+    use crate::limits::Window;
+    use crate::state::{Task, TaskState};
 
     fn session(i: usize) -> Session {
         let now = ipc::now_ms();
@@ -2590,8 +2789,10 @@ mod tests {
             critter: None,
             edits: None,
             feature: None,
+            wrote: Vec::new(),
             branch: None,
             left: None,
+            shares: None,
             titles: Default::default(),
         }
     }
@@ -3541,6 +3742,353 @@ mod tests {
         // The pill does not pop open under the pointer right after the drop.
         core.tick();
         assert!(!core.expanded);
+    }
+
+    /// `pill_core` with critters, its sessions asking since `ago` millis, None for one at work.
+    fn asking(ago: &[Option<u64>]) -> Core {
+        let mut core = pill_core(ago.len());
+        core.cfg.critters = true;
+        for (i, ago) in ago.iter().enumerate() {
+            let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
+            if let Some(ago) = ago {
+                (s.status, s.since) = (Status::NeedsInput, s.since - ago);
+            }
+        }
+        core
+    }
+
+    #[test]
+    fn jump_goes_where_the_label_says() {
+        let mut core = asking(&[None, Some(5_000), Some(90_000)]);
+        assert_eq!(core.urgent_label(&core.view()).as_deref(), Some("p2"));
+        assert_eq!(core.next_call().as_deref(), Some("s2"));
+        // Both follow on to the next.
+        assert!(core.answer_call().is_some());
+        assert_eq!(core.urgent_label(&core.view()).as_deref(), Some("p1"));
+        assert_eq!(core.next_call().as_deref(), Some("s1"));
+        // A failure comes before questions, however long those wait.
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Error;
+        assert_eq!(core.urgent_label(&core.view()).as_deref(), Some("p0"));
+        assert_eq!(core.next_call().as_deref(), Some("s0"));
+    }
+
+    #[test]
+    fn jump_takes_turns_among_those_already_looked_at() {
+        let mut core = asking(&[Some(9_000), Some(5_000), None, Some(1_000)]);
+        core.state.sessions.get_mut("s3").unwrap().status = Status::Done;
+        let mut went = Vec::new();
+        for _ in 0..6 {
+            went.extend(core.next_call());
+            core.answer_call();
+        }
+        // The finished one is done with once looked at; the questions still wait.
+        assert_eq!(went, ["s0", "s1", "s3", "s0", "s1", "s0"]);
+        let mut core = asking(&[None]);
+        assert_eq!((core.next_call(), core.answer_call().is_none()), (None, true));
+    }
+
+    #[test]
+    fn jump_leaves_one_stopped_by_the_limit_for_last() {
+        let mut core = asking(&[Some(1_000), None]);
+        let s = core.state.sessions.get_mut("s1").unwrap();
+        (s.status, s.limited, s.since) = (Status::Error, true, s.since - 60_000);
+        core.state.limits.hit = Some(Hit { until: ipc::now_ms() + 600_000, weekly: false, at: 0 });
+        assert_eq!(core.next_call().as_deref(), Some("s0"));
+    }
+
+    /// A core with critters whose panel has opened under a pointer on the `i`th of `n` animals.
+    fn opened_on(i: usize, n: usize) -> (Core, (f64, f64)) {
+        let mut core = pill_core(n);
+        core.cfg.critters = true;
+        let st = core.style();
+        let x = st.dots_at(&core.cast(), st.start)[i] as f64;
+        let pill = core.desired_size();
+        core.pointer_enter(x, 17.0);
+        core.hover_since = Some(Instant::now() - Duration::from_secs(1));
+        core.tick();
+        assert!(core.expanded);
+        // Where the pointer is in the window, which has grown: anchored at its top right.
+        (core, (x + PANEL_W as f64 - pill.0 as f64, 17.0))
+    }
+
+    #[test]
+    fn a_click_goes_to_the_animal_the_panel_opened_under() {
+        for i in 0..4 {
+            let (mut core, at) = opened_on(i, 4);
+            let id = Some(format!("s{i}"));
+            let hit = |core: &Core| core.hover.and_then(|(x, y)| hit_id(core, x, y));
+            // Already while it opens, before and after the compositor tells where the pointer is now.
+            assert_eq!(hit(&core), id);
+            core.pointer_motion(at.0, at.1);
+            assert_eq!(hit(&core), id);
+            core.morph = None;
+            assert_eq!(hit(&core), id);
+            // A hand is not that steady.
+            core.pointer_motion(at.0 - 2.0, at.1 + 2.0);
+            assert_eq!(hit(&core), id);
+            // Moved off, it is about the rows, and stays so on the way back.
+            core.pointer_motion(at.0 - 30.0, at.1);
+            assert_eq!(hit(&core), Some("s0".into()));
+            core.pointer_motion(at.0, at.1);
+            assert_eq!(hit(&core), Some("s0".into()));
+        }
+    }
+
+    #[test]
+    fn the_animal_aimed_at_is_forgotten_as_the_panel_shuts_or_it_leaves() {
+        let (mut core, at) = opened_on(2, 3);
+        core.pointer_motion(at.0, at.1);
+        core.morph = None;
+        core.state.sessions.remove("s2");
+        assert_eq!(hit_id(&core, at.0, at.1), Some("s0".into()));
+        let (mut core, _) = opened_on(1, 3);
+        core.set_expanded(false);
+        assert!(core.aim.is_none());
+        // Opened by command, there is none.
+        core.set_expanded(true);
+        assert!(core.aim.is_none());
+    }
+
+    #[test]
+    fn the_panel_fits_the_screen() {
+        let mut core = pill_core(16);
+        core.cfg.critters = true;
+        for s in core.state.sessions.values_mut() {
+            (s.title, s.branch) = (Some("Title".into()), Some("main".into()));
+        }
+        for (id, status, seen) in [("s3", Status::NeedsInput, true), ("s4", Status::Error, false), ("s5", Status::Done, true), ("s6", Status::Done, false)] {
+            let s = core.state.sessions.get_mut(id).unwrap();
+            (s.status, s.seen) = (status, seen);
+        }
+        core.expanded = true;
+        let full = core.desired_size().1;
+        // Plenty of room: every row is whole.
+        core.set_screen_height(Some(4000.0));
+        assert_eq!(core.desired_size().1, full);
+        core.set_screen_height(Some(800.0));
+        let h = core.desired_size().1;
+        let margins = 2 * core.cfg.margin as u32;
+        assert!(h < full && h + margins <= 800, "{h} of {full}");
+        // Those that call keep all of theirs, and what is read goes before what is at work.
+        let st = core.style();
+        let folded = |id: &str| st.folded(&core.state.sessions[id]);
+        assert!(!folded("s3") && !folded("s4") && !folded("s6") && folded("s5"));
+        core.set_screen_height(Some(full as f32 + margins as f32 - 10.0));
+        let st = core.style();
+        let small: Vec<&str> = core.state.sessions.values().filter(|s| st.folded(s)).map(|s| s.id.as_str()).collect();
+        assert_eq!(small, ["s5"]);
+        // The bubble is not drawn on a folded row, so it is not there to click.
+        core.cfg.messages = true;
+        core.set_screen_height(Some(300.0));
+        let st = core.style();
+        let (x, y) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+        assert!(st.folded(&core.state.sessions["s0"]));
+        assert!(!matches!(core.hit(x as f64, y as f64), Some(Target::Message(_))));
+        let (w, h) = core.desired_size();
+        assert!(core.render(w, h, 1.0).is_some());
+    }
+
+    /// A burrow of these animals at work, `used` percent of the plan gone and `left` millis to go.
+    fn burrow_core(animals: &[Animal], used: f32, left: u64) -> Core {
+        let mut core = pill_core(animals.len());
+        core.cfg.critters = true;
+        for (i, &animal) in animals.iter().enumerate() {
+            let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
+            s.critter = Some(Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal), alone: true });
+            (s.started, s.since, s.activity) = (s.started - 60_000, s.since - 60_000, "Edit · a.rs".into());
+        }
+        core.state.limits.five_hour = Some(Window { used, resets_at: ipc::now_ms() + left });
+        core.demo_pose(false, None, None, 0.4);
+        core
+    }
+
+    fn shot(core: &mut Core, scale: f32) -> Pixmap {
+        let (w, h) = core.desired_size();
+        core.demo_pose(core.expanded, None, None, 0.4);
+        core.render(w, h, scale).unwrap()
+    }
+
+    /// Pixels of about this color.
+    fn count(pix: &Pixmap, c: Rgba) -> usize {
+        let near = |a: u8, b: u8| a.abs_diff(b) < 8;
+        pix.pixels().iter().filter(|p| near(p.red(), c.0) && near(p.green(), c.1) && near(p.blue(), c.2)).count()
+    }
+
+    const FOUR: [Animal; 4] = [Animal::Fox, Animal::Duck, Animal::Bear, Animal::Owl];
+
+    #[test]
+    fn the_sun_is_in_front_of_the_animals() {
+        for layout in [Layout::Horizontal, Layout::Vertical] {
+            for used in (5..=95).step_by(10) {
+                let mut core = burrow_core(&FOUR, used as f32, 0);
+                core.cfg.layout = layout;
+                core.state.limits.five_hour = Some(Window { used: used as f32, resets_at: 0 });
+                let pix = shot(&mut core, 4.0);
+                let sun = if used > 80 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) };
+                let disc = std::f32::consts::PI * (3.4f32 * 4.0).powi(2);
+                let seen = count(&pix, sun) as f32 / disc;
+                assert!(seen > 0.85, "{layout:?} {used}%: {seen}");
+            }
+        }
+    }
+
+    #[test]
+    fn pace_compares_what_is_used_with_the_time_gone() {
+        const MIN: u64 = 60_000;
+        let lv = |used: f32, left_min: u64| LimitView { session: Some(used), resets_in: Some(left_min * MIN), ..LimitView::default() };
+        // 166 of 300 minutes gone.
+        assert!((lv(85.0, 134).pace().unwrap() - 166.0 / 300.0).abs() < 0.001);
+        // 85% in 166 minutes leaves 29 for the rest.
+        assert_eq!(lv(85.0, 134).runs_out_in().map(|ms| ms / MIN), Some(29));
+        // It lasts, or only just does not.
+        assert_eq!(lv(40.0, 134).runs_out_in(), None);
+        assert_eq!(lv(56.0, 134).runs_out_in(), None);
+        // Too early to tell, not known, used up, or past its end.
+        assert_eq!((lv(9.0, 285).pace(), lv(9.0, 285).runs_out_in()), (None, None));
+        assert_eq!(LimitView { session: Some(50.0), ..LimitView::default() }.pace(), None);
+        assert_eq!(lv(100.0, 134).runs_out_in(), None);
+        assert_eq!(LimitView { resets_in: Some(100 * MIN), ..LimitView::default() }.pace(), None);
+        assert_eq!(lv(50.0, 400).pace(), None);
+    }
+
+    #[test]
+    fn a_ring_marks_the_pace_in_the_sky() {
+        let white = Rgba(255, 255, 255, 1.0);
+        let ring = |core: &mut Core| count(&shot(core, 4.0), white);
+        let mut core = burrow_core(&FOUR, 85.0, 134 * 60_000);
+        // The badges have no white in them.
+        assert!(ring(&mut core) > 150, "{}", ring(&mut core));
+        core.state.limits.five_hour = Some(Window { used: 85.0, resets_at: 0 });
+        assert_eq!(ring(&mut core), 0);
+        // It steps aside for one that calls, as does the sun.
+        let mut core = burrow_core(&FOUR, 85.0, 134 * 60_000);
+        let s = core.state.sessions.get_mut("s1").unwrap();
+        s.status = Status::NeedsInput;
+        let with = shot(&mut core, 4.0);
+        core.state.limits.five_hour = Some(Window { used: 85.0, resets_at: 0 });
+        // But for what an arm waving at another moment covers.
+        assert!(count(&with, white).abs_diff(count(&shot(&mut core, 4.0), white)) < 50);
+    }
+
+    #[test]
+    fn the_rim_fills_as_tasks_get_done() {
+        let mint = Palette::default().done;
+        let rim = |done: usize, status: Status| {
+            let mut core = burrow_core(&[Animal::Fox], 20.0, 0);
+            let s = core.state.sessions.get_mut("s0").unwrap();
+            let state = |i| if i < done { TaskState::Done } else { TaskState::Pending };
+            s.tasks = (0..5).map(|i| Task { state: state(i), ..Task::default() }).collect();
+            s.status = status;
+            let pix = shot(&mut core, 4.0);
+            let x = |k: usize| k % pix.width() as usize;
+            let near = |p: &tiny_skia::PremultipliedColorU8| p.red().abs_diff(mint.0) < 8 && p.green().abs_diff(mint.1) < 8 && p.blue().abs_diff(mint.2) < 8;
+            let lit: Vec<usize> = pix.pixels().iter().enumerate().filter(|(_, p)| near(p)).map(|(k, _)| x(k)).collect();
+            (lit.len(), lit.into_iter().max().unwrap_or_default())
+        };
+        let steps = [0, 1, 3, 5].map(|d| rim(d, Status::Working));
+        assert_eq!(steps[0].0, 0);
+        // More of it each time, from left to right.
+        assert!(steps.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1), "{steps:?}");
+        assert!(rim(5, Status::Done).0 > 0);
+        // A rim that calls keeps its color.
+        assert_eq!((rim(3, Status::NeedsInput).0, rim(3, Status::Error).0), (0, 0));
+    }
+
+    #[test]
+    fn the_badge_leaves_the_animal_to_be_seen() {
+        let pal = Palette::default();
+        let mut fonts = Fonts::load();
+        let mut s = burrow_core(&[Animal::Fox], 20.0, 0).state.sessions.remove("s0").unwrap();
+        let scene = Scene { art: Art::Burrow, ..Scene::default() };
+        let (w, h, r) = (40.0f32, CRITTER_PILL_H, CRITTER_DOT / 2.0);
+        let now = ipc::now_ms();
+        let mut paint = |s: &Session, badge: bool| {
+            let mut pix = Pixmap::new(w as u32 * 4, h as u32 * 4).unwrap();
+            let mut p = Painter { pix: &mut pix, scale: 4.0, fonts: &mut fonts, pal };
+            match badge {
+                true => critters::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, pal.working, now, 0.4, &scene),
+                false => burrow::draw(&mut p, w / 2.0, h / 2.0 + CRITTER_LOW, r, 0, s, now, 0.4, &scene),
+            }
+            pix
+        };
+        let ground = ((h / 2.0 + CRITTER_LOW + r * burrow::GROUND) * 4.0) as usize * w as usize * 4;
+        let mut total = 0.0;
+        for animal in Animal::ALL {
+            s.critter.as_mut().unwrap().animal = Some(animal);
+            s.critter.as_mut().unwrap().species = animal.species();
+            let (bare, with) = (paint(&s, false), paint(&s, true));
+            let body: Vec<usize> = (0..ground).filter(|&i| bare.pixels()[i].alpha() > 200).collect();
+            let hidden = body.iter().filter(|&&i| bare.pixels()[i] != with.pixels()[i]).count() as f32 / body.len() as f32;
+            assert!(bare.pixels() != with.pixels(), "{animal:?} has no badge");
+            assert!(hidden < 0.18, "{animal:?} {hidden}");
+            total += hidden;
+        }
+        let mean = total / Animal::ALL.len() as f32;
+        assert!(mean < 0.07, "{mean}");
+    }
+
+    /// `burrow_core` of three foxes, those with these numbers editing the same checkout.
+    fn editing(who: &[usize]) -> Core {
+        let mut core = burrow_core(&[Animal::Fox; 3], 20.0, 0);
+        for i in who {
+            core.state.sessions.get_mut(&format!("s{i}")).unwrap().wrote = vec!["/src/app/.git".into()];
+        }
+        core
+    }
+
+    #[test]
+    fn sessions_editing_the_same_checkout_know_of_each_other() {
+        let shared = |core: &Core| core.cast().iter().map(|s| s.shares.clone()).collect::<Vec<_>>();
+        let mut core = editing(&[0, 2]);
+        core.state.sessions.get_mut("s2").unwrap().title = Some("Fix login".into());
+        assert_eq!(shared(&core), [Some("Fix login".into()), None, Some("p0".into())]);
+        // Both must be in the middle of a turn.
+        for (status, yes) in [(Status::NeedsInput, true), (Status::Done, false), (Status::Idle, false), (Status::Error, false)] {
+            core.state.sessions.get_mut("s2").unwrap().status = status;
+            assert_eq!(shared(&core)[0].is_some(), yes, "{status:?}");
+        }
+        // Different worktrees are fine.
+        let mut core = editing(&[0, 1]);
+        core.state.sessions.get_mut("s1").unwrap().wrote = vec!["/src/app/.git/worktrees/a".into()];
+        assert_eq!(shared(&core), [None, None, None]);
+    }
+
+    #[test]
+    fn neighbours_in_the_same_checkout_share_a_hole() {
+        // How much of the ground between the first two animals is dark.
+        let pit = |core: &mut Core| {
+            let pix = shot(core, 4.0);
+            let x0 = (PAD + CRITTER_DOT + CRITTER_GAP / 2.0) * 4.0;
+            let y = ((CRITTER_PILL_H / 2.0 + CRITTER_LOW + CRITTER_DOT / 2.0 * burrow::GROUND) * 4.0) as u32;
+            let dark = |x: u32, y: u32| pix.pixel(x, y).is_some_and(|p| (p.red() as u32 + p.green() as u32 + p.blue() as u32) < 60);
+            (0..100).filter(|k| dark(x0 as u32 - 5 + k % 10, y - 5 + k / 10)).count()
+        };
+        assert!(pit(&mut editing(&[])) < 10);
+        assert!(pit(&mut editing(&[0, 1])) > 60, "{}", pit(&mut editing(&[0, 1])));
+        // Not next to each other: holes of their own, with the rim to tell.
+        assert!(pit(&mut editing(&[0, 2])) < 10);
+        let rims = |who: &[usize]| count(&shot(&mut editing(who), 4.0), burrow::TOGETHER);
+        assert_eq!(rims(&[]), 0);
+        assert!(rims(&[0, 2]) > 100 && rims(&[0, 1, 2]) > rims(&[0, 1]));
+        // Every other way of drawing it still works, all three in one hole too.
+        for style in [Art::Burrow, Art::Tiles, Art::Classic] {
+            for (layout, large, expanded) in [(Layout::Horizontal, Large::Both, false), (Layout::Vertical, Large::Off, false), (Layout::Horizontal, Large::Off, true)] {
+                let mut core = editing(&[0, 1, 2]);
+                (core.cfg.style, core.cfg.layout, core.cfg.large, core.expanded) = (style, layout, large, expanded);
+                shot(&mut core, 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_says_who_else_edits_there() {
+        let height = |who: &[usize]| {
+            let mut core = editing(who);
+            core.expanded = true;
+            core.desired_size().1 as f32
+        };
+        // A line each, under rows that had none.
+        assert!(height(&[0, 1]) - height(&[]) >= 2.0 * SUB_H - 8.0, "{} {}", height(&[0, 1]), height(&[]));
     }
 
     #[test]

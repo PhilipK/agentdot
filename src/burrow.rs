@@ -4,7 +4,8 @@
 //! 5 hour usage as one day.
 
 use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
-use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
+use crate::busy::Busy;
+use crate::critters::{Accessory, Den, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::state::{Session, Status};
 use crate::tiles;
@@ -15,8 +16,17 @@ use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
 const PIT: Rgba = Rgba::hex(0x0a0706);
 const RIM: Rgba = Rgba::hex(0x6e8a5c);
 const SOIL: Rgba = Rgba::hex(0x6b4a33);
+/// Rim of a hole whose animal edits the same files as another.
+pub(crate) const TOGETHER: Rgba = Rgba::hex(0xf9e2af);
 const EARTH: Rgba = Rgba::hex(0x1f2d1c);
 const GRASS: Rgba = Rgba::hex(0x4d6b3e);
+const STICK: Rgba = Rgba::hex(0xe8dcc6);
+
+/// Size of the badge of one at work, and where it is, in radii of its place.
+const TOOL: f32 = 1.05;
+const TOOL_X: f32 = 1.2;
+const TOOL_Y: f32 = -0.05;
+const THOUGHT_Y: f32 = -0.4;
 
 /// How far the middle of the head is above the ground, in head radii.
 const ASLEEP: f32 = -0.52;
@@ -61,6 +71,11 @@ struct Look {
     cubs: usize,
     /// In the shade, as someone else calls.
     hush: bool,
+    /// Someone else edits the same checkout.
+    shares: bool,
+    den: Option<Den>,
+    /// How much of its task list is done.
+    done: f32,
 }
 
 impl Look {
@@ -75,6 +90,9 @@ impl Look {
             belly: s.pet.belly(),
             cubs: s.running_subagents().min(3),
             hush: false,
+            shares: s.shares.is_some(),
+            den: None,
+            done: s.task_progress().map_or(0.0, |(done, total)| done as f32 / total as f32),
         }
     }
 
@@ -120,6 +138,7 @@ pub(crate) fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Sess
         return;
     }
     who.hush = scene.hush && !who.calls() && (s.status != Status::Done || s.seen);
+    who.den = scene.den;
     let mut pose = pose(s, now, t);
     let e = secs(s.since, now) - LATE;
     let (from, to) = lifts(s);
@@ -190,9 +209,15 @@ fn stand(
     if let Some(c) = light_c.filter(|_| s.calls()) {
         beam(p, gx, gy, r, c, t);
     }
-    {
-        let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim: 0.0 };
-        pen.oval(0.0, 0.06, 1.28, 0.34, PIT);
+    let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim: 0.0 };
+    match s.den {
+        // The first one digs it.
+        Some(d) if d.from < d.left => {
+            pen.x = (d.left + d.right) / 2.0;
+            pen.oval(0.0, 0.06, wide(d, r), DEEP, PIT);
+        }
+        Some(_) => {}
+        None => pen.oval(0.0, 0.06, 1.28, 0.34, PIT),
     }
     // What shows above ground and in the mouth of the hole, on a layer of its own.
     let (left, up, down) = (1.9 * r, (CEILING + 0.4) * r, 0.5 * r);
@@ -258,13 +283,48 @@ fn stand(
             Status::Error => (1.22, -1.5),
             _ => (1.28, -(lift * 0.55 + 0.3)),
         };
-        pen.line(&[(1.3, if asking { -lift } else { 0.05 }), (x, y)], 0.16, Rgba::hex(0xe8dcc6));
+        pen.line(&[(1.3, if asking { -lift } else { 0.05 }), (x, y)], 0.16, STICK);
         tiles::sign(pen.p, gx + x * r, gy + y * r, r * 0.52, s.status, c);
     }
-    let front: Vec<(f32, f32)> = lower_half(0.0, 0.06, 1.28, 0.34).collect();
-    if hole > 0.1 {
-        pen.line(&front[1..16], 0.2, light_c.unwrap_or(RIM));
+    let rim = light_c.unwrap_or(if s.shares { TOGETHER } else { RIM });
+    if let Some(d) = s.den {
+        let mid = ((d.left + d.right) / 2.0 - gx) / r;
+        let part = (d.from - gx) / r..=(d.to - gx) / r;
+        let front: Vec<(f32, f32)> = arc(mid, wide(d, r), DEEP, 1.0).filter(|(x, _)| part.contains(x)).collect();
+        pen.line(&front, 0.2, rim);
+    } else if hole > 0.1 {
+        let front = |part: f32| arc(0.0, 1.28, 0.34, part).collect::<Vec<_>>();
+        pen.line(&front(1.0), 0.2, rim);
+        if s.done > 0.0 && light_c.is_none() && !s.shares {
+            pen.line(&front(s.done), 0.22, pal.done);
+        }
     }
+}
+
+/// How deep a hole for several looks, and how far it reaches from its middle, in head radii.
+const DEEP: f32 = 0.4;
+
+fn wide(d: Den, r: f32) -> f32 {
+    1.28 + (d.right - d.left) / 2.0 / r
+}
+
+/// The front of a hole's rim, or the first `part` of it from the left.
+fn arc(x: f32, rx: f32, ry: f32, part: f32) -> impl Iterator<Item = (f32, f32)> {
+    let (from, to) = (15.0 / 16.0, 15.0 / 16.0 - 14.0 / 16.0 * part);
+    (0..=40).map(move |i| (from + (to - from) * i as f32 / 40.0) * PI).map(move |a| (x + a.cos() * rx, 0.06 + a.sin() * ry))
+}
+
+/// What one at work is busy with, on a stick beside it like the other signs, or in a thought.
+pub(crate) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy) {
+    let k = r / 9.0 * TOOL;
+    let x = cx + r * TOOL_X;
+    let thought = matches!(what, Busy::Think | Busy::Quiet);
+    let y = cy + r * if thought { THOUGHT_Y } else { TOOL_Y };
+    if !thought {
+        let foot = cy + r * GROUND;
+        p.rrect(x - r * 0.07, y, r * 0.14, foot - y, r * 0.07, Some(STICK), None);
+    }
+    crate::busy::draw(p, x, y, k, t, what, -1.0);
 }
 
 /// Light from above on one that calls.
@@ -441,6 +501,30 @@ fn scenery(view: &View, fonts: &mut Fonts, pal: Palette, t: f32) -> Option<Pixma
     Some(pix)
 }
 
+const SUN: f32 = 3.4;
+
+fn sun_color(used: f32) -> Rgba {
+    if used > 0.8 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) }
+}
+
+/// Where the sun is, so much of the way over the first `long` of the sky.
+fn on_course(u: f32, long: f32) -> (f32, f32) {
+    let u = u.clamp(0.0, 1.0);
+    (7.0 + (long - 14.0) * u, 6.5 + (u - 0.45).abs() * 9.0)
+}
+
+/// The sun over what stands in front of the sky, and a ring where it would be had it kept `pace`
+/// with the time.
+pub(crate) fn sun(p: &mut Painter, sky: Sky, pace: Option<f32>, long: f32, alpha: f32) {
+    let Sky::Day { used, .. } = sky else { return };
+    if let Some(pace) = pace {
+        let (x, y) = on_course(pace, long);
+        p.ring(x, y, SUN + 0.1, 1.0, Rgba(255, 255, 255, alpha));
+    }
+    let (x, y) = on_course(used, long);
+    p.circle(x, y, SUN, sun_color(used).a(alpha));
+}
+
 /// The sun or moon of a landscape whose sky is `h` high, crossing the first `long` of it.
 pub(crate) fn orb(p: &mut Painter, sky: Sky, h: f32, long: f32) {
     let (top, bottom) = sky.colors();
@@ -451,10 +535,9 @@ pub(crate) fn orb(p: &mut Painter, sky: Sky, h: f32, long: f32) {
             p.circle(x + 1.8, y - 1.0, 3.4, over(top, bottom, 8.0 / h));
         }
         Sky::Day { used, .. } => {
-            let used = used.clamp(0.0, 1.0);
-            let (x, y) = (7.0 + (long - 14.0) * used, 6.5 + (used - 0.45).abs() * 9.0);
+            let (x, y) = on_course(used, long);
             p.circle(x, y, 6.5, Rgba(255, 214, 120, 0.22));
-            p.circle(x, y, 3.4, if used > 0.8 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) });
+            p.circle(x, y, SUN, sun_color(used));
         }
         Sky::Plain => {}
     }
@@ -488,6 +571,9 @@ pub(crate) fn icon(p: &mut Painter) {
         belly: 0.0,
         cubs: 0,
         hush: false,
+        shares: false,
+        den: None,
+        done: 0.0,
     };
     stand(p, 32.0, 47.0, 20.0, &who, 0.5, 1.0, &Pose::still(Eyes::Open), true, 0.0);
 }

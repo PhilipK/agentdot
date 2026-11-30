@@ -350,6 +350,16 @@ impl Pose {
     }
 }
 
+/// One hole for several, from the middle of the leftmost to that of the rightmost.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Den {
+    pub left: f32,
+    pub right: f32,
+    /// This one's part of the rim.
+    pub from: f32,
+    pub to: f32,
+}
+
 /// What else is going on that critters look at: positions in logical px.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
@@ -359,6 +369,8 @@ pub struct Scene {
     pub pointer: Option<(f32, f32)>,
     /// Something just happened to this session (by index), here.
     pub news: Option<(usize, f32, f32)>,
+    /// The hole the next one drawn shares with its neighbours.
+    pub den: Option<Den>,
 }
 
 pub(crate) const EGG_SECS: f32 = 1.1;
@@ -708,12 +720,17 @@ const BADGE: f32 = 1.5;
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
     draw_art(p, cx, cy, r, i, s, c, now, t, scene);
     if s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
+        let what = crate::busy::Busy::of(s);
+        if scene.art == Art::Burrow {
+            crate::burrow::tool(p, cx, cy, r, t, what);
+            return;
+        }
         // Big enough to tell what it is doing from across the room, and on the side away from a
         // flower so it does not hide it.
         let k = r / 9.0 * BADGE;
         let flower = s.critter.as_ref().is_some_and(|c| c.accessory == Accessory::Flower);
         let side = if flower { 1.0 } else { -1.0 };
-        crate::busy::draw(p, cx + side * r * 0.62, cy - r * 0.66, k, t, crate::busy::Busy::of(s));
+        crate::busy::draw(p, cx + side * r * 0.62, cy - r * 0.66, k, t, what, -side);
     }
 }
 

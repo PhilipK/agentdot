@@ -8,6 +8,9 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
+/// Length of the 5 hour window.
+pub const SESSION_MS: u64 = 5 * 60 * 60_000;
+
 /// One usage window as of the last status line update.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Window {

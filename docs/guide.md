@@ -26,7 +26,7 @@ you always know whose it is.
 
 | Agentimal | Meaning |
 | --- | --- |
-| peeking over the rim, eyes reading | working |
+| peeking over the rim, eyes reading, a sign beside it with what it does | working |
 | standing up, hops and smiles, a white tick beside it until you look | turn finished, your move |
 | all the way out, waving a sign with an exclamation mark, in an orange light; project name shown | permission prompt or question |
 | feet in the air beside a red cross, in a red light; project name shown | turn failed (API error) |
@@ -34,6 +34,8 @@ you always know whose it is.
 | top of the head | idle / interrupted |
 | squeezing with eyes tight shut, then a burp | compacting context (`/compact` or automatic) |
 | small heads in front of the hole | running subagents, up to three |
+| rim turning from grass to mint, left to right | tasks of its list done so far |
+| two in one wide hole with a yellow rim | both edit the same checkout, see [below](#the-same-checkout) |
 | dim and low, staring at the wall, `quiet 12m` in the panel | working, but nothing happened for a while (possibly stuck) |
 
 While one asks or has failed, the sky and the others step back into the shade, finished ones aside,
@@ -43,6 +45,14 @@ answered.
 When something happens to one, the others look at it. New sessions dig themselves up; ended ones hop
 and go underground, dismissed ones sink out of sight. In the panel agentimals stand at the head of
 their row, larger, and follow the pointer with their eyes.
+
+### The same checkout
+
+Two sessions in the middle of a turn that both edited files in the same checkout (their subagents
+included) can overwrite each other's work. Next to each other they share one wide hole; further
+apart, and in a column or the panel, each has a hole of its own with the same yellow rim. Their
+rows in the panel name each other, in every style. Sessions in worktrees of their own do not count,
+nor do edits made by shell commands, which agentimals cannot see.
 
 ### An animal per repository
 
@@ -119,7 +129,9 @@ Hover the pill to expand it. The sessions come in the same order as in the pill,
 you has a tinted row. A question or failure shows in full
 with the command it is about, and an idle session takes a single line. Each row has the project and time in that state, the session's title (the one in its
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
-status changes. The cog at the bottom right opens the [settings](#settings) window.
+status changes. The panel opens over the pill: until you move the pointer, a click still goes to the
+animal it was on, whose row is lit. When the rows do not all fit on the screen, those looked at, then
+those at work and then finished ones fold to a single line, the oldest first. The cog at the bottom right opens the [settings](#settings) window.
 
 With `messages` on (off by default, "Message bubble" in the [settings](#settings)), you
 can also write to a session, see [messages](#messages).
@@ -174,11 +186,12 @@ Waiting messages are kept in memory only: restarting the overlay or turning mess
 
 In a burrow the sky shows your 5 hour ("session") plan usage as one day: the sun crosses the pill
 from left to right, and the light goes from morning to dusk. Once the window resets it is morning
-again. With the other styles and plain dots the pill's border traces it: it starts at the top center
+again. From 20 minutes in, a white ring marks how much of the 5 hours has gone by: with the sun ahead
+of it you use your plan faster than it lasts. The ring steps aside while someone calls. With the other styles and plain dots the pill's border traces it: it starts at the top center
 and runs clockwise, a full lap at 100%, gray and from 95% red. While a session waits on a question
 or has failed, the pulsing border in its color takes its place. The panel lists usage too: `63%`
 with a bar (teal below 50%, yellow from 50%, peach from 80%, red from 95%), time until the window
-resets, and weekly usage.
+resets (`lasts 29m of 2h14` when at the pace so far it runs out first), and weekly usage.
 
 When a turn is refused because a limit was reached, night falls and the pill shows a clock and a ticking
 countdown to when you can resume (`1:23:45`), the session's row says `Usage limit · resumes in
@@ -323,7 +336,7 @@ keeps the last good config and logs why.
 agentimals status     # sessions the daemon knows, as JSON
 agentimals statusline # status line wrapper set up by install: forwards usage limits
 agentimals toggle     # expand/collapse the panel; bind to a global shortcut
-agentimals jump       # focus the session that most needs you; bind to a global shortcut
+agentimals jump       # focus the session that most needs you, again for the next; bind to a global shortcut
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)

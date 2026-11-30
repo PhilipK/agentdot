@@ -57,8 +57,10 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
         critter: Some(critter(species_of(project), Accessory::Plain)),
         edits: None,
         feature: None,
+        wrote: Vec::new(),
         branch: None,
         left: None,
+        shares: None,
         titles: Default::default(),
     }
 }
@@ -556,31 +558,41 @@ fn states(critters: bool) {
     let mut limited = base(Status::Error, "Usage limit reached", true);
     limited.limited = true;
     let cases: Vec<(&str, &str, Session, f32)> = vec![
-        ("working", if critters { "the badge says on what" } else { "turn running" }, working, 0.30),
+        ("working", if critters { "the sign says on what" } else { "turn running" }, working, 0.30),
         ("subagents", if critters { "its young, up to three" } else { "in orbit, up to three" }, agents, 0.30),
         ("your move", "turn finished", base(Status::Done, "Done", false), 0.0),
         ("question", "waits for your answer", base(Status::NeedsInput, "Allow?", false), 0.22),
         ("failed", "API error", base(Status::Error, "Failed", false), 0.22),
         ("idle", "nothing to do", base(Status::Idle, "Ready", false), 0.0),
         ("compacting", "making room in its context", compacting, 0.35),
-        ("task list 2/5", "two of five done", tasked, 0.30),
+        ("task list 2/5", if critters { "the rim fills as it goes" } else { "two of five done" }, tasked, 0.30),
         ("auto mode denied", "a tool call was refused", denied, 0.30),
         ("quiet 12m", "maybe stuck", quiet, 0.30),
         ("limit reached", "counts down to its return", limited, 0.30),
     ];
-    // Only dots carry the task bar and the denial badge.
-    let cases: Vec<_> =
-        cases.into_iter().filter(|c| !critters || !["task list 2/5", "auto mode denied"].contains(&c.0)).collect();
+    // Only dots carry the denial badge.
+    let mut cases: Vec<_> = cases
+        .into_iter()
+        .filter(|c| !critters || c.0 != "auto mode denied")
+        .map(|(caption, note, s, t)| (caption, note, vec![s], t))
+        .collect();
+    if critters {
+        let mut pair = vec![base(Status::Working, "Edit · main.rs", false), base(Status::Working, "Bash · cargo test", false)];
+        for (s, id) in pair.iter_mut().zip(["m", "n"]) {
+            (s.id, s.wrote) = (id.into(), vec!["/home/me/src/api/.git".into()]);
+        }
+        cases.push(("same checkout", "two edit it at once", pair, 0.30));
+    }
     let cell_w = 150.0;
     let rows = cases.len().div_ceil(3) as f32;
     let cell_h = if critters { 92.0 } else { 80.0 };
     let (w, h) = (cell_w * 3.0 + 16.0, rows * cell_h + 12.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
-    for (i, (caption, note, s, t)) in cases.into_iter().enumerate() {
+    for (i, (caption, note, ss, t)) in cases.into_iter().enumerate() {
         let (col, rowi) = ((i % 3) as f32, (i / 3) as f32);
-        let limited = s.limited;
-        let mut st = state(vec![s], None);
+        let limited = ss.iter().any(|s| s.limited);
+        let mut st = state(ss, None);
         if limited {
             st.limits.hit = Some(Hit { until: now_ms() + HOUR + 23 * MIN + 45_500, weekly: false, at: now_ms() - 60_000 });
         }
@@ -651,7 +663,7 @@ fn badges() {
         // Nine badges: the second row of four is centered.
         let indent = if row == 1 { cell_w / 2.0 } else { 0.0 };
         let (x, y) = (8.0 + indent + (col as f32 + 0.5) * cell_w, 28.0 + row as f32 * 58.0);
-        busy::draw(&mut p, x, y, 2.6, 0.4, b);
+        busy::draw(&mut p, x, y, 2.6, 0.4, b, 1.0);
         centered(&mut p, b.name(), x, y + 29.0, 11.0, TEXT);
     }
     save_png(&scene, "badges.png");

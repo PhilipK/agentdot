@@ -25,13 +25,13 @@ climbs all the way out and waves. A question or a failed turn also shows the pro
 plays a sound.
 
 <p align="center">
-  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, quiet, limit reached, each with what it means" width="466">
+  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, task list, quiet, limit reached, two in the same checkout, each with what it means" width="466">
 </p>
 
-While it works, a badge shows what it is busy with:
+While it works, a sign shows what it is busy with:
 
 <p align="center">
-  <img src="docs/badges.png" alt="the badges of a working agentimal: thinking, reading, searching, writing, running, browsing, planning, waiting on agents, using a tool" width="516">
+  <img src="docs/badges.png" alt="the signs of a working agentimal: thinking, reading, searching, writing, running, browsing, planning, waiting on agents, using a tool" width="516">
 </p>
 
 ## One animal per repository
@@ -67,7 +67,8 @@ This is for Claude Code only, and off until you turn on "Message bubble" in the 
 
 ## Know how much of your plan is left
 
-The sky follows your 5 hour limit: the more you have used, the later in the day. When you hit the
+The sky follows your 5 hour limit: the more you have used, the later in the day. A ring marks where
+the sun would be at an even pace. When you hit the
 limit, night falls and a countdown shows when you can go on.
 
 <p align="center">
@@ -152,7 +153,7 @@ Bind these to global shortcuts ([how](docs/guide.md#platforms)):
 
 | | |
 | --- | --- |
-| `agentimals jump` | go to the session that most needs you |
+| `agentimals jump` | go to the session that most needs you, again for the next |
 | `agentimals toggle` | open or close the panel |
 | `agentimals autohide` | stay hidden until a session needs you, on or off |
 | `agentimals mute` | sounds on or off |

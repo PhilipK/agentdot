@@ -289,9 +289,15 @@ pub struct Session {
     /// Branch of the worktree it works in, kept when that is merged and cleaned up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// Checkouts it and its subagents edited files in this turn, by git directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrote: Vec<String>,
     /// Branch it works on, filled in for the panel while that shows branches.
     #[serde(skip)]
     pub branch: Option<String>,
+    /// On the copy that is drawn: what another session editing the same checkout is called.
+    #[serde(skip)]
+    pub shares: Option<String>,
     /// Set on the copy that plays its goodbye once it left the overlay.
     #[serde(skip)]
     pub left: Option<Exit>,
@@ -387,6 +393,26 @@ impl Session {
             self.feature = if repo::in_worktree(&dir) { repo::branch(&dir) } else { None };
             self.edits = Some(dir.to_string_lossy().into_owned());
         }
+    }
+
+    /// Remember the checkout a file was edited in, by the main agent or a subagent.
+    fn track_writes(&mut self, p: &Value) {
+        let Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") = s(p, "tool_name") else { return };
+        let input = &p["tool_input"];
+        let file = s(input, "file_path").or_else(|| s(input, "notebook_path")).or_else(|| s(input, "path"));
+        let Some(file) = file else { return };
+        let file = Path::new(s(p, "cwd").unwrap_or(&self.cwd)).join(file);
+        let Some(git) = file.parent().and_then(repo::checkout) else { return };
+        let git = std::fs::canonicalize(&git).unwrap_or(git).to_string_lossy().into_owned();
+        if !self.wrote.contains(&git) {
+            self.wrote.push(git);
+        }
+    }
+
+    /// Both are in the middle of a turn that edits the same checkout.
+    pub fn edits_with(&self, other: &Session) -> bool {
+        let at_it = |s: &Session| matches!(s.status, Status::Working | Status::NeedsInput) && s.left.is_none();
+        at_it(self) && at_it(other) && self.wrote.iter().any(|w| other.wrote.contains(w))
     }
 
     fn forget_work(&mut self) {
@@ -715,8 +741,10 @@ impl State {
             critter: None,
             edits: None,
             feature: None,
+            wrote: Vec::new(),
             branch: None,
             left: None,
+            shares: None,
             titles: Titles::default(),
         });
         if new_job {
@@ -777,12 +805,14 @@ impl State {
                     sess.clear_subagents();
                     sess.tasks.clear();
                     sess.denials.clear();
+                    sess.wrote.clear();
                     set(sess, Status::Idle, "Ready".into());
                 }
             }
             "UserPromptSubmit" => {
                 sess.clear_subagents();
                 sess.denials.clear();
+                sess.wrote.clear();
                 if sess.task_progress().is_some_and(|(done, total)| done == total) {
                     sess.tasks.clear();
                 }
@@ -817,6 +847,7 @@ impl State {
             "PostToolUse" | "PostToolUseFailure" => {
                 if event == "PostToolUse" {
                     sess.track_task_tool(p);
+                    sess.track_writes(p);
                 }
                 // A failed edit changed nothing, a failed command still says where.
                 if !in_subagent && (event == "PostToolUse" || matches!(s(p, "tool_name"), Some("Bash" | "bash"))) {
@@ -1207,6 +1238,43 @@ mod tests {
         ev(&mut st, "SessionStart", json!({"source": "clear", "cwd": main}), 2);
         assert_eq!(st.sessions["s1"].edits, None);
         assert_eq!(st.sessions["s1"].find_branch().as_deref(), Some("main"));
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn a_turn_remembers_the_checkouts_it_edits() {
+        let t = std::env::temp_dir().join(format!("agentimals-wrote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (main, wt) = (t.join("app"), t.join("app-task"));
+        let wt_git = main.join(".git/worktrees/task");
+        for d in [&wt_git, &wt] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
+        let git = |d: &Path| std::fs::canonicalize(d).unwrap().to_string_lossy().into_owned();
+
+        let mut st = State::default();
+        let mut tool = |event: &str, name: &str, input: Value, agent: Option<&str>| {
+            let mut p = json!({"cwd": main, "tool_name": name, "tool_input": input});
+            if let Some(a) = agent {
+                p["agent_id"] = a.into();
+            }
+            ev(&mut st, event, p, 1);
+            st.sessions["s1"].wrote.clone()
+        };
+        // Looking around, failing and writing outside of git leave no trace.
+        assert!(tool("PostToolUse", "Read", json!({"file_path": main.join("a.rs")}), None).is_empty());
+        assert!(tool("PostToolUse", "Bash", json!({"command": format!("cd {} && cargo test", wt.display())}), None).is_empty());
+        assert!(tool("PostToolUseFailure", "Edit", json!({"file_path": main.join("a.rs")}), None).is_empty());
+        assert!(tool("PostToolUse", "Write", json!({"file_path": t.join("notes.md")}), None).is_empty());
+        assert_eq!(tool("PostToolUse", "Edit", json!({"file_path": "src/a.rs"}), None), [git(&main.join(".git"))]);
+        assert_eq!(tool("PostToolUse", "Write", json!({"file_path": main.join("b.rs")}), None).len(), 1);
+        // What its subagents edit counts too.
+        assert_eq!(tool("PostToolUse", "Edit", json!({"file_path": wt.join("new/a.rs")}), Some("x")).len(), 2);
+        // The next turn starts over.
+        ev(&mut st, "UserPromptSubmit", json!({"cwd": main, "prompt": "go on"}), 2);
+        assert!(st.sessions["s1"].wrote.is_empty());
         let _ = std::fs::remove_dir_all(t);
     }
 

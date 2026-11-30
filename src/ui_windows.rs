@@ -124,8 +124,9 @@ impl Win {
     }
 
     fn update(&mut self, force: bool) {
-        let size = self.core.desired_size();
         let Monitor { work, scale, .. } = self.screen();
+        self.core.set_screen_height(Some((work.bottom - work.top) as f32 / scale));
+        let size = self.core.desired_size();
         let (w, h) = size;
         let (pw, ph) = ((w as f32 * scale).round() as i32, (h as f32 * scale).round() as i32);
         let (gx, gy) = self.core.cfg.gaps();

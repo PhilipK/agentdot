@@ -439,6 +439,9 @@ impl Mac {
     }
 
     fn update_window(&mut self, force: bool, dirty: bool) {
+        let under = self.bar.as_ref().filter(|_| self.core.bar()).map(|b| b.screen.size.height);
+        let room = under.or_else(|| Some(self.screen()?.visible.h));
+        self.core.set_screen_height(room.map(|h| h as f32));
         let size = self.core.desired_size();
         let (w, h) = size;
         let panel_at = self.panel_origin(w);

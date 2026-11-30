@@ -264,6 +264,8 @@ impl App {
             self.drop_layer();
         } else {
             self.follow_output();
+            let home = self.home_rect(&self.outputs());
+            self.core.set_screen_height(home.map(|r| r.h as f32));
             self.refresh();
         }
         self.hurry();

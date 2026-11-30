@@ -141,16 +141,17 @@ impl Pen {
     }
 }
 
-/// Draw the badge for `what` centered on (`x`, `y`), `k` px to a unit, at time `t` in seconds.
-pub fn draw(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, what: Busy) {
+/// Draw the badge for `what` centered on (`x`, `y`), `k` px to a unit, at time `t` in seconds. Who it
+/// is about is to its left with a `side` of -1, or to its right with 1.
+pub fn draw(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, what: Busy, side: f32) {
     let pen = Pen { x, y, k };
     let (bg, c) = (p.pal.background, p.pal.working);
     if !matches!(what, Busy::Think | Busy::Quiet) {
         pen.dot(p, 0.0, 0.0, 5.0, bg);
     }
     match what {
-        Busy::Think => think(p, &pen, t, 1.0, c),
-        Busy::Quiet => think(p, &pen, t, 0.3, c.a(0.5)),
+        Busy::Think => think(p, &pen, t, 1.0, c, side),
+        Busy::Quiet => think(p, &pen, t, 0.3, c.a(0.5), side),
         Busy::Read => read(p, &pen, t, c),
         Busy::Search => search(p, &pen, t, c),
         Busy::Write => write(p, &pen, t, c),
@@ -164,9 +165,9 @@ pub fn draw(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, what: Busy) {
 }
 
 /// A thought bubble, its three dots going up in a wave.
-fn think(p: &mut Painter, pen: &Pen, t: f32, speed: f32, c: Rgba) {
+fn think(p: &mut Painter, pen: &Pen, t: f32, speed: f32, c: Rgba, side: f32) {
     let bg = p.pal.background;
-    let puffs = [(-1.9, 0.3, 2.3), (1.9, 0.3, 2.3), (0.0, -0.8, 2.7), (0.0, 1.1, 2.2), (3.5, 3.4, 0.8)];
+    let puffs = [(-1.9, 0.3, 2.3), (1.9, 0.3, 2.3), (0.0, -0.8, 2.7), (0.0, 1.1, 2.2), (3.5 * side, 3.4, 0.8)];
     for &(u, v, r) in &puffs {
         pen.dot(p, u, v, r + 0.7, c.a(0.55));
     }
