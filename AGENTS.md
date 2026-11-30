@@ -1,35 +1,35 @@
 # Agent instructions
 
-## Always work in a git worktree
+Do only what you were asked. Commit, merge or push only when the user asks for it; asked to install
+or run agentimals, change nothing.
 
-Several agents may work on this repo at the same time. Never edit files in the main checkout
-directly; it belongs to `main` and is shared. The main checkout is the first entry of
-`git worktree list`; below it is called `<main>`.
+## Worktrees
 
-Before making any change, create your own worktree as a sibling directory on a new branch:
+Several agents work on this repo at once, and they share the main checkout (the first entry of
+`git worktree list`). Never edit in it; make every change in a worktree of your own beside it:
 
 ```sh
 git -C <main> worktree add ../agentimals-<task> -b <task>
-cd ../agentimals-<task>
 ```
 
-Use a short kebab-case `<task>` name (for example `agentimals-mute-shortcut`). Do all edits, builds and tests inside that worktree. Check `git worktree list` first so you don't reuse a name another agent is using.
-
-When the work is done and verified:
-
-1. Commit on your branch.
-2. Rebase onto the latest main: `git fetch && git rebase main` (resolve conflicts in your worktree, not in main).
-3. Merge into main and push from the main checkout:
-   ```sh
-   git -C <main> merge --ff-only <task>
-   git -C <main> push
-   ```
-   If the fast forward fails because main moved, rebase again and retry.
-4. Clean up: `git worktree remove ../agentimals-<task>` and `git branch -d <task>`.
-
-Never resolve another agent's merge conflicts or uncommitted changes in the main checkout. If main is dirty or mid merge, leave it alone and tell the user.
+* If the main checkout is dirty or mid merge, that is another agent's work: leave it and tell the user.
+* Never `git stash`: all worktrees share one stash, so a pop can take another agent's changes.
+* Never `git reset --soft main` to squash: main may have moved, and that reverts what others did.
+* When asked to merge, rebase onto main in your worktree, then merge with `--ff-only`. Remove the
+  worktree and branch afterwards.
 
 ## Checks
 
-CI runs `cargo clippy --all-targets -- -D warnings` and `cargo test` on Linux, Windows and
-macOS. Run both before committing.
+CI runs `cargo clippy --all-targets -- -D warnings` and `cargo test` on Linux, Windows and macOS, so
+check code behind `#[cfg]` for the other two as well:
+
+```sh
+cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings
+```
+
+## Docs
+
+* The images in `docs/` are drawn by the overlay code. After changing how it looks, regenerate them with
+  `cargo run --release --example screenshots`, and commit only the ones that should change.
+* The README explains through its images; details go in `docs/guide.md`.
