@@ -1104,12 +1104,16 @@ impl Core {
 
     fn changed(&mut self) {
         self.dirty = true;
-        if self.expanded && self.watch_config {
+        // Demo cores (tests, screenshots) keep their made up sessions out of the real state.
+        if !self.watch_config {
+            return;
+        }
+        if self.expanded {
             self.find_branches();
         }
         save_state(&self.state);
         // Write critters down for when their sessions are resumed.
-        if self.cfg.critters && self.watch_config {
+        if self.cfg.critters {
             let now = ipc::now_ms();
             let State { sessions, book, .. } = &mut self.state;
             if sessions.values().fold(false, |acc, s| book.keep(&s.id, s.pet, now) | acc) {
@@ -2468,6 +2472,10 @@ fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
 }
 
 fn state_path() -> std::path::PathBuf {
+    // Not the running overlay's own when testing.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("agentimals-overlay-test-{}.json", std::process::id()));
+    }
     ipc::runtime_dir().join("agentimals-state.json")
 }
 
@@ -2566,6 +2574,15 @@ mod tests {
         let mut core = bar_core(n);
         core.set_bar(false);
         core
+    }
+
+    #[test]
+    fn made_up_sessions_stay_out_of_the_state_file() {
+        // Tests share the path, so any demo core that saves fails this, not only the one here.
+        let mut core = pill_core(2);
+        core.changed();
+        assert!(core.needs_draw());
+        assert!(!state_path().exists());
     }
 
     #[test]
