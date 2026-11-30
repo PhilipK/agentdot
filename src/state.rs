@@ -875,11 +875,9 @@ impl State {
             }
             // Copilot CLI sends Notification fields in camelCase (notificationType).
             "Notification" => match s(p, "notification_type").or_else(|| s(p, "notificationType")).unwrap_or("") {
-                "permission_prompt" => {
-                    if sess.status != Status::NeedsInput {
-                        let m = s(p, "message").map(|m| one_line(m, 80)).unwrap_or_default();
-                        set(sess, Status::NeedsInput, m);
-                    }
+                "permission_prompt" if sess.status != Status::NeedsInput => {
+                    let m = s(p, "message").map(|m| one_line(m, 80)).unwrap_or_default();
+                    set(sess, Status::NeedsInput, m);
                 }
                 "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => {
                     let m = s(p, "message")
@@ -888,11 +886,9 @@ impl State {
                     set(sess, Status::NeedsInput, m);
                 }
                 // Copilot CLI says agent_idle.
-                "idle_prompt" | "agent_idle" => {
-                    // Claude is waiting on the prompt. Fixes up missed Stop (interrupts).
-                    if sess.status == Status::Working && sess.running_subagents() == 0 {
-                        set(sess, Status::Done, "Waiting for you".into());
-                    }
+                // Claude is waiting on the prompt. Fixes up missed Stop (interrupts).
+                "idle_prompt" | "agent_idle" if sess.status == Status::Working && sess.running_subagents() == 0 => {
+                    set(sess, Status::Done, "Waiting for you".into());
                 }
                 _ => {}
             },
@@ -965,12 +961,10 @@ impl State {
                     }
                 }
             }
-            "ErrorOccurred" => {
-                // Copilot CLI: only errors it cannot retry past end the turn.
-                if p.get("recoverable").and_then(Value::as_bool) == Some(false) && !in_subagent {
-                    let err = p.pointer("/error/message").and_then(Value::as_str).unwrap_or("error");
-                    set(sess, Status::Error, format!("Failed · {}", one_line(err, 70)));
-                }
+            // Copilot CLI: only errors it cannot retry past end the turn.
+            "ErrorOccurred" if p.get("recoverable").and_then(Value::as_bool) == Some(false) && !in_subagent => {
+                let err = p.pointer("/error/message").and_then(Value::as_str).unwrap_or("error");
+                set(sess, Status::Error, format!("Failed · {}", one_line(err, 70)));
             }
             _ => {}
         }
