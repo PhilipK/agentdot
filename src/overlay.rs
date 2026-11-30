@@ -771,7 +771,7 @@ impl Core {
     pub fn handle(&mut self, req: Request, conn: Conn) {
         match req {
             Request::Hook(hook) => {
-                let id = hook.payload.get("session_id").and_then(|v| v.as_str()).map(str::to_string);
+                let id = crate::state::session_id(&hook.payload).map(str::to_string);
                 let alert = self.parting(|core| core.state.apply(*hook));
                 // Critters first: the alert is in the session's voice.
                 self.adopt(false);
