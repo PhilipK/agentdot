@@ -665,12 +665,17 @@ fn describe_permission(payload: &Value) -> String {
     }
 }
 
+/// Copilot CLI's Notification payload names the session `sessionId`, the other hooks `session_id`.
+pub fn session_id(p: &Value) -> Option<&str> {
+    s(p, "session_id").or_else(|| s(p, "sessionId"))
+}
+
 impl State {
     /// Apply one hook event. Returns an alert when a session newly needs the user.
     pub fn apply(&mut self, msg: HookMsg) -> Option<Alert> {
         let p = &msg.payload;
         let event = s(p, "hook_event_name")?.to_string();
-        let id = s(p, "session_id")?.to_string();
+        let id = session_id(p)?.to_string();
         let now = msg.ts;
 
         if event == "SessionEnd" {
@@ -1644,6 +1649,17 @@ mod tests {
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 10);
         ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11);
         assert_eq!(st.sessions["s1"].status, Status::Done);
+    }
+
+    #[test]
+    fn copilot_notification_without_snake_case_session_id() {
+        let mut st = State::default();
+        ev(&mut st, "SessionStart", json!({"source": "new"}), 1);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "run it"}), 2);
+        let p = json!({"hook_event_name": "Notification", "sessionId": "s1", "cwd": "/home/x/proj",
+            "notification_type": "permission_prompt", "message": "Run command: ls", "title": "Permission needed"});
+        let a = st.apply(msg(p, 3));
+        assert_eq!((a, st.sessions["s1"].status), (Some(Alert::NeedsInput), Status::NeedsInput));
     }
 
     #[test]
