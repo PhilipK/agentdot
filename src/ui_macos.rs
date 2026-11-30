@@ -491,14 +491,16 @@ impl Mac {
         }
     }
 
-    /// Follow a held left button: drag the pill along, and drop it if the release went missing.
+    /// Follow a held left button: drag the pill along, and finish the press if the release went
+    /// missing. The button can be up before its event is handled, when a tick comes first, so
+    /// this ends a plain press as the click it is rather than dropping it.
     fn poll_drag(&mut self) {
         if !self.core.pressed() {
             return;
         }
         let held: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
         if held & 1 == 0 {
-            self.core.release_drag();
+            self.core.release();
             return;
         }
         self.drag();
