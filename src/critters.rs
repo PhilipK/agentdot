@@ -692,6 +692,29 @@ fn draw_egg(p: &mut Painter, cx: f32, cy: f32, r: f32, age: f32) {
 /// Draw session `i`'s critter around (`cx`, `cy`) with body radius `r`, in its status color `c`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
+    draw_art(p, cx, cy, r, i, s, c, now, t, scene);
+    if s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
+        draw_busy(p, cx - r * 0.78, cy - r * 0.78, t, s);
+    }
+}
+
+/// A small spinner in the corner of a working critter, so it reads at a glance whatever the art.
+/// Slower while waiting on background agents, dim and slow once the session has gone quiet.
+fn draw_busy(p: &mut Painter, x: f32, y: f32, t: f32, s: &Session) {
+    let c = p.pal.working;
+    let (c, speed) = match () {
+        _ if s.compacting.is_some() => (c, 2.0),
+        _ if s.quiet_since.is_some() => (c.a(0.5), 0.3),
+        _ if s.awaiting_background() => (c, 0.6),
+        _ => (c, 1.0),
+    };
+    p.circle(x, y, 5.0, p.pal.background);
+    p.ring(x, y, 3.2, 1.5, c.a(0.25));
+    p.arc(x, y, 3.2, t * TAU * 0.8 * speed, 2.0, 1.5, c);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_art(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
     match scene.art {
         Art::Classic => {}
         Art::Burrow => return crate::burrow::draw(p, cx, cy, r, i, s, now, t, scene),
