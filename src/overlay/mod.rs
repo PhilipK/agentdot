@@ -2,6 +2,8 @@
 //! (Wayland, Win32, AppKit) owns the window, feeds pointer and IPC events in, asks for the
 //! desired logical size, and presents what `render` paints.
 
+mod casting;
+mod children;
 mod frame;
 mod icons;
 mod lineup;
@@ -23,14 +25,14 @@ pub use style::PANEL_W;
 use crate::agents::{self, HookMsg};
 use crate::art;
 use crate::autohide;
-use crate::cast::{self, Accessory, Animal, Critter};
 use crate::clock::Clock;
 use crate::config::{Config, config_mtime};
 use crate::ipc::{self, Conn, Request};
 use crate::render::Fonts;
-use crate::repo::Repo;
 use crate::session::{Alert, Session, State};
 use crate::store::{autohide_path, load_state, mute_path, save_state};
+use children::Children;
+use messages::Mailbox;
 use morph::Morph;
 use pointer::{Aim, Press};
 use std::collections::HashMap;
@@ -74,14 +76,8 @@ pub struct Core {
     screen_h: Option<f32>,
     /// When the last frame was drawn.
     drawn: Option<Instant>,
-    /// The settings window started from the cog, so a second click does not open another.
-    settings: Option<std::process::Child>,
-    /// The message window, while open.
-    message: Option<std::process::Child>,
-    /// Messages from the box, handed to each session's next Stop hook.
-    queued: HashMap<String, Vec<String>>,
-    /// The session and key of the message box opened last; a message must bring both.
-    message_key: Option<(String, String)>,
+    children: Children,
+    mail: Mailbox,
     /// macOS menu bar mode: the collapsed dots live in a status item strip (`render_strip`),
     /// the backend window only carries the panel.
     bar: bool,
@@ -150,10 +146,8 @@ impl Core {
             jumped: None,
             screen_h: None,
             drawn: None,
-            settings: None,
-            message: None,
-            queued: HashMap::new(),
-            message_key: None,
+            children: Children::default(),
+            mail: Mailbox::default(),
             bar: false,
             hover_strip: false,
             live: false,
@@ -196,23 +190,6 @@ impl Core {
         self.bar
     }
 
-    /// The voice of a session's critter, unless voices are off.
-    fn voice_of(&self, id: Option<&str>) -> Option<Animal> {
-        let critter = self.state.sessions.get(id?)?.critter.as_ref()?;
-        self.cfg.voice(critter.animal)
-    }
-
-    /// Sound an alert about the session `id`, or about none in particular.
-    fn on_alert(&self, alert: Alert, id: Option<&str>) {
-        let on = match alert {
-            Alert::NeedsInput | Alert::Failed => self.cfg.sound_needs_input,
-            Alert::Done => self.cfg.sound_done,
-        };
-        if on && !self.muted {
-            crate::sound::play(alert, self.voice_of(id), self.cfg.volume);
-        }
-    }
-
     /// Take a hook event in. A Stop hook that asks gets the session's messages in the same step:
     /// asking separately could be answered before the event, and a turn that goes on would look
     /// done.
@@ -220,7 +197,7 @@ impl Core {
         let id = agents::session_id(&msg.payload).map(str::to_string);
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
         let mut alert = self.parting(|core| core.state.apply(agents::parse(&msg)?));
-        let msgs = takes.then(|| id.as_deref().map(|id| self.take_queued(id)).unwrap_or_default());
+        let msgs = takes.then(|| id.as_deref().map(|id| self.mail.take(id)).unwrap_or_default());
         if let (Some(id), Some(_)) = (&id, msgs.as_ref().filter(|m| !m.is_empty())) {
             self.carry_on(id);
             alert = alert.filter(|a| *a != Alert::Done);
@@ -295,57 +272,12 @@ impl Core {
             Err(e) => eprintln!("agentimals: bad config, keeping the last good one: {e}"),
         }
         if !self.cfg.messages {
-            self.queued.clear();
+            self.mail.clear();
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
         self.adopt(true);
         self.changed();
-    }
-
-    /// Give sessions without one their critter: the animal of their repository, and an accessory no
-    /// other session of that animal wears. With `all`, check the others against the config too, in
-    /// case their repository's animal changed.
-    fn adopt(&mut self, all: bool) {
-        if !self.cfg.critters {
-            return;
-        }
-        let todo: Vec<String> = self
-            .state
-            .ordered()
-            .into_iter()
-            .filter(|s| all || s.critter.is_none())
-            .map(|s| s.id.clone())
-            .collect();
-        let before = self.state.book.clone();
-        for id in todo {
-            let State { sessions, book, .. } = &mut self.state;
-            let others: Vec<Critter> =
-                sessions.values().filter(|o| o.id != id).filter_map(|o| o.critter.clone()).collect();
-            let Some(sess) = sessions.get_mut(&id) else { continue };
-            // Where it started counts, not where it went since.
-            let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
-            let repo = Repo::of(std::path::Path::new(dir));
-            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &a)| a);
-            let running: Vec<Animal> = others.iter().map(|o| o.animal).collect();
-            let animal =
-                picked.unwrap_or_else(|| book.animal_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
-            if sess.critter.as_ref().is_some_and(|c| c.animal == animal && !animal.banned().contains(&c.accessory)) {
-                continue;
-            }
-            let like: Vec<&Critter> = others.iter().filter(|o| o.animal == animal).collect();
-            let mut worn: Vec<Accessory> = like.iter().map(|o| o.accessory).collect();
-            // One that came alone looks plain, whatever it has to wear.
-            if like.iter().any(|o| o.alone) {
-                worn.push(Accessory::Plain);
-            }
-            // By id alone, so a resumed session usually finds its own again.
-            let accessory = Accessory::pick(&worn, cast::seed(&id), animal.banned());
-            sess.critter = Some(Critter { repo: repo.key, animal, accessory, alone: like.is_empty() });
-        }
-        if self.live && self.state.book != before {
-            self.state.book.save();
-        }
     }
 
     /// Look up which branch each session is on, for the panel.
@@ -433,13 +365,7 @@ impl Core {
                 | self.state.check_limits(ms)
                 | self.state.check_quiet(ms, quiet_after)
                 | self.state.check_titles();
-            // Reap closed settings and message windows.
-            if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
-                self.settings = None;
-            }
-            if self.message.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
-                self.message = None;
-            }
+            self.children.reap();
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
             self.drop_unsent();

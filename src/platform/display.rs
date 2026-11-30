@@ -26,6 +26,7 @@ pub fn nearest(rects: &[Rect], point: (f64, f64)) -> Option<usize> {
         .or_else(|| (0..rects.len()).min_by(|&a, &b| away(&rects[a]).total_cmp(&away(&rects[b]))))
 }
 
+#[cfg(any(target_os = "linux", test))]
 /// Gaps from `home`'s top left that put a window of `size` where `corner` and `gaps` place it on
 /// `target`. Negative or past `home`'s edges when the displays sit apart.
 pub fn across(home: Rect, target: Rect, corner: Corner, gaps: (i32, i32), size: (f64, f64)) -> (i32, i32) {
@@ -33,6 +34,7 @@ pub fn across(home: Rect, target: Rect, corner: Corner, gaps: (i32, i32), size: 
     ((target.x + x - home.x).round() as i32, (target.y + y - home.y).round() as i32)
 }
 
+#[cfg(any(target_os = "macos", test))]
 /// Top left, in AppKit's y up points, of a window of `size` placed by `corner` and `gaps` in the
 /// `visible` frame of a screen.
 pub fn top_left_y_up(visible: Rect, corner: Corner, gaps: (i32, i32), size: (f64, f64)) -> (f64, f64) {
@@ -40,6 +42,7 @@ pub fn top_left_y_up(visible: Rect, corner: Corner, gaps: (i32, i32), size: (f64
     (visible.x + x, visible.y + visible.h - y)
 }
 
+#[cfg(any(target_os = "macos", test))]
 /// A y up point measured y down from the top left of `visible`.
 pub fn from_top_left_y_up(visible: Rect, point: (f64, f64)) -> (f64, f64) {
     (point.0 - visible.x, visible.y + visible.h - point.1)

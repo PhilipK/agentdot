@@ -132,7 +132,7 @@ fn is_ours_statusline(v: &Value) -> bool {
 /// limits), keeping the original to run after it. Other fields like `padding` stay.
 fn wrap_statusline(settings: &mut Value, ours: &str) -> Result<(), String> {
     let obj = settings.as_object_mut().ok_or("settings.json is not an object")?;
-    let saved = crate::limits::wrapped_path();
+    let saved = crate::statusline::wrapped_path();
     let current = obj.get("statusLine").cloned();
     let mut line = match current {
         Some(v) if is_ours_statusline(&v) => v,
@@ -160,7 +160,7 @@ fn unwrap_statusline(settings: &mut Value) -> bool {
     if !obj.get("statusLine").is_some_and(is_ours_statusline) {
         return false;
     }
-    let saved = crate::limits::wrapped_path();
+    let saved = crate::statusline::wrapped_path();
     match std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         Some(orig) => obj.insert("statusLine".into(), orig),
         None => obj.remove("statusLine"),
@@ -268,7 +268,7 @@ pub fn uninstall() -> Result<(), String> {
     let unwrapped = unwrap_statusline(&mut settings);
     write_settings(&settings_path(), &settings)?;
     if unwrapped {
-        let _ = std::fs::remove_file(crate::limits::wrapped_path());
+        let _ = std::fs::remove_file(crate::statusline::wrapped_path());
     }
     uninstall_copilot();
     autostart::uninstall();

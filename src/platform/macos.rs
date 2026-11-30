@@ -8,7 +8,7 @@
 //! is off screen (a fullscreen app, or an auto hidden menu bar) the item's window is occluded,
 //! and the window goes back to being the corner pill.
 
-use crate::display::{self, Rect};
+use super::display::{self, Rect};
 use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core};
 use core_graphics::base::{kCGBitmapByteOrder32Little, kCGImageAlphaPremultipliedFirst, kCGRenderingIntentDefault};

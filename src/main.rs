@@ -25,7 +25,7 @@ fn main() {
             Ok(())
         }
         "statusline" => {
-            agentimals::limits::run_statusline();
+            agentimals::statusline::run();
             Ok(())
         }
         "daemon" => agentimals::run_daemon(),

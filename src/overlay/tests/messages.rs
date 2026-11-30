@@ -8,7 +8,7 @@ fn event(id: &str, name: &str, takes_messages: bool) -> HookMsg {
 /// Open the message box for `id` (a demo core starts no window) and return its key.
 fn boxed(core: &mut Core, id: &str) -> String {
     core.open_message(id);
-    core.message_key.as_ref().unwrap().1.clone()
+    core.mail.key().to_string()
 }
 
 #[test]
@@ -29,11 +29,11 @@ fn messages_wait_for_the_turn_to_end() {
     core.state.sessions.get_mut("s2").unwrap().origin.agent = Agent::Copilot;
     let key = boxed(&mut core, "s2");
     assert!(!core.send("s2", "hello".into(), &key).0);
-    assert_eq!(core.take_queued("s1"), Vec::<String>::new());
-    assert_eq!(core.take_queued("s2"), Vec::<String>::new());
+    assert_eq!(core.mail.take("s1"), Vec::<String>::new());
+    assert_eq!(core.mail.take("s2"), Vec::<String>::new());
     // The Stop hook takes them once.
-    assert_eq!(core.take_queued("s0"), vec!["also update the docs".to_string(), "then commit".to_string()]);
-    assert!(core.take_queued("s0").is_empty());
+    assert_eq!(core.mail.take("s0"), vec!["also update the docs".to_string(), "then commit".to_string()]);
+    assert!(core.mail.take("s0").is_empty());
 }
 
 #[test]
@@ -54,8 +54,8 @@ fn only_the_box_the_daemon_opened_can_send() {
     // The right one works once.
     assert!(core.send("s0", "hi".into(), &newer).0);
     assert_eq!(core.send("s0", "again".into(), &newer), refused);
-    assert_eq!(core.take_queued("s0"), vec!["hi".to_string()]);
-    assert!(core.take_queued("s1").is_empty());
+    assert_eq!(core.mail.take("s0"), vec!["hi".to_string()]);
+    assert!(core.mail.take("s1").is_empty());
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn messages_are_off_by_default() {
     assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session("s0".into())));
     let key = boxed(&mut core, "s0");
     assert_eq!(core.send("s0", "hello".into(), &key), (false, "messages are off"));
-    assert!(core.take_queued("s0").is_empty());
+    assert!(core.mail.take("s0").is_empty());
     assert!(!core.state.sessions["s0"].seen);
 }
 
@@ -80,7 +80,7 @@ fn a_session_at_a_prompt_gets_it_once_the_turn_ends() {
     // Nothing is typed, so the prompt cannot be answered by it; the Stop hook hands it over.
     let key = boxed(&mut core, "s0");
     assert!(core.send("s0", "no, use the other one".into(), &key).0);
-    assert_eq!(core.take_queued("s0"), vec!["no, use the other one".to_string()]);
+    assert_eq!(core.mail.take("s0"), vec!["no, use the other one".to_string()]);
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn a_turn_with_messages_waiting_is_not_done() {
 
 #[test]
 fn a_message_whose_turn_never_ends_well_is_dropped() {
-    let unsent = |core: &Core| core.queued.is_empty() && core.flash.map(|f| f.1) == Some("message not sent");
+    let unsent = |core: &Core| core.mail.waiting() == 0 && core.flash.map(|f| f.1) == Some("message not sent");
     let waiting = || {
         let mut core = pill_core(2);
         core.cfg.messages = true;
@@ -129,7 +129,7 @@ fn a_message_whose_turn_never_ends_well_is_dropped() {
     core.hook(event("s0", "PreToolUse", false));
     core.hook(event("s0", "PermissionRequest", false));
     core.hook(event("s1", "Stop", true));
-    assert_eq!(core.queued["s0"].len(), 1);
+    assert_eq!(core.mail.waiting(), 1);
     // The turn failed, or ended with nobody asking for it.
     for e in ["StopFailure", "Stop", "SessionEnd"] {
         let mut core = waiting();
@@ -172,7 +172,6 @@ fn the_bubble_on_a_row_writes_that_session_a_message() {
     let (bx, by) = placed(&core)[0].bubble;
     core.pointer_enter(bx as f64, by as f64);
     core.click(Button::Left);
-    assert!(core.message.is_none());
     // The panel folds away so it does not cover the box.
     assert!(!core.expanded);
     assert!(!core.state.sessions["s0"].seen);

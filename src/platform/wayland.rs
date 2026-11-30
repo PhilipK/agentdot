@@ -2,7 +2,7 @@
 //! fullscreen windows.
 
 use crate::config::Corner;
-use crate::display::{self, Rect};
+use super::display::{self, Rect};
 use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core, PANEL_W};
 

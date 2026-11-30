@@ -251,7 +251,7 @@ impl Core {
             Some(Target::Message(id)) => id,
             Some(Target::Settings) => {
                 if button == Button::Left {
-                    self.open_settings();
+                    self.children.open_settings();
                 }
                 return;
             }

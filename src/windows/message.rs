@@ -2,11 +2,10 @@
 //! it to the daemon, which keeps it for the session's Stop hook; Esc closes the window.
 
 use crate::ipc::{self, Request};
+use super::canvas::Canvas;
 use crate::render::{Fonts, Painter, Palette};
+use crate::text::message_line;
 use std::io::BufRead;
-use std::num::NonZeroU32;
-use std::rc::Rc;
-use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -68,7 +67,7 @@ fn popup_origin(at: (i32, i32), size: (i32, i32), gap: i32, work: (i32, i32, i32
 /// Hand `text` for `session` to the daemon with the box's `key`; the daemon keeps it for the
 /// session's Stop hook. Ok holds what to tell the user.
 fn send(session: &str, text: &str, key: &str) -> Result<String, String> {
-    let text = one_line(text);
+    let text = message_line(text);
     if text.is_empty() {
         return Err("nothing to send".into());
     }
@@ -90,13 +89,6 @@ fn key_from_stdin() -> Option<String> {
     let mut line = String::new();
     stdin.lock().read_line(&mut line).ok()?;
     Some(line.trim().to_string()).filter(|k| !k.is_empty())
-}
-
-/// A message is one line, so line breaks and tabs become spaces. Other control characters go.
-pub(crate) fn one_line(text: &str) -> String {
-    let joined: Vec<&str> = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
-    let joined = joined.join(" ").replace('\t', " ");
-    joined.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// The folder name of the session's working directory, as the panel shows it.
@@ -165,11 +157,6 @@ pub fn paint(p: &mut Painter, project: Option<&str>, text: &str, error: Option<&
     };
 }
 
-struct Open {
-    window: Rc<Window>,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-}
-
 struct App {
     session: String,
     project: Option<String>,
@@ -182,7 +169,7 @@ struct App {
     mods: ModifiersState,
     /// Had the keyboard focus at least once.
     focused: bool,
-    open: Option<Open>,
+    open: Option<Canvas>,
     failed: Option<String>,
 }
 
@@ -216,24 +203,20 @@ impl App {
             .with_title(title)
             .with_inner_size(LogicalSize::new(W as f64, H as f64))
             .with_resizable(false);
-        #[cfg(target_os = "linux")]
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "agentimals", "agentimals");
         // A bare box that pops up at the bubble, above everything, shown once it is in place.
         let attrs = if POPUP {
             attrs.with_decorations(false).with_window_level(WindowLevel::AlwaysOnTop).with_visible(false)
         } else {
             attrs
         };
-        let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
-        let ctx = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
-        let surface = softbuffer::Surface::new(&ctx, window.clone()).map_err(|e| e.to_string())?;
+        let canvas = Canvas::open(el, attrs)?;
         if POPUP {
             #[cfg(windows)]
-            place_at_pointer(&window);
-            window.set_visible(true);
+            place_at_pointer(&canvas.window);
+            canvas.window.set_visible(true);
         }
-        window.focus_window();
-        self.open = Some(Open { window, surface });
+        canvas.window.focus_window();
+        self.open = Some(canvas);
         Ok(())
     }
 
@@ -244,26 +227,10 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let Some(o) = &mut self.open else { return };
-        let size = o.window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
-        if o.surface.resize(w, h).is_err() {
-            return;
-        }
-        let Some(mut pix) = Pixmap::new(size.width, size.height) else { return };
-        let scale = o.window.scale_factor() as f32;
-        let lw = size.width as f32 / scale;
-        let pal = self.pal;
-        let lh = size.height as f32 / scale;
-        let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal };
-        paint(&mut p, self.project.as_deref(), &self.text, self.error.as_deref(), lw, lh);
-
-        let Ok(mut buf) = o.surface.buffer_mut() else { return };
-        // The background is opaque, so premultiplied RGBA is plain RGB here; softbuffer takes 0RGB.
-        for (d, s) in buf.iter_mut().zip(pix.data().as_chunks::<4>().0) {
-            *d = (s[0] as u32) << 16 | (s[1] as u32) << 8 | s[2] as u32;
-        }
-        let _ = buf.present();
+        let Some(canvas) = &mut self.open else { return };
+        canvas.paint(&mut self.fonts, self.pal, |p, w, h| {
+            paint(p, self.project.as_deref(), &self.text, self.error.as_deref(), w, h);
+        });
     }
 
     fn push(&mut self, s: &str) {
@@ -325,7 +292,7 @@ impl ApplicationHandler for App {
                     }
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("v") => {
                         if let Some(clip) = clipboard() {
-                            self.push(&one_line(&clip));
+                            self.push(&message_line(&clip));
                         }
                     }
                     _ if ctrl => {}
@@ -399,13 +366,6 @@ mod tests {
         assert_eq!(popup_origin((100, 100), (440, 112), 16, work).0, 0);
         // On a display to the right of the primary.
         assert_eq!(popup_origin((2600, 50), (440, 112), 16, (2560, 0, 5120, 1400)), (2560, 66));
-    }
-
-    #[test]
-    fn line_breaks_become_spaces() {
-        assert_eq!(one_line("fix the tests\r\n  then commit\n\n"), "fix the tests then commit");
-        assert_eq!(one_line("  \n "), "");
-        assert_eq!(one_line("a\tb\u{1b}[A\u{3}c"), "a b[Ac");
     }
 
     #[test]

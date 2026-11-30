@@ -1,41 +1,40 @@
+//! Every Claude Code and Copilot CLI session as an animal in a screen corner.
+//!
+//! A hook payload comes in over `ipc`; `agents` makes an event of it, `session` knows what that means,
+//! `overlay` decides what to show and `art` draws it, as who `cast` says it is, in the window that
+//! `platform` provides. Each of these knows only those before it: `session` sees no JSON, `art` no
+//! layout, and `cast` neither.
+
 pub mod agents;
 pub mod art;
-pub mod autohide;
+mod autohide;
 pub mod cast;
-pub mod clock;
+mod clock;
 pub mod config;
-pub mod display;
-pub mod focus;
+mod focus;
 pub mod install;
 pub mod ipc;
 pub mod limits;
-pub mod message_window;
-pub mod migrate;
+mod migrate;
 pub mod overlay;
+mod platform;
 mod private;
-pub mod proc;
+mod proc;
 pub mod render;
-pub mod repo;
+mod repo;
 pub mod session;
-pub mod settings;
-mod settings_window;
 mod shell;
-pub mod sound;
+mod sound;
+pub mod statusline;
 mod store;
 mod text;
 pub mod transcript;
-
-#[cfg(target_os = "linux")]
-mod ui_wayland;
-#[cfg(target_os = "macos")]
-mod ui_macos;
-#[cfg(windows)]
-mod ui_windows;
+pub mod windows;
 
 /// Open the settings window (`agentimals settings`).
 pub fn run_settings() -> Result<(), String> {
     migrate::run();
-    settings_window::run()
+    windows::settings::run()
 }
 
 /// The message box for a session, started by the daemon when its speech bubble is clicked. It
@@ -44,18 +43,11 @@ pub fn run_message(session: &str) -> Result<(), String> {
     if !config::try_load()?.messages {
         return Err("messages are off: turn on \"Message bubble\" in the settings, or set \"messages\": true in config.json".into());
     }
-    message_window::run(session)
+    windows::message::run(session)
 }
 
-/// Run the overlay on this platform's backend.
+/// Run the overlay.
 pub fn run_daemon() -> Result<(), String> {
     migrate::run();
-    #[cfg(target_os = "linux")]
-    return ui_wayland::run();
-    #[cfg(target_os = "macos")]
-    return ui_macos::run();
-    #[cfg(windows)]
-    return ui_windows::run();
-    #[allow(unreachable_code)]
-    Err("no overlay backend for this platform".into())
+    platform::run()
 }

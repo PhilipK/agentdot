@@ -1,9 +1,8 @@
-//! Messages to sessions, and the windows the overlay opens.
+//! Messages to sessions, from the box the overlay opens to the Stop hook that hands them over.
 
 use super::Core;
-use crate::focus;
-use crate::ipc;
 use crate::session::{Agent, Busy, Session, Status};
+use std::collections::HashMap;
 
 /// A session can be written a message: a Claude Code session in the middle of a turn, whose
 /// Stop hook hands the message over when the turn ends. Nothing is ever typed anywhere.
@@ -12,7 +11,7 @@ pub(super) fn can_message(s: &Session) -> bool {
 }
 
 /// A key nobody can guess, for one message window.
-pub(super) fn fresh_key() -> String {
+fn fresh_key() -> String {
     use std::hash::{BuildHasher, Hasher};
     // Each RandomState is seeded from the system's randomness.
     let part = || {
@@ -23,45 +22,61 @@ pub(super) fn fresh_key() -> String {
     format!("{:016x}{:016x}", part(), part())
 }
 
-/// Run this binary again with `args`, as a window of its own (settings, message). `input` goes
-/// to its stdin, which no other process can read.
-pub(super) fn spawn_self(args: &[&str], input: Option<&str>) -> std::io::Result<std::process::Child> {
-    use std::process::Stdio;
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
-        cmd.creation_flags(0x0800_0000);
+/// Messages on their way to sessions.
+#[derive(Default)]
+pub(super) struct Mailbox {
+    /// Messages from the box, handed to each session's next Stop hook.
+    queued: HashMap<String, Vec<String>>,
+    /// The session and key of the message box opened last; a message must bring both.
+    key: Option<(String, String)>,
+}
+
+impl Mailbox {
+    /// A key for a new box for session `id`. It makes any older key useless.
+    pub(super) fn open(&mut self, id: &str) -> String {
+        let key = fresh_key();
+        self.key = Some((id.to_string(), key.clone()));
+        key
     }
-    let mut child = cmd.spawn()?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        use std::io::Write;
-        stdin.write_all(format!("{input}\n").as_bytes())?;
+
+    /// Whether `key` is that of the box opened last, for session `id`. It works once.
+    fn admit(&mut self, id: &str, key: &str) -> bool {
+        let right = self.key.as_ref().is_some_and(|(for_id, k)| for_id == id && !k.is_empty() && k == key);
+        if right {
+            self.key = None;
+        }
+        right
     }
-    Ok(child)
+
+    /// Hand over the messages waiting for a session, forgetting them.
+    pub(super) fn take(&mut self, id: &str) -> Vec<String> {
+        self.queued.remove(id).unwrap_or_default()
+    }
+
+    /// Forget the messages of sessions that cannot take them any more. Returns true when there were.
+    fn keep(&mut self, can_take: impl Fn(&str) -> bool) -> bool {
+        let before = self.queued.len();
+        self.queued.retain(|id, _| can_take(id));
+        self.queued.len() < before
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.queued.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn key(&self) -> &str {
+        self.key.as_ref().map_or("", |(_, key)| key)
+    }
+
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.queued.values().map(Vec::len).sum()
+    }
 }
 
 impl Core {
-    /// Start the settings window as its own process, or raise the one started last if it is still open.
-    pub(super) fn open_settings(&mut self) {
-        if let Some(child) = &mut self.settings
-            && matches!(child.try_wait(), Ok(None)) {
-                // Still open, maybe behind other windows: bring it forward.
-                focus::raise_process(child.id());
-                return;
-            }
-        match spawn_self(&["settings"], None) {
-            Ok(child) => {
-                focus::raise_process(child.id());
-                self.settings = Some(child);
-            }
-            Err(e) => eprintln!("agentimals: could not open settings: {e}"),
-        }
-    }
-
-    /// Open the message window for a session, closing one still open for another.
+    /// Open the message window for a session.
     pub(super) fn open_message(&mut self, id: &str) {
         // Fold the panel away so it does not sit over the box, and keep it shut until the
         // pointer comes back.
@@ -69,24 +84,10 @@ impl Core {
         self.pinned = false;
         self.hover_since = None;
         self.dirty = true;
-        // The box proves it is the one we opened with this key, handed over on its stdin. A new
-        // box makes any older key useless.
-        let key = fresh_key();
-        self.message_key = Some((id.to_string(), key.clone()));
-        // Demo cores (tests, screenshots) start no windows.
-        if !self.live {
-            return;
-        }
-        if let Some(mut child) = self.message.take()
-            && matches!(child.try_wait(), Ok(None)) {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        // The click came to us, so we may hand the foreground on: the box must get the keys.
-        ipc::allow_foreground();
-        match spawn_self(&["message", id], Some(&key)) {
-            Ok(child) => self.message = Some(child),
-            Err(e) => eprintln!("agentimals: could not open the message window: {e}"),
+        // The box proves it is the one we opened with this key, handed over on its stdin.
+        let key = self.mail.open(id);
+        if self.live {
+            self.children.open_message(id, &key);
         }
     }
 
@@ -99,14 +100,10 @@ impl Core {
         }
         // Only the box the daemon opened for this session, once. A program of the user's that wants
         // to badly enough can still take the daemon's place; see the guide.
-        match self.message_key.take() {
-            Some((for_id, k)) if for_id == id && !k.is_empty() && k == key => {}
-            other => {
-                self.message_key = other;
-                return (false, "open the message box from the bubble");
-            }
+        if !self.mail.admit(id, key) {
+            return (false, "open the message box from the bubble");
         }
-        let text = crate::message_window::one_line(&text);
+        let text = crate::text::message_line(&text);
         if text.is_empty() {
             return (false, "nothing to send");
         }
@@ -115,7 +112,7 @@ impl Core {
             return (false, "it only takes messages while Claude is working");
         }
         s.mark_seen();
-        self.queued.entry(id.to_string()).or_default().push(text);
+        self.mail.queued.entry(id.to_string()).or_default().push(text);
         self.flash = Some((self.clock.now(), "sent when its turn ends"));
         self.changed();
         (true, "Claude reads it when this step ends")
@@ -135,20 +132,9 @@ impl Core {
     /// and say so: at the end of some later turn they could make no sense any more.
     pub(super) fn drop_unsent(&mut self) {
         let sessions = &self.state.sessions;
-        let before = self.queued.len();
-        self.queued.retain(|id, _| sessions.get(id).is_some_and(can_message));
-        if self.queued.len() < before {
+        if self.mail.keep(|id| sessions.get(id).is_some_and(can_message)) {
             self.flash = Some((self.clock.now(), "message not sent"));
             self.dirty = true;
         }
-    }
-
-    /// Hand over the messages queued for a session, forgetting them.
-    pub(super) fn take_queued(&mut self, id: &str) -> Vec<String> {
-        let msgs = self.queued.remove(id).unwrap_or_default();
-        if !msgs.is_empty() {
-            self.dirty = true;
-        }
-        msgs
     }
 }

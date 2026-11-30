@@ -17,7 +17,7 @@ use super::style::*;
 use super::usage::*;
 use super::*;
 use crate::art::{self, Figure, Look, Scene, burrow, dots};
-use crate::cast::Animal;
+use crate::cast::{Accessory, Animal, Critter};
 use crate::clock::now_ms;
 use crate::config::{Art, Corner, Large, Layout};
 use crate::limits::{Hit, Window};

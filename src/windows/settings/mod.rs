@@ -1,7 +1,11 @@
 //! The settings window's content: every option the overlay picks up live, as toggles and
 //! choice buttons, all visible at once in two columns of cards. Drawn with the overlay's
-//! painter. Platform neutral; `settings_window` puts it in a normal desktop window
+//! painter. Platform neutral; `window` puts it in a normal desktop window
 //! (`agentimals settings`).
+
+mod window;
+
+pub use window::run;
 
 use crate::art;
 use crate::cast::{Animal, Book};

@@ -6,10 +6,10 @@ use agentimals::art::{self, Figure, Scene, badge};
 use agentimals::cast::{Accessory, Animal, Critter};
 use agentimals::config::{Art, Config, Corner, Large, Layout};
 use agentimals::limits::{Hit, Window};
-use agentimals::message_window;
 use agentimals::overlay::Core;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
-use agentimals::settings::{self, Home, Model};
+use agentimals::windows::message;
+use agentimals::windows::settings::{self, Home, Model};
 use agentimals::session::{Agent, Busy, Compaction, Denial, Exit, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
@@ -468,7 +468,7 @@ fn panel() {
 }
 
 /// Writing a working session a message: the bubble on its row, the box, and when it gets there.
-fn message() {
+fn message_gif() {
     let (w, h) = (500.0, 430.0);
     let bg = backdrop(w, h, "claude · webapp");
     let mut fonts = Fonts::load();
@@ -502,12 +502,12 @@ fn message() {
         corner_shot(&mut scene, core, w);
         if (click_at + 0.3..sent_at).contains(&t) {
             // The box in a plain window frame.
-            let (bw, bh, bar) = (message_window::W, message_window::H, 24.0);
+            let (bw, bh, bar) = (message::W, message::H, 24.0);
             let (bx, by) = ((w - bw) / 2.0, 150.0);
             let typed: String = line.chars().take(((t - type_at).max(0.0) * 11.0) as usize).collect();
             let mut win = Pixmap::new((bw * SCALE) as u32, (bh * SCALE) as u32).unwrap();
             let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-            message_window::paint(&mut p, Some("webapp"), &typed, None, bw, bh);
+            message::paint(&mut p, Some("webapp"), &typed, None, bw, bh);
             let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
             p.rrect(bx - 1.0, by - bar - 1.0, bw + 2.0, bh + bar + 2.0, 8.0, Some(Rgba::hex(0x181825)), Some((TEXT.a(0.25), 1.0)));
             centered(&mut p, "Message webapp", w / 2.0, by - 8.0, 11.0, SUBTLE);
@@ -993,5 +993,5 @@ fn main() {
     layouts();
     menubar();
     hero();
-    message();
+    message_gif();
 }
