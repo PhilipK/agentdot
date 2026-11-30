@@ -1,10 +1,7 @@
 //! What the pointer does: hovering, clicking and dragging.
 
 use super::Core;
-use super::messages::can_message;
-use super::panel::{BUBBLE_HIT, COG_HIT, COG_X, bubble_at};
 use super::strip::STRIP_MAX;
-use super::style::{FOOT_H, PANEL_PAD};
 use crate::config::{Corner, config_mtime};
 use crate::focus;
 
@@ -63,31 +60,7 @@ impl Core {
         }
         let view = self.lineup();
         if self.expanded && !self.hover_strip {
-            let (x, y) = (x as f32, y as f32);
-            let foot = self.desired_size().1 as f32 - PANEL_PAD - FOOT_H;
-            if y >= foot {
-                let cog = self.style().panel_w - COG_X;
-                return ((x - cog).abs() <= COG_HIT / 2.0).then_some(Target::Settings);
-            }
-            // Subagent rows belong to their session's block.
-            let st = self.style();
-            let mut top = PANEL_PAD;
-            for s in &view.sessions {
-                let h = st.session_h(s);
-                if y >= top && y < top + h {
-                    // One on its way out cannot be clicked any more.
-                    if s.left.is_some() {
-                        return None;
-                    }
-                    let (bx, by) = bubble_at(st.panel_w, top, st.lead());
-                    if self.cfg.messages && can_message(s) && !st.folded(s) && (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
-                        return Some(Target::Message(s.id.clone()));
-                    }
-                    return Some(Target::Session(s.id.clone()));
-                }
-                top += h;
-            }
-            return None;
+            return self.panel(&view.sessions).hit(x as f32, y as f32);
         }
         let st = self.style();
         let at = if st.vertical { y } else { x } as f32 / self.zoom();

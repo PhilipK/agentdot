@@ -94,7 +94,8 @@ pub fn fade(s: &Session, now: u64) -> f32 {
 
 /// The session to look at: one that is leaving, else the one something happened to most recently,
 /// if that was just now.
-pub fn news(sessions: &[Session], now: u64) -> Option<usize> {
+pub fn news<'a>(sessions: impl IntoIterator<Item = &'a Session>, now: u64) -> Option<usize> {
+    let sessions: Vec<&Session> = sessions.into_iter().collect();
     if let Some(i) = sessions.iter().position(|s| s.left.is_some()) {
         return Some(i);
     }

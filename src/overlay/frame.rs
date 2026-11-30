@@ -1,14 +1,14 @@
 //! One frame: how large it is, when it is due, and painting it.
 
 use super::Core;
-use super::lineup::{View, shares};
-use super::panel::{ASK_MAX, ASK_SIZE, draw_panel};
+use super::lineup::View;
+use super::panel::{Panel, draw_panel};
 use super::pill::{draw_flash, draw_pill};
-use super::style::{CLOCK, FOOT_H, GAP, LABEL_SIZE, LARGE, PAD, PANEL_PAD, ROW_H, Style};
+use super::style::{CLOCK, GAP, LABEL_SIZE, LARGE, PAD, Style};
 use super::usage::stable_width;
 use crate::art;
 use crate::render::Painter;
-use crate::session::Status;
+use crate::session::{Session, Status};
 use std::time::Duration;
 use tiny_skia::Pixmap;
 
@@ -25,29 +25,15 @@ pub fn to_bgra(src: &[u8], dst: &mut [u8]) {
 
 impl Core {
     pub(super) fn style(&self) -> Style {
-        self.style_for(self.expanded)
+        Style { now: self.clock.now_ms(), ..Style::new(&self.cfg, self.bar) }
     }
 
-    /// The style of the panel when `open`, or of the pill.
-    pub(super) fn style_for(&self, open: bool) -> Style {
-        let mut st = Style { now: self.clock.now_ms(), ..Style::new(&self.cfg, self.bar) };
-        if open {
-            let room = st.panel_w - 12.0 - st.text_x;
-            let sessions = self.lineup().sessions;
-            st.shares = shares(&sessions);
-            for s in &sessions {
-                let asks = matches!(s.status, Status::NeedsInput | Status::Error) && !s.limited;
-                if asks && !s.activity.is_empty() {
-                    st.asks.insert(s.id.clone(), self.fonts.wrap(&s.activity, ASK_SIZE, false, room, ASK_MAX));
-                }
-            }
-            if let Some(h) = self.screen_h {
-                // The far end keeps the same distance from the edge as a pill in the corner.
-                let gap = if self.bar { 0 } else { self.cfg.gaps().1 };
-                st.fit(&sessions, h - (gap + self.cfg.margin) as f32 - PANEL_PAD * 2.0 - FOOT_H);
-            }
-        }
-        st
+    /// The panel with `sessions` in it.
+    pub(super) fn panel<'a>(&self, sessions: &[&'a Session]) -> Panel<'a> {
+        // The far end keeps the same distance from the edge as a pill in the corner.
+        let gap = if self.bar { 0 } else { self.cfg.gaps().1 };
+        let room = self.screen_h.map(|h| h - (gap + self.cfg.margin) as f32);
+        Panel::new(self.style(), sessions, &self.fonts, room)
     }
 
     /// How much larger than its nominal size the window's content is drawn right now.
@@ -76,10 +62,7 @@ impl Core {
 
     /// Size of the panel in logical px.
     pub(super) fn panel_size(&self, view: &View) -> (u32, u32) {
-        let st = self.style_for(true);
-        let rows: f32 = view.sessions.iter().map(|s| st.session_h(s)).sum();
-        let h = PANEL_PAD * 2.0 + rows.max(ROW_H) + FOOT_H;
-        (st.panel_w as u32, h.ceil() as u32)
+        self.panel(&view.sessions).size()
     }
 
     /// Size of the pill, or of what stands in for it, in logical px.
@@ -92,7 +75,7 @@ impl Core {
         if self.flash.is_none() && !self.dragging() && self.pill_hidden(view) {
             return (1, 1);
         }
-        let st = self.style_for(false);
+        let st = self.style();
         let zoom = self.zoom_for(false);
         let sized = |(w, h): (f32, f32)| ((w * zoom).ceil() as u32, (h * zoom).ceil() as u32);
         if let Some((_, text)) = self.flash {
@@ -199,7 +182,6 @@ impl Core {
         let t = self.clock.since(self.start).as_secs_f32();
 
         // Take what we need out of self so the painter can borrow fonts mutably.
-        let expanded = open;
         let opacity = self.cfg.opacity;
         let now_ms = self.clock.now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
@@ -208,17 +190,21 @@ impl Core {
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
-        let mut st = Style { ghost, ..self.style_for(open) };
+        let mut st = Style { ghost, ..self.style() };
         let zoom = self.zoom_for(open);
         if !self.hover_strip {
             st.scene.pointer = self.hover.map(|(x, y)| (x as f32 / zoom, y as f32 / zoom));
         }
+        let panel = open.then(|| {
+            let panel = self.panel(&sessions.iter().collect::<Vec<_>>());
+            Panel { st: st.clone(), ..panel }
+        });
         // What is drawn below knows nothing of the zoom.
         let (w, h) = (w as f32 / zoom, h as f32 / zoom);
         let mut p = Painter { pix: &mut pix, scale: scale * zoom, fonts: &mut self.fonts, pal: self.cfg.colors };
         p.clear();
-        if expanded {
-            draw_panel(&mut p, w, h, &sessions, hit.as_ref(), t, &lv, st);
+        if let Some(panel) = panel {
+            draw_panel(&mut p, (w, h), panel, hit.as_ref(), t, &lv);
         } else if self.bar {
             // The strip carries the collapsed view.
         } else if let Some(text) = flash {

@@ -1,11 +1,9 @@
 //! Sizes of the pill, the menu bar strip and the panel.
 
-use super::panel::{FOLDED_H, answerable, folded, sub_rows, title};
 use crate::art::{self, Look, Scene, dots};
 use crate::config::{Config, Layout};
 use crate::render::Rgba;
-use crate::session::{Session, Status};
-use std::collections::{HashMap, HashSet};
+use crate::session::Session;
 
 pub const PILL_H: f32 = 22.0;
 pub(super) const PAD: f32 = 7.0;
@@ -110,12 +108,6 @@ pub(super) struct Style {
     pub(super) scene: Scene,
     /// Extra room before the label and the countdown, which stand on boards in a burrow.
     pub(super) sign: f32,
-    /// What urgent sessions say in the panel, by id, wrapped to its width.
-    pub(super) asks: HashMap<String, Vec<String>>,
-    /// See `shares`.
-    pub(super) shares: HashMap<String, String>,
-    /// Sessions folded for want of room, by id.
-    pub(super) small: HashSet<String>,
     /// Leave the critters and dots out: they are on their way between the pill and the panel,
     /// drawn over both.
     pub(super) ghost: bool,
@@ -174,9 +166,6 @@ impl Style {
             now: 0,
             sign: if look == Look::Burrow { 6.0 } else { 0.0 },
             scene: Scene { look, ..Scene::default() },
-            asks: HashMap::new(),
-            shares: HashMap::new(),
-            small: HashSet::new(),
             ghost: false,
         }
     }
@@ -198,62 +187,6 @@ impl Style {
     /// Middle of a session's dot below the top of its row.
     pub(super) fn row_y(&self) -> f32 {
         self.row_h / 2.0 + if self.look.animals() { 2.0 } else { 0.0 }
-    }
-
-    /// The lines of an urgent session's question or failure, minus the one that takes the place of
-    /// a missing title.
-    pub(super) fn ask(&self, s: &Session) -> &[String] {
-        let lines = self.asks.get(&s.id).map(Vec::as_slice).unwrap_or_default();
-        lines.get(usize::from(title(s).is_none())..).unwrap_or_default()
-    }
-
-    /// Whether a session has a third line: its branch, its activity when it has a title, or both.
-    pub(super) fn has_detail(&self, s: &Session) -> bool {
-        s.branch.is_some() || (title(s).is_some() && !self.asks.contains_key(&s.id))
-    }
-
-    /// Lines under a session's first two, before its subagents: its branch and activity, its
-    /// question with a way to answer, who else edits there, task progress, then auto mode denials.
-    pub(super) fn info_lines(&self, s: &Session) -> usize {
-        usize::from(self.has_detail(s))
-            + self.ask(s).len()
-            + usize::from(answerable(s))
-            + usize::from(self.shares.contains_key(&s.id))
-            + usize::from(s.task_progress().is_some())
-            + usize::from(!s.denials.is_empty())
-    }
-
-    /// Takes a single line in the panel: nothing to tell, or no room for it.
-    pub(super) fn folded(&self, s: &Session) -> bool {
-        folded(s) || self.small.contains(&s.id)
-    }
-
-    /// Fold sessions until the panel's rows are no more than `room` high: those looked at first,
-    /// then those at work, then finished ones, each the one that has been so longest. Those that
-    /// call stay whole.
-    pub(super) fn fit(&mut self, sessions: &[&Session], room: f32) {
-        let mut rows: f32 = sessions.iter().map(|s| self.session_h(s)).sum();
-        let mut spare: Vec<&&Session> = sessions.iter().filter(|s| !s.status.is_urgent() && !folded(s)).collect();
-        spare.sort_by_key(|s| (s.status == Status::Done && !s.seen, s.status == Status::Working, s.since));
-        for s in spare {
-            if rows <= room {
-                return;
-            }
-            rows -= self.session_h(s);
-            self.small.insert(s.id.clone());
-            rows += self.session_h(s);
-        }
-    }
-
-    /// Panel height of a session including its task, denial and subagent rows.
-    pub(super) fn session_h(&self, s: &Session) -> f32 {
-        if self.folded(s) {
-            return FOLDED_H * art::room(s, self.now);
-        }
-        let (rows, more) = sub_rows(s);
-        let lines = self.info_lines(s) + rows.len() + usize::from(more > 0);
-        let full = if lines == 0 { self.row_h } else { self.sub_top() + lines as f32 * SUB_H + SUB_PAD };
-        full * art::room(s, self.now)
     }
 
     /// Length of a dot's place with the gap after it, narrower as a leaving one's closes up.

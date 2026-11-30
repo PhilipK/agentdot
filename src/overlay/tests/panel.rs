@@ -107,8 +107,9 @@ fn questions_wrap_and_idle_sessions_fold() {
     (s.status, s.title) = (Status::NeedsInput, Some("Add rate limiting".into()));
     s.activity = "Allow? Bash · Run database migration: npm run migrate on the staging database".into();
     let st = core.style();
-    let lines = st.asks["s0"].len();
-    assert!(lines >= 2 && st.asks["s0"].iter().all(|l| !l.ends_with('…')));
+    let ask = placed(&core).swap_remove(0).ask;
+    let lines = ask.len();
+    assert!(lines >= 2 && ask.iter().all(|l| !l.ends_with('…')));
     let grown = core.desired_size().1 as f32 - folded;
     assert_eq!(grown, st.sub_top() + (lines + 1) as f32 * SUB_H + SUB_PAD - CRITTER_ROW_H);
     // Nothing to answer about one that failed.
@@ -137,19 +138,17 @@ fn the_panel_fits_the_screen() {
     let margins = 2 * core.cfg.margin as u32;
     assert!(h < full && h + margins <= 800, "{h} of {full}");
     // Those that call keep all of theirs, and what is read goes before what is at work.
-    let st = core.style();
-    let folded = |id: &str| st.folded(&core.state.sessions[id]);
+    let small = |core: &Core| placed(core).into_iter().filter(|r| r.small).map(|r| r.id).collect::<Vec<_>>();
+    let folded = |id: &str| small(&core).iter().any(|s| s == id);
     assert!(!folded("s3") && !folded("s4") && !folded("s6") && folded("s5"));
     core.set_screen_height(Some(full as f32 + margins as f32 - 10.0));
-    let st = core.style();
-    let small: Vec<&str> = core.state.sessions.values().filter(|s| st.folded(s)).map(|s| s.id.as_str()).collect();
-    assert_eq!(small, ["s5"]);
+    assert_eq!(small(&core), ["s5"]);
     // The bubble is not drawn on a folded row, so it is not there to click.
     core.cfg.messages = true;
     core.set_screen_height(Some(300.0));
-    let st = core.style();
-    let (x, y) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
-    assert!(st.folded(&core.state.sessions["s0"]));
+    let first = placed(&core).swap_remove(0);
+    let (x, y) = first.bubble;
+    assert!(first.small);
     assert!(!matches!(core.hit(x as f64, y as f64), Some(Target::Message(_))));
     let (w, h) = core.desired_size();
     assert!(core.render(w, h, 1.0).is_some());
@@ -164,4 +163,31 @@ fn the_panel_says_who_else_edits_there() {
     };
     // A line each, under rows that had none.
     assert!(height(&[0, 1]) - height(&[]) >= 2.0 * SUB_H - 8.0, "{} {}", height(&[0, 1]), height(&[]));
+}
+
+#[test]
+fn rows_fill_the_panel_without_gaps() {
+    let mut core = pill_core(4);
+    core.expanded = true;
+    let s = core.state.sessions.get_mut("s1").unwrap();
+    (s.status, s.activity) = (Status::NeedsInput, "Allow? Bash · a rather long command that takes more than a single line".into());
+    core.state.sessions.get_mut("s2").unwrap().status = Status::Idle;
+    core.state.sessions.get_mut("s3").unwrap().branch = Some("main".into());
+    for height in [None, Some(150.0)] {
+        core.set_screen_height(height);
+        let view = core.lineup();
+        let panel = core.panel(&view.sessions);
+        for pair in panel.rows.windows(2) {
+            assert_eq!(pair[0].top + pair[0].h, pair[1].top);
+        }
+        let last = panel.rows.last().unwrap();
+        assert!((last.top + last.h - panel.foot()).abs() < 1.0);
+        // Whatever is drawn in a row is hit as that row.
+        for row in &panel.rows {
+            let (x, y, r) = row.spot(&panel.st);
+            for y in [y - r * 0.5, y + r * 0.5] {
+                assert_eq!(panel.hit(x, y), Some(Target::Session(row.s.id.clone())));
+            }
+        }
+    }
 }

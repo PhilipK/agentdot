@@ -2,7 +2,6 @@
 
 use super::Core;
 use super::lineup::View;
-use super::panel::panel_spots;
 use super::style::{BURROW_EDGE, PANEL_EDGE, PANEL_R, PILL_EDGE};
 use crate::art::{self, Figure, Look, Scene, burrow};
 use crate::config::Corner;
@@ -142,26 +141,26 @@ impl Core {
         // The critters, each from its place in the pill to its row in the panel.
         let t = self.clock.since(self.start).as_secs_f32();
         let sessions = self.cast();
-        let (from, to) = (self.style_for(false), self.style_for(true));
+        let st = self.style();
         let zoom = self.zoom_for(false);
-        let across = if from.vertical { b.pill.w } else { b.pill.h };
+        let across = if st.vertical { b.pill.w } else { b.pill.h };
         let mid = across / zoom / 2.0;
-        let starts = from.dots_at(&sessions, from.start).into_iter().map(|at| {
-            let (x, y) = if from.vertical { (mid, at) } else { (at, mid + from.low) };
-            (b.pill.x + x * zoom, b.pill.y + y * zoom, from.dot / 2.0 * zoom)
+        let starts = st.dots_at(&sessions, st.start).into_iter().map(|at| {
+            let (x, y) = if st.vertical { (mid, at) } else { (at, mid + st.low) };
+            (b.pill.x + x * zoom, b.pill.y + y * zoom, st.dot / 2.0 * zoom)
         });
-        let ends = panel_spots(&to, &sessions).into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
-        let burrow = to.look == Look::Burrow;
+        let ends = self.panel(&sessions.iter().collect::<Vec<_>>()).spots().into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
+        let burrow = st.look == Look::Burrow;
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
         // The pill and the panel were drawn without their edges: the outline has one.
         let edge = if burrow { BURROW_EDGE } else { p.pal.text.a(PILL_EDGE + (PANEL_EDGE - PILL_EDGE) * e) };
         let i = if burrow { 0.5 } else { 0.75 };
         p.rrect(shape.x + i, shape.y + i, shape.w - 2.0 * i, shape.h - 2.0 * i, radius - i, None, Some((edge, 1.0)));
-        let scene = Scene { news: None, pointer: None, hush: false, ..to.scene };
+        let scene = Scene { news: None, pointer: None, hush: false, ..st.scene };
         for (i, ((s, a), z)) in sessions.iter().zip(starts).zip(ends).enumerate() {
             let lerp = |a: f32, b: f32| a + (b - a) * e;
             let (x, y, r) = (lerp(a.0, z.0), lerp(a.1, z.1), lerp(a.2, z.2));
-            art::draw(&mut p, &Figure { s, i, x, y, r, now: to.now, t }, &scene);
+            art::draw(&mut p, &Figure { s, i, x, y, r, now: st.now, t }, &scene);
         }
         Some(pix)
     }

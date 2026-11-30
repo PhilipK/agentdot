@@ -64,8 +64,7 @@ fn messages_are_off_by_default() {
     assert!(!core.cfg.messages);
     // Where the bubble would be is just the row, and nothing is kept for the session.
     core.expanded = true;
-    let st = core.style();
-    let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+    let (bx, by) = placed(&core)[0].bubble;
     assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session("s0".into())));
     let key = boxed(&mut core, "s0");
     assert_eq!(core.send("s0", "hello".into(), &key), (false, "messages are off"));
@@ -151,14 +150,10 @@ fn the_bubble_on_a_row_writes_that_session_a_message() {
         core.expanded = true;
         core.cfg.critters = critters;
         core.cfg.messages = true;
-        let st = core.style();
-        let mut top = PANEL_PAD;
-        for s in core.lineup().sessions {
-            let (bx, by) = bubble_at(st.panel_w, top, st.lead());
-            assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Message(s.id.clone())));
+        for Placed { id, middle, bubble: (bx, by), .. } in placed(&core) {
+            assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Message(id.clone())));
             // The rest of the row still jumps.
-            assert_eq!(hit_id(&core, st.row_x as f64, (top + st.session_h(s) / 2.0) as f64), Some(s.id.clone()));
-            top += st.session_h(s);
+            assert_eq!(hit_id(&core, core.style().row_x as f64, middle as f64), Some(id));
         }
     }
     // A session waiting for the user, or a Copilot one, cannot take a message: no bubble.
@@ -167,19 +162,14 @@ fn the_bubble_on_a_row_writes_that_session_a_message() {
     core.expanded = true;
     core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
     core.state.sessions.get_mut("s1").unwrap().origin.agent = Agent::Copilot;
-    let st = core.style();
-    let mut top = PANEL_PAD;
-    for s in core.lineup().sessions {
-        let (bx, by) = bubble_at(st.panel_w, top, st.lead());
-        assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session(s.id.clone())));
-        top += st.session_h(s);
+    for Placed { id, bubble: (bx, by), .. } in placed(&core) {
+        assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session(id)));
     }
     // Clicking it starts the message window, not a jump; a demo core opens nothing.
     let mut core = pill_core(1);
     core.cfg.messages = true;
     core.expanded = true;
-    let st = core.style();
-    let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+    let (bx, by) = placed(&core)[0].bubble;
     core.pointer_enter(bx as f64, by as f64);
     core.click(Button::Left);
     assert!(core.message.is_none());

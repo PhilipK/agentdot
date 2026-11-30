@@ -43,6 +43,28 @@ fn bar_core(n: usize) -> Core {
     core
 }
 
+/// Where a session is in the panel.
+struct Placed {
+    id: String,
+    middle: f32,
+    bubble: (f32, f32),
+    small: bool,
+    ask: Vec<String>,
+}
+
+fn placed(core: &Core) -> Vec<Placed> {
+    let view = core.lineup();
+    let panel = core.panel(&view.sessions);
+    let place = |r: &Row| Placed {
+        id: r.s.id.clone(),
+        middle: r.top + r.h / 2.0,
+        bubble: r.bubble(&panel.st),
+        small: r.small,
+        ask: r.ask.clone().unwrap_or_default(),
+    };
+    panel.rows.iter().map(place).collect()
+}
+
 /// Id of the session under (`x`, `y`), if any.
 fn hit_id(core: &Core, x: f64, y: f64) -> Option<String> {
     match core.hit(x, y) {
