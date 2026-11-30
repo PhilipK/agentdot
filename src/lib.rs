@@ -2,8 +2,8 @@
 //!
 //! A hook payload comes in over `ipc`; `agents` makes an event of it, `session` knows what that means,
 //! `overlay` decides what to show and `art` draws it, as who `cast` says it is, in the window that
-//! `platform` provides. Each of these knows only those before it: `session` sees no JSON, `art` no
-//! layout, and `cast` neither.
+//! `platform` provides. `cast` knows of no sessions, `session` of no hook payloads, and `art` of no
+//! layout: a new agent goes into `agents`, a new look into `art`, and neither should need the others.
 
 pub mod agents;
 pub mod art;

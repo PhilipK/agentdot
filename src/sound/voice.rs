@@ -1,7 +1,7 @@
 //! Animal voices. The animal decides the sound, so a project is known by ear, and the alert decides
 //! the melody, the same for all of them. Accessories have no say.
 
-use super::Animal;
+use crate::cast::Animal;
 use crate::session::Alert;
 use std::f32::consts::TAU;
 

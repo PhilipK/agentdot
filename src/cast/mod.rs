@@ -1,11 +1,10 @@
-//! Who sessions are: the animal of their repository, what it wears, how it feels and how it sounds.
-//! What it looks like is up to `art`.
+//! Who sessions are: the animal of their repository, what it wears and how it feels.
+//! What it looks like is up to `art`, and its voice to `sound`.
 
 mod accessory;
 mod animal;
 mod book;
 mod pet;
-pub mod voice;
 
 pub use accessory::Accessory;
 pub use animal::Animal;
