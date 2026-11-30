@@ -7,7 +7,7 @@ use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core, PANEL_W};
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, Region},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::{
@@ -15,7 +15,7 @@ use smithay_client_toolkit::{
             self,
             channel,
             timer::{TimeoutAction, Timer},
-            EventLoop, LoopHandle,
+            EventLoop, LoopHandle, RegistrationToken,
         },
         calloop_wayland_source::WaylandSource,
     },
@@ -32,6 +32,7 @@ use smithay_client_toolkit::{
     shm::{slot::SlotPool, Shm, ShmHandler},
 };
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use wayland_client::{
     globals::registry_queue_init,
     protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
@@ -50,7 +51,10 @@ pub struct App {
     shm: Shm,
     pool: SlotPool,
     layer_shell: LayerShell,
-    layer: LayerSurface,
+    /// None while there is nothing to show, or no output to show it on. Even one transparent pixel
+    /// above a fullscreen game can keep the compositor from handing the game's frames straight to the
+    /// screen.
+    layer: Option<LayerSurface>,
     qh: QueueHandle<App>,
     pointer: Option<ThemedPointer>,
     conn: Connection,
@@ -68,11 +72,29 @@ pub struct App {
     bound: Option<wl_output::WlOutput>,
     /// The output the surface is anchored to: `bound`, or the one the compositor picked.
     home: Option<wl_output::WlOutput>,
-    /// The compositor closed the surface (its output went away); make a new one.
-    closed: bool,
     /// The cursor shows the closed hand of a drag.
     grabbing: bool,
+    /// When we last asked the compositor to tell us it shows our frames.
+    asked: Option<Instant>,
+    /// It has not answered that yet.
+    waiting: bool,
+    timer: Option<Wake>,
 }
+
+/// The next tick: the timer, and when it goes off.
+struct Wake {
+    handle: LoopHandle<'static, App>,
+    token: RegistrationToken,
+    at: Instant,
+}
+
+/// How often to ask the compositor whether our frames are seen. Every frame would be simpler, but
+/// each answer wakes us up.
+const ASK: Duration = Duration::from_secs(1);
+/// No answer for this long: nobody sees our frames, say because the screen is off or locked.
+const UNSEEN: Duration = Duration::from_millis(250);
+/// No answer for this long: ask again, in case the compositor just does not answer.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// An output with its name and its place among the others.
 struct Output {
@@ -177,7 +199,7 @@ impl App {
     /// is tied to its output, so this makes a new one.
     fn follow_output(&mut self) {
         let wanted = self.wanted();
-        if self.closed {
+        if self.layer.is_none() {
             // Nothing to show it on until an output comes back.
             if self.output_state.outputs().next().is_none() {
                 return;
@@ -191,23 +213,41 @@ impl App {
                 self.bound = wanted;
                 return;
             }
+            self.drop_layer();
+            self.home = None;
+        }
+        // Back where it was, rather than wherever the compositor would pick now.
+        let output = wanted.clone().or(self.home.take().filter(|home| self.output_state.outputs().any(|o| o == *home)));
+        let layer = make_layer(&self.compositor, &self.layer_shell, &self.qh, output.as_ref());
+        self.placed = self.placement();
+        place(&layer, self.placed.0, self.placed.1);
+        self.layer = Some(layer);
+        self.home = output;
+        self.bound = wanted;
+    }
+
+    /// Take the surface off the screen.
+    fn drop_layer(&mut self) {
+        if self.layer.is_none() {
+            return;
         }
         self.core.release_drag();
-        // The old surface takes its pointer events with it.
+        // The surface takes its pointer events with it.
         if self.core.hovering() {
             self.core.pointer_leave();
         }
-        self.layer = make_layer(&self.compositor, &self.layer_shell, &self.qh, wanted.as_ref());
-        self.placed = self.placement();
-        place(&self.layer, self.placed.0, self.placed.1);
-        self.home = wanted.clone();
-        self.bound = wanted;
-        self.closed = false;
+        self.layer = None;
         self.configured = false;
         self.size = (0, 0);
         self.requested = (0, 0);
         self.scale = 1;
         self.grabbing = false;
+        self.asked = None;
+        self.waiting = false;
+    }
+
+    fn is_ours(&self, surface: &wl_surface::WlSurface) -> bool {
+        self.layer.as_ref().is_some_and(|l| l.wl_surface() == surface)
     }
 
     fn set_cursor(&mut self, grabbing: bool) {
@@ -220,23 +260,51 @@ impl App {
 
     /// Ask for a new size when the content changed shape, then paint if needed.
     fn update(&mut self) {
-        self.follow_output();
-        if self.closed {
-            return;
+        if self.core.hidden() {
+            self.drop_layer();
+        } else {
+            self.follow_output();
+            self.refresh();
         }
+        self.hurry();
+    }
+
+    /// Bring the next tick forward if something now wants it sooner.
+    fn hurry(&mut self) {
+        let next = self.next_tick();
+        let Some(wake) = &mut self.timer else { return };
+        if next < wake.at && let Ok(token) = wake.handle.insert_source(Timer::from_deadline(next), tick) {
+            wake.handle.remove(wake.token);
+            (wake.token, wake.at) = (token, next);
+        }
+    }
+
+    /// When the next tick is due. There is no hurry while nobody can see us.
+    fn next_tick(&self) -> Instant {
+        let pace = self.core.interval();
+        Instant::now() + if self.unseen() { pace.max(Duration::from_millis(500)) } else { pace }
+    }
+
+    /// The compositor does not show our frames, as far as we can tell.
+    fn unseen(&self) -> bool {
+        self.waiting && self.asked.is_some_and(|at| (UNSEEN..ASK_AGAIN).contains(&at.elapsed()))
+    }
+
+    fn refresh(&mut self) {
+        let Some(layer) = self.layer.clone() else { return };
         let placed = self.placement();
         if placed != self.placed {
             self.placed = placed;
-            place(&self.layer, placed.0, placed.1);
-            self.layer.commit();
+            place(&layer, placed.0, placed.1);
+            layer.commit();
         }
         let want = self.core.desired_size();
         if want != self.requested {
             self.requested = want;
-            self.layer.set_size(want.0, want.1);
-            self.layer.commit();
+            layer.set_size(want.0, want.1);
+            layer.commit();
         }
-        if self.core.needs_draw() {
+        if !self.unseen() && self.core.needs_draw() {
             self.draw();
         }
     }
@@ -248,27 +316,35 @@ impl App {
         }
         let (w, h) = self.size;
         let scale = self.scale.max(1);
-        let hidden = self.core.hidden();
+        let Some(layer) = self.layer.clone() else { return };
         let Some(pix) = self.core.render(w, h, scale as f32) else { return };
         let (bw, bh) = (pix.width() as i32, pix.height() as i32);
         let Ok((buffer, canvas)) = self.pool.create_buffer(bw, bh, bw * 4, wl_shm::Format::Argb8888) else { return };
         // ARGB8888 little endian is premultiplied BGRA bytes.
         overlay::to_bgra(pix.data(), canvas);
-        let surface = self.layer.wl_surface();
+        let surface = layer.wl_surface();
         surface.set_buffer_scale(scale);
         surface.damage_buffer(0, 0, bw, bh);
-        // While hidden, let the pointer pass through so the 1x1 surface never catches a hover.
-        if hidden {
-            if let Ok(region) = Region::new(&self.compositor) {
-                surface.set_input_region(Some(region.wl_region()));
-            }
-        } else {
-            surface.set_input_region(None);
-        }
         if buffer.attach_to(surface).is_ok() {
-            self.layer.commit();
+            let again = if self.waiting { ASK_AGAIN } else { ASK };
+            if self.asked.is_none_or(|at| at.elapsed() >= again) {
+                surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+                self.asked = Some(Instant::now());
+                self.waiting = true;
+            }
+            layer.commit();
         }
     }
+}
+
+fn tick(_: Instant, _: &mut (), app: &mut App) -> TimeoutAction {
+    app.core.tick();
+    // This timer is the one to go off; `update` has no other to bring forward.
+    let wake = app.timer.take();
+    app.update();
+    let at = app.next_tick();
+    app.timer = wake.map(|wake| Wake { at, ..wake });
+    TimeoutAction::ToInstant(at)
 }
 
 pub fn run() -> Result<(), String> {
@@ -288,10 +364,7 @@ pub fn run() -> Result<(), String> {
     let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| "compositor lacks wlr layer shell")?;
     let shm = Shm::bind(&globals, &qh).map_err(|e| e.to_string())?;
 
-    let layer = make_layer(&compositor, &layer_shell, &qh, None);
     let placed = (cfg.corner, cfg.gaps());
-    place(&layer, placed.0, placed.1);
-
     let pool = SlotPool::new(PANEL_W as usize * 400 * 4, &shm).map_err(|e| e.to_string())?;
     let mut app = App {
         registry_state: RegistryState::new(&globals),
@@ -301,7 +374,7 @@ pub fn run() -> Result<(), String> {
         shm,
         pool,
         layer_shell,
-        layer,
+        layer: None,
         qh,
         pointer: None,
         conn: conn.clone(),
@@ -313,13 +386,15 @@ pub fn run() -> Result<(), String> {
         placed,
         bound: None,
         home: None,
-        closed: false,
         grabbing: false,
+        asked: None,
+        waiting: false,
+        timer: None,
     };
     app.update();
 
-    let mut event_loop: EventLoop<App> = EventLoop::try_new().map_err(|e| e.to_string())?;
-    let handle: LoopHandle<App> = event_loop.handle();
+    let mut event_loop: EventLoop<'static, App> = EventLoop::try_new().map_err(|e| e.to_string())?;
+    let handle: LoopHandle<'static, App> = event_loop.handle();
     WaylandSource::new(conn, event_queue)
         .insert(handle.clone())
         .map_err(|e| format!("wayland source: {e}"))?;
@@ -333,13 +408,9 @@ pub fn run() -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
 
-    handle
-        .insert_source(Timer::immediate(), |_, _, app: &mut App| {
-            app.core.tick();
-            app.update();
-            TimeoutAction::ToDuration(app.core.interval())
-        })
-        .map_err(|e| e.to_string())?;
+    let at = Instant::now();
+    let token = handle.insert_source(Timer::from_deadline(at), tick).map_err(|e| e.to_string())?;
+    app.timer = Some(Wake { handle, token, at });
 
     loop {
         event_loop
@@ -356,10 +427,15 @@ impl CompositorHandler for App {
         }
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        if self.is_ours(surface) {
+            self.waiting = false;
+            self.update();
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
         // The first output is the compositor's pick. Later ones are a drag passing over.
-        if self.home.is_none() && surface == self.layer.wl_surface() {
+        if self.home.is_none() && self.is_ours(surface) {
             self.home = Some(output.clone());
         }
     }
@@ -378,12 +454,13 @@ impl OutputHandler for App {
 impl LayerShellHandler for App {
     /// The output went away, say it was unplugged. The next tick makes a new surface.
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if layer == &self.layer {
-            self.closed = true;
+        if self.layer.as_ref() == Some(layer) {
+            self.drop_layer();
+            self.home = None;
         }
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
-        if layer != &self.layer {
+        if self.layer.as_ref() != Some(layer) {
             return;
         }
         let (w, h) = cfg.new_size;
@@ -418,7 +495,7 @@ impl SeatHandler for App {
 impl PointerHandler for App {
     fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
         for ev in events {
-            if &ev.surface != self.layer.wl_surface() {
+            if !self.is_ours(&ev.surface) {
                 continue;
             }
             match ev.kind {

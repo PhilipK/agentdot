@@ -1,7 +1,10 @@
-//! Software drawing: tiny-skia shapes plus fontdue text, in logical units scaled to the buffer.
+//! Software drawing: tiny-skia shapes plus ttf-parser text, in logical units scaled to the buffer.
 
+use ab_glyph_rasterizer::{Point, Rasterizer, point};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use ttf_parser::GlyphId;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
@@ -126,52 +129,149 @@ impl Palette {
 pub struct Fonts {
     regular: Face,
     bold: Face,
-    cache: HashMap<(bool, char, u32), (fontdue::Metrics, Vec<u8>)>,
+    cache: HashMap<(bool, char, u32), Glyph>,
 }
 
-/// A font, and which of its glyphs each character is drawn with.
+/// A font, read glyph by glyph: expanding all of them takes ten times the file's size in memory.
 struct Face {
-    font: fontdue::Font,
-    /// From the font's Unicode character maps only. fontdue reads the legacy Mac Roman map as
-    /// Unicode too, so in fonts that have one, like Helvetica on macOS, U+0080 to U+00FF come out
-    /// as other letters: a middle dot as a sum sign.
-    glyphs: HashMap<char, u16>,
+    bytes: Vec<u8>,
+    index: u32,
+    per_em: f32,
+    /// Glyph of each character asked for so far, with its advance in font units.
+    known: RefCell<HashMap<char, (GlyphId, u16)>>,
+}
+
+/// A character drawn at some size: coverage from its top left corner.
+struct Glyph {
+    /// Left and bottom edge from the origin on the baseline, in whole px.
+    xmin: i32,
+    ymin: i32,
+    width: usize,
+    height: usize,
+    advance: f32,
+    coverage: Vec<u8>,
 }
 
 impl Face {
-    fn new(bytes: &[u8], index: u32) -> Option<Face> {
-        let settings = fontdue::FontSettings { collection_index: index, ..Default::default() };
-        let font = fontdue::Font::from_bytes(bytes, settings).ok()?;
-        Some(Face { glyphs: unicode_glyphs(bytes, index), font })
+    fn new(bytes: Vec<u8>, index: u32) -> Option<Face> {
+        let per_em = ttf_parser::Face::parse(&bytes, index).ok()?.units_per_em() as f32;
+        Some(Face { bytes, index, per_em, known: RefCell::default() })
     }
 
-    fn glyph(&self, c: char) -> u16 {
-        match self.glyphs.get(&c) {
-            Some(&g) => g,
-            // A font without a Unicode map: fontdue's guess is the best there is.
-            None if self.glyphs.is_empty() => self.font.lookup_glyph_index(c),
-            None => 0,
+    fn parse(&self) -> Option<ttf_parser::Face<'_>> {
+        ttf_parser::Face::parse(&self.bytes, self.index).ok()
+    }
+
+    /// The glyph of a character, 0 when the font has none, and its advance in font units.
+    fn lookup(&self, c: char) -> (GlyphId, u16) {
+        if let Some(&known) = self.known.borrow().get(&c) {
+            return known;
         }
+        let found = self.parse().map_or((GlyphId(0), 0), |face| {
+            let g = unicode_glyph(&face, c);
+            (g, face.glyph_hor_advance(g).unwrap_or(0))
+        });
+        self.known.borrow_mut().insert(c, found);
+        found
     }
 
     fn advance(&self, c: char, size: f32) -> f32 {
-        self.font.metrics_indexed(self.glyph(c), size).advance_width
+        self.lookup(c).1 as f32 * size / self.per_em
+    }
+
+    fn rasterize(&self, c: char, px: f32) -> Glyph {
+        let (id, advance) = self.lookup(c);
+        let scale = px / self.per_em;
+        let mut outline = Outline { scale, ..Outline::default() };
+        if let Some(face) = self.parse() {
+            face.outline_glyph(id, &mut outline);
+        }
+        outline.glyph(advance as f32 * scale)
     }
 }
 
-/// The glyph of each character in the Unicode character maps of font `index` in `bytes`.
-fn unicode_glyphs(bytes: &[u8], index: u32) -> HashMap<char, u16> {
-    let mut glyphs = HashMap::new();
-    let Ok(face) = ttf_parser::Face::parse(bytes, index) else { return glyphs };
-    let Some(cmap) = face.tables().cmap else { return glyphs };
-    for table in cmap.subtables.into_iter().filter(|t| t.is_unicode()) {
-        table.codepoints(|code| {
-            if let (Some(c), Some(g)) = (char::from_u32(code), table.glyph_index(code)) && g.0 != 0 {
-                glyphs.entry(c).or_insert(g.0);
-            }
-        });
+/// The glyph of a character in the Unicode character maps only. The legacy Mac Roman map, in fonts
+/// that have one, like Helvetica on macOS, has other letters at U+0080 to U+00FF: a sum sign for a
+/// middle dot. A font without a Unicode map gets looked up in whatever it has.
+fn unicode_glyph(face: &ttf_parser::Face, c: char) -> GlyphId {
+    let Some(cmap) = face.tables().cmap else { return GlyphId(0) };
+    let unicode = cmap.subtables.into_iter().any(|t| t.is_unicode());
+    cmap.subtables
+        .into_iter()
+        .filter(|t| t.is_unicode() || !unicode)
+        .filter_map(|t| t.glyph_index(c as u32))
+        .find(|g| g.0 != 0)
+        .unwrap_or(GlyphId(0))
+}
+
+/// A glyph's outline in px, y up, and the box around its points.
+#[derive(Default)]
+struct Outline {
+    scale: f32,
+    curves: Vec<(Vec<Point>, Point)>,
+    start: Point,
+    last: Point,
+    bounds: Option<(Point, Point)>,
+}
+
+impl Outline {
+    fn at(&mut self, x: f32, y: f32) -> Point {
+        let p = point(x * self.scale, y * self.scale);
+        let (a, b) = self.bounds.unwrap_or((p, p));
+        self.bounds = Some((point(a.x.min(p.x), a.y.min(p.y)), point(b.x.max(p.x), b.y.max(p.y))));
+        p
     }
-    glyphs
+
+    /// A curve from where the last one ended, by way of `via`.
+    fn curve(&mut self, via: Vec<Point>, to: Point) {
+        let mut points = vec![self.last];
+        points.extend(via);
+        self.curves.push((points, to));
+        self.last = to;
+    }
+
+    fn glyph(&self, advance: f32) -> Glyph {
+        let Some((a, b)) = self.bounds else {
+            return Glyph { xmin: 0, ymin: 0, width: 0, height: 0, advance, coverage: Vec::new() };
+        };
+        let (left, top) = (a.x.floor(), b.y.ceil());
+        let (width, height) = ((b.x.ceil() - left) as usize, (top - a.y.floor()) as usize);
+        let mut raster = Rasterizer::new(width, height);
+        let put = |p: &Point| point(p.x - left, top - p.y);
+        for (from, to) in &self.curves {
+            match &from[..] {
+                [p] => raster.draw_line(put(p), put(to)),
+                [p, q] => raster.draw_quad(put(p), put(q), put(to)),
+                [p, q, r] => raster.draw_cubic(put(p), put(q), put(r), put(to)),
+                _ => {}
+            }
+        }
+        let mut coverage = vec![0; width * height];
+        raster.for_each_pixel(|i, v| coverage[i] = (v * 255.0).round().min(255.0) as u8);
+        Glyph { xmin: left as i32, ymin: a.y.floor() as i32, width, height, advance, coverage }
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.start = self.at(x, y);
+        self.last = self.start;
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let to = self.at(x, y);
+        self.curve(Vec::new(), to);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (via, to) = (self.at(x1, y1), self.at(x, y));
+        self.curve(vec![via], to);
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let (via, to) = (vec![self.at(x1, y1), self.at(x2, y2)], self.at(x, y));
+        self.curve(via, to);
+    }
+    fn close(&mut self) {
+        self.curve(Vec::new(), self.start);
+    }
 }
 
 /// (path, index in a font collection)
@@ -181,7 +281,7 @@ fn load_font(candidates: &[FontFile]) -> Face {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
     for &(path, index) in candidates {
         let path = path.replace("%WINDIR%", &windir);
-        if let Some(face) = std::fs::read(&path).ok().and_then(|bytes| Face::new(&bytes, index)) {
+        if let Some(face) = std::fs::read(&path).ok().and_then(|bytes| Face::new(bytes, index)) {
             return face;
         }
     }
@@ -490,10 +590,7 @@ impl Painter<'_> {
         for ch in text.chars() {
             let fonts = &mut *self.fonts;
             let face = if bold { &fonts.bold } else { &fonts.regular };
-            let (m, bitmap) = fonts
-                .cache
-                .entry((bold, ch, key_px))
-                .or_insert_with(|| face.font.rasterize_indexed(face.glyph(ch), px));
+            let m = fonts.cache.entry((bold, ch, key_px)).or_insert_with(|| face.rasterize(ch, px));
             let gx = (pen + m.xmin as f32).round() as i32;
             let top = m.height as f32 + m.ymin as f32;
             let gy = (if down { base + top } else { base - top }).round() as i32;
@@ -504,7 +601,7 @@ impl Painter<'_> {
                     if xx < 0 || xx >= pw || yy < 0 || yy >= ph {
                         continue;
                     }
-                    let cov = bitmap[(row * m.width as i32 + col) as usize] as f32 / 255.0 * alpha;
+                    let cov = m.coverage[(row * m.width as i32 + col) as usize] as f32 / 255.0 * alpha;
                     if cov <= 0.0 {
                         continue;
                     }
@@ -515,7 +612,7 @@ impl Painter<'_> {
                     }
                 }
             }
-            pen += m.advance_width;
+            pen += m.advance;
         }
         pen / s - start
     }
@@ -572,14 +669,13 @@ mod tests {
     fn characters_are_looked_up_in_the_unicode_map_only() {
         // Three glyphs cut from DejaVu Sans, with a Unicode map plus a Mac Roman one where byte
         // 0xB7 is the sum sign, as in Helvetica.
-        let bytes = include_bytes!("testdata/mac-roman.ttf");
-        let face = Face::new(bytes, 0).unwrap();
-        assert_eq!(face.font.lookup_glyph_index('·'), face.glyph('∑'), "fontdue reads the Mac Roman map");
-        assert_ne!(face.glyph('·'), face.glyph('∑'));
-        assert_ne!(face.glyph('·'), 0);
-        assert_eq!(face.glyph('a'), face.font.lookup_glyph_index('a'));
+        let face = Face::new(include_bytes!("testdata/mac-roman.ttf").to_vec(), 0).unwrap();
+        let glyph = |c| face.lookup(c).0.0;
+        assert_ne!(glyph('·'), glyph('∑'));
+        assert_ne!(glyph('·'), 0);
+        assert_ne!(glyph('a'), 0);
         // Not in the font at all.
-        assert_eq!(face.glyph('á'), 0);
+        assert_eq!(glyph('á'), 0);
     }
 
     #[test]

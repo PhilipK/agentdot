@@ -416,6 +416,8 @@ impl Mac {
         // A hidden window only needs drawing when its size changes, not for the strip's animation.
         let dirty = dirty && !self.core.window_hidden();
         self.update_window(force, dirty);
+        // Bring the next tick forward if something now wants it sooner.
+        self.next_tick = self.next_tick.min(Instant::now() + self.core.interval());
     }
 
     /// Where the panel goes in menu bar mode: its top left corner under the strip, in screen

@@ -429,6 +429,10 @@ pub struct Core {
     ring_key: Option<u32>,
     last_reap: Instant,
     dirty: bool,
+    /// The pointer moved since the last frame: the critters' eyes and the highlight follow it.
+    moved: bool,
+    /// When the last frame was drawn.
+    drawn: Option<Instant>,
     /// The settings window started from the cog, so a second click does not open another.
     settings: Option<std::process::Child>,
     /// The message window, while open.
@@ -595,6 +599,8 @@ impl Core {
             leaving: Vec::new(),
             last_reap: Instant::now(),
             dirty: true,
+            moved: false,
+            drawn: None,
             settings: None,
             message: None,
             queued: HashMap::new(),
@@ -632,6 +638,8 @@ impl Core {
             leaving: Vec::new(),
             last_reap: Instant::now(),
             dirty: true,
+            moved: false,
+            drawn: None,
             settings: None,
             message: None,
             queued: HashMap::new(),
@@ -914,13 +922,25 @@ impl Core {
         })
     }
 
-    /// True when the next `render` would differ from the last one.
+    /// True when it is time for the next `render`, as something changed or is to move on. Motion
+    /// keeps to the pace of `interval`, however often the backend asks: the mouse and the hooks
+    /// wake it far more often.
     pub fn needs_draw(&self) -> bool {
-        self.dirty || self.animating()
+        if self.dirty {
+            return true;
+        }
+        // Timers are not exact: one that is a little early must not cost a frame.
+        let due = || self.drawn.is_none_or(|at| at.elapsed() >= self.interval() * 3 / 4);
+        (self.moved || self.animating()) && due()
     }
 
     /// How long the backend may sleep before the next `tick`.
     pub fn interval(&self) -> Duration {
+        let pace = self.pace();
+        if self.moved { pace.min(Duration::from_millis(33)) } else { pace }
+    }
+
+    fn pace(&self) -> Duration {
         // macOS polls the pointer while the button is held.
         if self.press.is_some() || self.morph.is_some() {
             return Duration::from_millis(16);
@@ -1318,12 +1338,13 @@ impl Core {
     }
 
     pub fn pointer_motion(&mut self, x: f64, y: f64) {
+        // macOS reports where the pointer is, moved or not.
+        self.moved |= self.hover != Some((x, y));
         self.hover = Some((x, y));
         // Moving on after a drop starts the hover dwell again.
         if self.hover_since.is_none() && self.press.is_none() {
             self.hover_since = Some(Instant::now());
         }
-        self.dirty = true;
     }
 
     pub fn pointer_leave(&mut self) {
@@ -1478,11 +1499,13 @@ impl Core {
                 self.changed();
             }
         if let Some(left) = self.left_at
-            && self.expanded && now.duration_since(left) > Duration::from_millis(350) {
-                self.set_expanded(false);
-                self.pinned = false;
+            && now.duration_since(left) > Duration::from_millis(350) {
                 self.left_at = None;
-                self.changed();
+                if self.expanded {
+                    self.set_expanded(false);
+                    self.pinned = false;
+                    self.changed();
+                }
             }
         // There: the window fits what it shows again.
         if self.morph.is_some() && self.openness().is_none() {
@@ -1564,9 +1587,15 @@ impl Core {
         }
     }
 
+    fn start_frame(&mut self) {
+        self.dirty = false;
+        self.moved = false;
+        self.drawn = Some(Instant::now());
+    }
+
     /// Paint a frame of logical size `w` x `h` at `scale` device px per logical px.
     pub fn render(&mut self, w: u32, h: u32, scale: f32) -> Option<Pixmap> {
-        self.dirty = false;
+        self.start_frame();
         if let Some(b) = self.between(&self.lineup()) {
             return self.render_between(w, h, scale, &b);
         }
@@ -1752,7 +1781,7 @@ impl Core {
     /// Paint the menu bar strip: the pill's dots, label and countdown on the bare menu bar, and
     /// 5 hour usage as a small ring at the end. `light` picks colors that read on a light bar.
     pub fn render_strip(&mut self, w: u32, h: u32, scale: f32, light: bool) -> Option<Pixmap> {
-        self.dirty = false;
+        self.start_frame();
         let bw = (w as f32 * scale).round().max(1.0) as u32;
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
@@ -3353,6 +3382,41 @@ mod tests {
         core.cfg.critters = false;
         set(&mut core, Status::Done, now);
         assert_eq!(core.interval(), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_mouse_does_not_set_the_pace_of_drawing() {
+        let mut core = pill_core(1);
+        core.cfg.critters = true;
+        let (w, h) = core.desired_size();
+        assert!(core.needs_draw());
+        core.render(w, h, 1.0).unwrap();
+        assert!(!core.needs_draw());
+        // Enough to look at the pointer soon, but not for every step it takes.
+        core.pointer_motion(5.0, 5.0);
+        assert!(!core.needs_draw());
+        assert_eq!(core.interval(), Duration::from_millis(33));
+        core.drawn = Instant::now().checked_sub(Duration::from_millis(33));
+        assert!(core.needs_draw());
+        core.render(w, h, 1.0).unwrap();
+        assert!(!core.moved);
+        // What changes shows right away.
+        core.changed();
+        assert!(core.needs_draw());
+    }
+
+    #[test]
+    fn a_pointer_passing_over_the_pill_leaves_it_at_rest() {
+        let mut core = pill_core(1);
+        core.cfg.critters = true;
+        let s = core.state.sessions.get_mut("s0").unwrap();
+        (s.status, s.since) = (Status::Done, ipc::now_ms() - 60_000);
+        core.pointer_enter(5.0, 5.0);
+        core.pointer_leave();
+        assert_eq!(core.interval(), Duration::from_millis(50));
+        core.left_at = Instant::now().checked_sub(Duration::from_secs(1));
+        core.tick();
+        assert_eq!(core.interval(), Duration::from_millis(200));
     }
 
     #[test]

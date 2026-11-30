@@ -5,9 +5,10 @@
 
 use crate::animals::{Animal, Coat, Pen, cub, head, lower_half};
 use crate::critters::{Accessory, EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, Scene, look, over, pose, secs, spring};
-use crate::render::{Painter, Palette, Rgba};
+use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::state::{Session, Status};
 use crate::tiles;
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
 
@@ -311,17 +312,64 @@ impl Sky {
 
 pub(crate) const CORNER: f32 = 11.0;
 
+/// All that a landscape looks like, but for the stars that twinkle at night.
+#[derive(Clone, PartialEq)]
+struct View {
+    scale: f32,
+    size: (f32, f32),
+    long: f32,
+    sky: Sky,
+    middle: f32,
+    r: f32,
+    rows: Option<Vec<f32>>,
+    hush: bool,
+}
+
+/// The pill's and the panel's, which are both drawn while one turns into the other.
+const VIEWS: usize = 2;
+
+thread_local! {
+    /// Landscapes as last drawn, the latest first: they stand still while the animals move.
+    static DRAWN: RefCell<Vec<(View, Pixmap)>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The pill as a landscape, `w` x `h`, its animals taking up the first `long` along it: sky, sun or
 /// moon, hills, and the ground the holes are in, or with `rows` (the middles of the places down a
 /// column, `r` in radius) a ledge for each but the last, which stands on the ground. `at` is its
 /// top left corner in `p`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
+pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), size: (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
     let scale = p.scale;
+    let view = View { scale, size, long, sky, middle, r, rows: rows.map(<[f32]>::to_vec), hush };
+    let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
+    let (x, y) = ((at.0 * scale).round() as i32, (at.1 * scale).round() as i32);
+    let mut show = |pix: &Pixmap| p.pix.draw_pixmap(x, y, pix.as_ref(), &paint, Transform::identity(), None);
+    if sky == Sky::Night {
+        if let Some(pix) = scenery(&view, p.fonts, p.pal, t) {
+            show(&pix);
+        }
+        return;
+    }
+    DRAWN.with_borrow_mut(|drawn| {
+        match drawn.iter().position(|(v, _)| *v == view) {
+            Some(i) => drawn[..=i].rotate_right(1),
+            None => {
+                let Some(pix) = scenery(&view, p.fonts, p.pal, t) else { return };
+                drawn.insert(0, (view, pix));
+                drawn.truncate(VIEWS);
+            }
+        }
+        show(&drawn[0].1);
+    });
+}
+
+fn scenery(view: &View, fonts: &mut Fonts, pal: Palette, t: f32) -> Option<Pixmap> {
+    let &View { scale, size: (w, h), long, sky, middle, r, hush, .. } = view;
+    let rows = view.rows.as_deref();
     let (pw, ph) = ((w * scale).ceil() as u32 + 1, (h * scale).ceil() as u32 + 1);
-    let (Some(mut pix), Some(mut mask)) = (Pixmap::new(pw, ph), Mask::new(pw, ph)) else { return };
+    let (mut pix, mut mask) = (Pixmap::new(pw, ph)?, Mask::new(pw, ph)?);
     {
-        let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal: p.pal };
+        let mut q = Painter { pix: &mut pix, scale, fonts, pal };
         let (top, bottom) = sky.colors();
         // A column's sky ends at the ground under its last animal.
         let floor = |mid: f32| mid + r * GROUND - 0.5;
@@ -390,8 +438,7 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
         mask.fill_path(&path, FillRule::Winding, true, Transform::from_scale(scale, scale));
         pix.apply_mask(&mask);
     }
-    let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
-    p.pix.draw_pixmap((at.0 * scale).round() as i32, (at.1 * scale).round() as i32, pix.as_ref(), &paint, Transform::identity(), None);
+    Some(pix)
 }
 
 /// The sun or moon of a landscape whose sky is `h` high, crossing the first `long` of it.

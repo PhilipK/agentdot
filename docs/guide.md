@@ -221,6 +221,10 @@ the normal pill with all sessions. A finished turn hides again once you jump to 
 after `auto_hide_linger_secs`; questions and failures stay until you look at them or they resolve.
 `agentimals toggle` still opens the panel while hidden.
 
+Auto hide is also the mode for games on Linux: while anything is drawn above a fullscreen game, the
+compositor may not be able to hand the game's frames straight to the screen. Hidden, the overlay
+has no surface at all.
+
 `agentimals autohide` flips the mode at runtime and flashes "auto hide on" / "auto hide off" in the
 pill. That choice overrides `auto_hide` in the config and survives daemon restarts (it is kept in
 `agentimals-autohide.json` next to the socket/state file; delete it to fall back to the config).
@@ -421,7 +425,7 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
   `Notification`, `Stop`, `PreCompact`, `PermissionDenied`, `TaskCreated`, ...) run `agentimals hook`, which forwards the event JSON plus the terminal's
   process chain to the daemon over a local socket (`$XDG_RUNTIME_DIR/agentimals.sock` on Linux). It
   takes about 2 ms and exits silently when the daemon is down.
-* The daemon draws in software with tiny-skia and fontdue. On Linux it is a wlr layer shell
+* The daemon draws in software with tiny-skia. On Linux it is a wlr layer shell
   surface on the overlay layer, so it draws above fullscreen windows.
 * Sessions vanish when their `claude` or `copilot` process exits. Interrupts (Esc) fire no hook, so the daemon
   peeks at the transcript tail to notice them.

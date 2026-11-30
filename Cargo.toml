@@ -23,8 +23,7 @@ name = "agentimalsd"
 path = "src/bin/agentimalsd.rs"
 
 [dependencies]
-fontdue = "0.9.5"
-# fontdue maps characters through every cmap, Mac Roman included; we look them up in the Unicode ones.
+ab_glyph_rasterizer = "0.1.10"
 ttf-parser = "0.25.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
@@ -68,3 +67,8 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 gif = "0.13"
+
+# One process that is always there, and a hook that starts on every tool call: worth a slower build.
+[profile.release]
+lto = "fat"
+codegen-units = 1

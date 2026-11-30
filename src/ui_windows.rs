@@ -202,9 +202,13 @@ impl Win {
         self.update(false);
         let next = self.core.interval();
         if next != self.interval {
-            self.interval = next;
-            unsafe { SetTimer(self.hwnd, TIMER, next.as_millis() as u32, None) };
+            self.set_timer(next);
         }
+    }
+
+    fn set_timer(&mut self, next: Duration) {
+        self.interval = next;
+        unsafe { SetTimer(self.hwnd, TIMER, next.as_millis() as u32, None) };
     }
 
     /// Pointer position in logical px from a mouse message.
@@ -228,6 +232,17 @@ impl Win {
     }
 
     fn message(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
+        let handled = self.react(msg, lp);
+        // Bring the next tick forward if something now wants it sooner. Starting the timer anew
+        // at the same pace would put it off for as long as messages keep coming.
+        let next = self.core.interval();
+        if handled.is_some() && next < self.interval {
+            self.set_timer(next);
+        }
+        handled
+    }
+
+    fn react(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_AGENTIMALS => {
                 while let Ok((req, conn)) = self.rx.try_recv() {
