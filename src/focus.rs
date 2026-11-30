@@ -43,7 +43,7 @@ fn select_tab(origin: &Origin) -> Origin {
         let chain = crate::proc::chain_from(client.pid, 24);
         // The kitty window's own process is the chain member right below kitty. The pane's
         // KITTY_LISTEN_ON comes from whoever started the tmux server, so first try the socket
-        // the README's `listen_on` gives this kitty.
+        // the guide's `listen_on` gives this kitty.
         if let Some(i) = chain.iter().position(|(_, n)| n == "kitty")
             && i > 0
         {
