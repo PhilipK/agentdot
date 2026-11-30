@@ -715,7 +715,8 @@ impl Core {
         }
         self.state.sessions.values().any(|s| match s.status {
             Status::Working => true,
-            Status::NeedsInput | Status::Error => !s.seen,
+            Status::NeedsInput => true,
+            Status::Error => !s.seen,
             _ => false,
         })
     }
@@ -1448,7 +1449,7 @@ fn draw_round_dot(p: &mut Painter, cx: f32, cy: f32, s: &Session, t: f32) {
             p.circle(cx, cy, r - 0.5, if s.seen { c.a(0.55) } else { c });
         }
         Status::NeedsInput | Status::Error => {
-            if !s.seen {
+            if s.status == Status::NeedsInput || !s.seen {
                 let phase = (t * 1.1).fract();
                 p.circle(cx, cy, r + 0.5 + phase * 5.0, c.a(0.45 * (1.0 - phase)));
             }

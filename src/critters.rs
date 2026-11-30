@@ -464,11 +464,9 @@ pub fn pose(s: &Session, now: u64, t: f32) -> Pose {
         }
         Status::NeedsInput => {
             (p.eyes, p.mouth, p.say) = (Eyes::Big, Mouth::Open, Some(Say::Question));
-            if !s.seen {
-                let k = knock(e);
-                p.dy = -0.32 * k;
-                (p.sx, p.sy) = (1.0 - 0.07 * k, 1.0 + 0.1 * k);
-            }
+            let k = knock(e);
+            p.dy = -0.32 * k;
+            (p.sx, p.sy) = (1.0 - 0.07 * k, 1.0 + 0.1 * k);
         }
         Status::Error if s.limited => {
             (p.eyes, p.say) = (Eyes::Shut, Some(Say::Zzz));
