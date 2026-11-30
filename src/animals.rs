@@ -151,6 +151,14 @@ impl Animal {
         }
     }
 
+    /// Accessories that do not fit this animal's body, so it never gets them.
+    pub fn banned(self) -> &'static [Accessory] {
+        match self {
+            Frog => &[Accessory::Bow],
+            _ => &[],
+        }
+    }
+
     /// Height of its eyes and half the gap between them.
     fn eyes(self) -> (f32, f32) {
         match self {

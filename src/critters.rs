@@ -163,11 +163,12 @@ impl Accessory {
         }
     }
 
-    /// One of the least worn (so an unworn one while any is left), chosen by `seed`.
-    pub fn pick(worn: &[Accessory], seed: u64) -> Accessory {
+    /// One of the least worn (so an unworn one while any is left), chosen by `seed`, never one of `banned`.
+    pub fn pick(worn: &[Accessory], seed: u64, banned: &[Accessory]) -> Accessory {
         let count = |a: Accessory| worn.iter().filter(|&&w| w == a).count();
-        let least = Accessory::ALL.into_iter().map(count).min().unwrap_or(0);
-        let free: Vec<Accessory> = Accessory::ALL.into_iter().filter(|&a| count(a) == least).collect();
+        let allowed: Vec<Accessory> = Accessory::ALL.into_iter().filter(|a| !banned.contains(a)).collect();
+        let least = allowed.iter().map(|&a| count(a)).min().unwrap_or(0);
+        let free: Vec<Accessory> = allowed.into_iter().filter(|&a| count(a) == least).collect();
         free[(seed % free.len() as u64) as usize]
     }
 }
@@ -1071,6 +1072,7 @@ pub fn draw_duckling(p: &mut Painter, x: f32, cy: f32, t: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Animal;
 
     #[test]
     fn the_cast_has_distinct_names_and_bodies() {
@@ -1099,16 +1101,23 @@ mod tests {
     fn accessories_go_round() {
         // Alone, any look can come up.
         let n = Accessory::ALL.len() as u64;
-        assert_eq!((0..n).map(|seed| Accessory::pick(&[], seed)).collect::<Vec<_>>(), Accessory::ALL);
+        assert_eq!((0..n).map(|seed| Accessory::pick(&[], seed, &[])).collect::<Vec<_>>(), Accessory::ALL);
         // No look comes twice before all are worn.
         let mut worn = Vec::new();
         for i in 0..n {
-            let a = Accessory::pick(&worn, seed(&format!("s{i}")));
+            let a = Accessory::pick(&worn, seed(&format!("s{i}")), &[]);
             assert!(!worn.contains(&a));
             worn.push(a);
         }
         worn.push(Accessory::Plain);
-        assert!((0..n).all(|seed| Accessory::pick(&worn, seed) != Accessory::Plain));
+        assert!((0..n).all(|seed| Accessory::pick(&worn, seed, &[]) != Accessory::Plain));
+    }
+
+    #[test]
+    fn banned_accessories_are_never_picked() {
+        let n = Accessory::ALL.len() as u64;
+        assert!((0..n).all(|seed| Accessory::pick(&[], seed, &[Accessory::Bow]) != Accessory::Bow));
+        assert!(Animal::Frog.banned().contains(&Accessory::Bow));
     }
 
     #[test]
