@@ -9,7 +9,7 @@ pub mod focus;
 pub mod install;
 pub mod ipc;
 pub mod limits;
-mod message_window;
+pub mod message_window;
 pub mod migrate;
 pub mod overlay;
 pub mod pet;

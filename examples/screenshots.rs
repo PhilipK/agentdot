@@ -3,10 +3,12 @@
 //!     cargo run --release --example screenshots
 
 use agentimals::animals::Animal;
+use agentimals::busy::{self, Busy};
 use agentimals::config::{Art, Config, Large, Layout, Pick};
 use agentimals::critters::{self, Accessory, Critter, Scene, Species};
 use agentimals::ipc::now_ms;
 use agentimals::limits::{Hit, Window};
+use agentimals::message_window;
 use agentimals::overlay::Core;
 use agentimals::pet::Pet;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
@@ -176,7 +178,7 @@ fn c(hex: u32, a: f32) -> Color {
 }
 
 /// Dark desktop with a soft glow and a terminal window behind the overlay corner.
-fn backdrop(w: f32, h: f32) -> Pixmap {
+fn backdrop(w: f32, h: f32, title: &str) -> Pixmap {
     let (pw, ph) = ((w * SCALE) as u32, (h * SCALE) as u32);
     let mut pix = Pixmap::new(pw, ph).unwrap();
     let (fw, fh) = (pw as f32, ph as f32);
@@ -214,7 +216,8 @@ fn backdrop(w: f32, h: f32) -> Pixmap {
     for (i, hex) in [0xf38ba8, 0xf9e2af, 0xa6e3a1].into_iter().enumerate() {
         p.circle(tx + 14.0 + i as f32 * 14.0, ty + 12.0, 4.0, Rgba::hex(hex).a(0.8));
     }
-    p.text("claude · webapp", tx + tw / 2.0 - 38.0, ty + 16.0, 10.5, false, SUBTLE.a(0.8));
+    let title_w = p.fonts.measure(title, 10.5, false);
+    p.text(title, tx + (tw - title_w) / 2.0, ty + 16.0, 10.5, false, SUBTLE.a(0.8));
     // Abstract code lines.
     let lines: &[(f32, &[(f32, u32)])] = &[
         (0.0, &[(28.0, 0xcba6f7), (60.0, 0x89b4fa), (90.0, 0x6c7086)]),
@@ -281,6 +284,22 @@ fn corner_shot(scene: &mut Pixmap, core: &mut Core, scene_w: f32) -> (f32, f32, 
     (x, y, w, h)
 }
 
+/// `text` centered on `cx`.
+fn centered(p: &mut Painter, text: &str, cx: f32, y: f32, size: f32, color: Rgba) {
+    let tw = p.fonts.measure(text, size, false);
+    p.text(text, cx - tw / 2.0, y, size, false, color);
+}
+
+/// What is going on, on a chip along the bottom of a moving scene.
+fn subtitle(scene: &mut Pixmap, fonts: &mut Fonts, text: &str, w: f32, h: f32) {
+    let mut p = Painter { pix: scene, scale: SCALE, fonts, pal: Palette::default() };
+    let tw = p.fonts.measure(text, 14.0, true);
+    let (cw, ch) = (tw + 28.0, 28.0);
+    let (x, y) = ((w - cw) / 2.0, h - ch - 6.0);
+    p.rrect(x, y, cw, ch, ch / 2.0, Some(Rgba::hex(0x11111b).a(0.95)), Some((TEXT.a(0.2), 1.0)));
+    p.text(text, x + 14.0, y + 19.0, 14.0, true, TEXT);
+}
+
 fn save_png(pix: &Pixmap, name: &str) {
     let path = Path::new("docs").join(name);
     pix.save_png(&path).unwrap();
@@ -290,12 +309,15 @@ fn save_png(pix: &Pixmap, name: &str) {
 // --- images --------------------------------------------------------------------------------
 
 /// Sessions work, one finishes, one asks for permission; the pointer glides in, the panel
-/// opens over the asking session, the pointer leaves and the pill returns.
+/// opens, a click on the asking session jumps to its terminal and the pill returns. Subtitles say
+/// what is going on.
 fn hero() {
-    let (w, h) = (500.0, 392.0);
-    let bg = backdrop(w, h);
+    let (w, h) = (500.0, 430.0);
+    let bg = backdrop(w, h, "claude · webapp");
+    let jumped = backdrop(w, h, "claude · api");
+    let mut fonts = Fonts::load();
     let fps = 20.0;
-    let (done_at, ask_at, move_at, open_at, close_at, end) = (1.2, 2.4, 3.6, 4.8, 7.8, 8.8);
+    let (done_at, ask_at, move_at, open_at, close_at, end) = (2.0, 4.0, 5.6, 6.8, 10.6, 12.8);
     let path = Path::new("docs").join("hero.gif");
     let mut enc = gif::Encoder::new(File::create(&path).unwrap(), (w * SCALE) as u16, (h * SCALE) as u16, &[]).unwrap();
     enc.set_repeat(gif::Repeat::Infinite).unwrap();
@@ -342,8 +364,22 @@ fn hero() {
             .filter(|_| expanded)
             .map(|(px, py)| ((px - origin.0) as f64, (py - origin.1) as f64));
         core.demo_pose(expanded, hover, None, t);
-        let mut scene = bg.clone();
+        let mut scene = if t < close_at { bg.clone() } else { jumped.clone() };
         corner_shot(&mut scene, core, w);
+        let text = if t < done_at {
+            "Three sessions at work, one asleep"
+        } else if t < ask_at {
+            "docs is done: your move"
+        } else if t < move_at {
+            "api needs your permission"
+        } else if t < open_at + 2.0 {
+            "Hover for the details"
+        } else if t < close_at {
+            "Click a row to jump there"
+        } else {
+            "You are in its terminal"
+        };
+        subtitle(&mut scene, &mut fonts, text, w, h);
         if let Some((px, py)) = ptr {
             cursor(&mut scene, px, py);
         }
@@ -383,7 +419,7 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
             rgba.extend_from_slice(&[px.red(), px.green(), px.blue(), 255]);
         }
     }
-    let mut frame = gif::Frame::from_rgba_speed((x1 - x0) as u16, (y1 - y0) as u16, &mut rgba, 10);
+    let mut frame = gif::Frame::from_rgba_speed((x1 - x0) as u16, (y1 - y0) as u16, &mut rgba, 2);
     frame.left = x0 as u16;
     frame.top = y0 as u16;
     frame.delay = delay;
@@ -391,18 +427,111 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
     enc.write_frame(&frame).unwrap();
 }
 
-/// The panel open over the busy sessions, pointer on the api row.
+/// The panel open over the busy sessions, pointer on the api row, with a note on each part.
 fn panel() {
-    let (w, h) = (500.0, 392.0);
-    let mut scene = backdrop(w, h);
+    let (w, h) = (560.0, 420.0);
+    let mut scene = backdrop_plain(w, h);
     let mut core = Core::demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
     let (px, py) = (w0 as f32 - 34.0, 134.0);
     core.demo_pose(true, Some((px as f64, py as f64)), None, 0.4);
-    let (x, y, _, _) = corner_shot(&mut scene, &mut core, w);
+    let (x, y, pw, ph) = corner_shot(&mut scene, &mut core, w);
     cursor(&mut scene, x + px, y + py);
+    let mut fonts = Fonts::load();
+    let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+    // Heights of the panel's lines, measured from its top.
+    let notes = [
+        ("repository, and time in this state", 20.0),
+        ("session title", 36.0),
+        ("branch and current tool", 51.0),
+        ("task list", 67.0),
+        ("subagents", 91.0),
+        ("the whole question", 181.0),
+        ("click a row: to its terminal", 207.0),
+        ("right click: dismiss it", 248.0),
+        ("last answer", 265.0),
+        ("refused by auto mode", 340.0),
+        ("5 hour limit", 362.0),
+    ];
+    for (text, at) in notes {
+        let ty = y + at;
+        let tw = p.fonts.measure(text, 11.0, false);
+        p.text(text, x - 26.0 - tw, ty + 4.0, 11.0, false, TEXT.a(0.85));
+        p.rrect(x - 21.0, ty - 0.5, 17.0, 1.0, 0.5, Some(SUBTLE.a(0.7)), None);
+        p.circle(x - 4.0, ty, 2.0, SUBTLE);
+    }
+    let below = y + ph;
+    p.rrect(x + pw - 17.5, below + 2.0, 1.0, 8.0, 0.5, Some(SUBTLE.a(0.7)), None);
+    p.text("settings", x + pw - 17.0 - p.fonts.measure("settings", 11.0, false), below + 21.0, 11.0, false, TEXT.a(0.85));
+    let week = "weekly limit";
+    p.text(week, x + pw - 66.0 - p.fonts.measure(week, 11.0, false), below + 21.0, 11.0, false, TEXT.a(0.85));
     save_png(&scene, "panel.png");
+}
+
+/// Writing a working session a message: the bubble on its row, the box, and when it gets there.
+fn message() {
+    let (w, h) = (500.0, 430.0);
+    let bg = backdrop(w, h, "claude · webapp");
+    let mut fonts = Fonts::load();
+    let fps = 20.0;
+    let (open_at, click_at, type_at, sent_at, end) = (1.2, 3.4, 4.0, 7.4, 10.2);
+    let line = "Also add a test for logout";
+    let path = Path::new("docs").join("message.gif");
+    let mut enc = gif::Encoder::new(File::create(&path).unwrap(), (w * SCALE) as u16, (h * SCALE) as u16, &[]).unwrap();
+    enc.set_repeat(gif::Repeat::Infinite).unwrap();
+    let cfg = || Config { messages: true, ..Config::default() };
+    let pill_w = Core::demo(cfg(), busy_at(1)).desired_size().0 as f32;
+    let start = (190.0, 240.0);
+    let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
+    let bubble = (w - MARGIN - 19.0, MARGIN + 20.0);
+    let glide = |a: (f32, f32), b: (f32, f32), k: f32| {
+        let k = k.clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
+    };
+    let mut prev: Option<Pixmap> = None;
+    for i in 0..(end * fps) as usize {
+        let t = i as f32 / fps;
+        let ptr = if t < open_at { glide(start, pill, t / (open_at - 0.2)) } else { glide(pill, bubble, (t - open_at - 0.3) / 0.9) };
+        let expanded = (open_at..click_at + 0.3).contains(&t);
+        let core = &mut Core::demo(cfg(), busy_at(1));
+        core.demo_pose(expanded, None, None, t);
+        let left = w - MARGIN - core.desired_size().0 as f32;
+        let hover = expanded.then_some(((ptr.0 - left) as f64, (ptr.1 - MARGIN) as f64));
+        core.demo_pose(expanded, hover, None, t);
+        let mut scene = bg.clone();
+        corner_shot(&mut scene, core, w);
+        if (click_at + 0.3..sent_at).contains(&t) {
+            // The box in a plain window frame.
+            let (bw, bh, bar) = (message_window::W, message_window::H, 24.0);
+            let (bx, by) = ((w - bw) / 2.0, 150.0);
+            let typed: String = line.chars().take(((t - type_at).max(0.0) * 11.0) as usize).collect();
+            let mut win = Pixmap::new((bw * SCALE) as u32, (bh * SCALE) as u32).unwrap();
+            let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+            message_window::paint(&mut p, Some("webapp"), &typed, None, bw, bh);
+            let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+            p.rrect(bx - 1.0, by - bar - 1.0, bw + 2.0, bh + bar + 2.0, 8.0, Some(Rgba::hex(0x181825)), Some((TEXT.a(0.25), 1.0)));
+            centered(&mut p, "Message webapp", w / 2.0, by - 8.0, 11.0, SUBTLE);
+            place(&mut scene, &win, bx, by);
+        }
+        let text = if t < open_at + 0.9 {
+            "Hover a session at work"
+        } else if t < click_at + 0.3 {
+            "Click its speech bubble"
+        } else if t < sent_at {
+            "Write a line, press Enter"
+        } else {
+            "Claude gets it when this turn ends"
+        };
+        subtitle(&mut scene, &mut fonts, text, w, h);
+        if t < click_at + 0.3 {
+            cursor(&mut scene, ptr.0, ptr.1);
+        }
+        write_gif_frame(&mut enc, &scene, prev.as_ref(), (100.0 / fps) as u16);
+        prev = Some(scene);
+    }
+    println!("wrote {}", path.display());
 }
 
 /// One pill per status, captioned, on a plain backdrop: critters, or the plain dots.
@@ -424,38 +553,46 @@ fn states(critters: bool) {
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let mut quiet = base(Status::Working, "Bash · npm run build", false);
     quiet.quiet_since = Some(now_ms() - 12 * MIN);
-    let cases: Vec<(&str, Session, f32)> = vec![
-        ("working", working, 0.30),
-        ("subagents", agents, 0.30),
-        ("your move", base(Status::Done, "Done", false), 0.0),
-        ("question", base(Status::NeedsInput, "Allow?", false), 0.22),
-        ("failed", base(Status::Error, "Failed", false), 0.22),
-        ("idle", base(Status::Idle, "Ready", false), 0.0),
-        ("compacting", compacting, 0.35),
-        ("task list 2/5", tasked, 0.30),
-        ("auto mode denied", denied, 0.30),
-        ("quiet 12m", quiet, 0.30),
+    let mut limited = base(Status::Error, "Usage limit reached", true);
+    limited.limited = true;
+    let cases: Vec<(&str, &str, Session, f32)> = vec![
+        ("working", if critters { "the badge says on what" } else { "turn running" }, working, 0.30),
+        ("subagents", if critters { "its young, up to three" } else { "in orbit, up to three" }, agents, 0.30),
+        ("your move", "turn finished", base(Status::Done, "Done", false), 0.0),
+        ("question", "waits for your answer", base(Status::NeedsInput, "Allow?", false), 0.22),
+        ("failed", "API error", base(Status::Error, "Failed", false), 0.22),
+        ("idle", "nothing to do", base(Status::Idle, "Ready", false), 0.0),
+        ("compacting", "making room in its context", compacting, 0.35),
+        ("task list 2/5", "two of five done", tasked, 0.30),
+        ("auto mode denied", "a tool call was refused", denied, 0.30),
+        ("quiet 12m", "maybe stuck", quiet, 0.30),
+        ("limit reached", "counts down to its return", limited, 0.30),
     ];
     // Only dots carry the task bar and the denial badge.
     let cases: Vec<_> =
         cases.into_iter().filter(|c| !critters || !["task list 2/5", "auto mode denied"].contains(&c.0)).collect();
-    let cell_w = 118.0;
+    let cell_w = 150.0;
     let rows = cases.len().div_ceil(3) as f32;
-    let cell_h = if critters { 78.0 } else { 66.0 };
+    let cell_h = if critters { 92.0 } else { 80.0 };
     let (w, h) = (cell_w * 3.0 + 16.0, rows * cell_h + 12.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
-    for (i, (caption, s, t)) in cases.into_iter().enumerate() {
+    for (i, (caption, note, s, t)) in cases.into_iter().enumerate() {
         let (col, rowi) = ((i % 3) as f32, (i / 3) as f32);
-        let mut core = Core::demo(Config { critters, ..Config::default() }, state(vec![s], None));
+        let limited = s.limited;
+        let mut st = state(vec![s], None);
+        if limited {
+            st.limits.hit = Some(Hit { until: now_ms() + HOUR + 23 * MIN + 45_500, weekly: false, at: now_ms() - 60_000 });
+        }
+        let mut core = Core::demo(Config { critters, ..Config::default() }, st);
         core.demo_pose(false, None, None, t);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + col * cell_w + cell_w / 2.0;
         let top = 14.0 + rowi * cell_h;
         place(&mut scene, &pix, cx - pw / 2.0, top);
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-        let tw = p.fonts.measure(caption, 11.0, false);
-        p.text(caption, cx - tw / 2.0, top + ph + 20.0, 11.0, false, SUBTLE);
+        centered(&mut p, caption, cx, top + ph + 19.0, 12.0, TEXT);
+        centered(&mut p, note, cx, top + ph + 34.0, 10.0, SUBTLE);
     }
     save_png(&scene, if critters { "states.png" } else { "dots.png" });
 }
@@ -478,27 +615,46 @@ fn limits() {
         Some(100.0),
     );
     blocked.limits.hit = Some(Hit { until: now + HOUR + 23 * MIN + 45_500, weekly: false, at: now - 60_000 });
-    let cases: Vec<(&str, State)> = vec![
-        ("32% used", state(two(), Some(32.0))),
-        ("63% used", state(two(), Some(63.0))),
-        ("88% used", state(two(), Some(88.0))),
-        ("limit hit, countdown", blocked),
+    let cases: Vec<(&str, &str, State)> = vec![
+        ("32% used", "morning", state(two(), Some(32.0))),
+        ("63% used", "afternoon", state(two(), Some(63.0))),
+        ("88% used", "dusk", state(two(), Some(88.0))),
+        ("limit reached", "night, until the limit resets", blocked),
     ];
-    let cell_w = 104.0;
-    let (w, h) = (cell_w * 4.0 + 16.0, 80.0);
+    let cell_w = 128.0;
+    let (w, h) = (cell_w * 4.0 + 16.0, 98.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
-    for (i, (caption, st)) in cases.into_iter().enumerate() {
+    for (i, (caption, note, st)) in cases.into_iter().enumerate() {
         let mut core = Core::demo(Config::default(), st);
         core.demo_pose(false, None, None, 0.3);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + i as f32 * cell_w + cell_w / 2.0;
         place(&mut scene, &pix, cx - pw / 2.0, 14.0);
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-        let tw = p.fonts.measure(caption, 11.0, false);
-        p.text(caption, cx - tw / 2.0, 14.0 + ph + 20.0, 11.0, false, SUBTLE);
+        centered(&mut p, caption, cx, 14.0 + ph + 19.0, 12.0, TEXT);
+        centered(&mut p, note, cx, 14.0 + ph + 34.0, 10.0, SUBTLE);
     }
     save_png(&scene, "limits.png");
+}
+
+/// The badges a working animal wears, one per kind of work.
+fn badges() {
+    let all: Vec<Busy> = Busy::all().into_iter().filter(|b| !matches!(b, Busy::Squeeze | Busy::Quiet)).collect();
+    let cell_w = 100.0;
+    let (w, h) = (cell_w * 5.0 + 16.0, 130.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut fonts = Fonts::load();
+    let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
+    for (i, b) in all.into_iter().enumerate() {
+        let (row, col) = (i / 5, i % 5);
+        // Nine badges: the second row of four is centered.
+        let indent = if row == 1 { cell_w / 2.0 } else { 0.0 };
+        let (x, y) = (8.0 + indent + (col as f32 + 0.5) * cell_w, 28.0 + row as f32 * 58.0);
+        busy::draw(&mut p, x, y, 2.6, 0.4, b);
+        centered(&mut p, b.name(), x, y + 29.0, 11.0, TEXT);
+    }
+    save_png(&scene, "badges.png");
 }
 
 /// Close ups for checking critters by eye; nothing the README uses.
@@ -573,7 +729,7 @@ fn cast() {
         ("failed", Status::Error, false),
     ];
     let (cell_w, cell_h, left) = (46.0, 48.0, 62.0);
-    let (w, h) = (left + Animal::ALL.len() as f32 * cell_w + 14.0, 40.0 + (states.len() + 1) as f32 * cell_h + 24.0);
+    let (w, h) = (left + Animal::ALL.len() as f32 * cell_w + 14.0, 40.0 + (states.len() + 1) as f32 * cell_h + 44.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
@@ -600,13 +756,14 @@ fn cast() {
     for (j, (name, ..)) in states.iter().enumerate() {
         label(name, 14.0, 66.0 + j as f32 * cell_h);
     }
-    label("twelve cats", 10.0, 80.0 + states.len() as f32 * cell_h);
+    label("looks", 14.0, 80.0 + states.len() as f32 * cell_h);
+    label("one animal per repository; sessions in the same one wear different looks", left + 10.0, 112.0 + states.len() as f32 * cell_h);
     save_png(&scene, "critter-cast.png");
 }
 
 /// The same sessions in each style.
 fn styles() {
-    let cases = [("burrow", Art::Burrow), ("tiles", Art::Tiles), ("classic", Art::Classic)];
+    let cases = [("burrow (default)", Art::Burrow), ("tiles", Art::Tiles), ("classic", Art::Classic)];
     let (w, h) = (500.0, 90.0);
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
@@ -738,8 +895,10 @@ fn main() {
     styles();
     agentimals::animals::icon(256).unwrap().save_png("docs/icon.png").unwrap();
     limits();
+    badges();
     panel();
     layouts();
     menubar();
     hero();
+    message();
 }

@@ -14,8 +14,8 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId, WindowLevel};
 
-const W: f32 = 440.0;
-const H: f32 = 112.0;
+pub const W: f32 = 440.0;
+pub const H: f32 = 112.0;
 const PAD: f32 = 14.0;
 const BOX_Y: f32 = 36.0;
 const BOX_H: f32 = 34.0;
@@ -129,6 +129,42 @@ fn tail(fonts: &Fonts, text: &str, max: f32) -> String {
     format!("…{}", &text[start..])
 }
 
+/// The box's content: a line of `text` being written to `project`'s session.
+pub fn paint(p: &mut Painter, project: Option<&str>, text: &str, error: Option<&str>, lw: f32, lh: f32) {
+    let pal = p.pal;
+    p.rrect(0.0, 0.0, lw, lh, 0.0, Some(pal.background), None);
+    if POPUP {
+        // No frame of its own, so an edge like the panel's.
+        p.rrect(0.5, 0.5, lw - 1.0, lh - 1.0, 0.0, None, Some((pal.text.a(0.22), 1.0)));
+    }
+
+    let to = match project {
+        Some(name) => format!("Message to {name}"),
+        None => "Message to the session".into(),
+    };
+    let to = p.fonts.fit(&to, 12.5, true, lw - 2.0 * PAD);
+    p.text(&to, PAD, 24.0, 12.5, true, pal.text);
+
+    p.rrect(PAD, BOX_Y, lw - 2.0 * PAD, BOX_H, 8.0, Some(pal.text.a(0.06)), Some((pal.text.a(0.22), 1.0)));
+    let (tx, ty) = (PAD + 10.0, BOX_Y + BOX_H / 2.0 + 4.5);
+    let shown = tail(p.fonts, text, lw - 2.0 * PAD - 24.0);
+    let used = if text.is_empty() {
+        p.text("Type a message", tx, ty, SIZE, false, pal.faint);
+        0.0
+    } else {
+        p.text(&shown, tx, ty, SIZE, false, pal.text)
+    };
+    p.rrect(tx + used + 1.0, BOX_Y + 9.0, 1.5, BOX_H - 18.0, 0.5, Some(pal.working), None);
+
+    match error {
+        Some(e) => {
+            let e = p.fonts.fit(e, 11.0, false, lw - 2.0 * PAD);
+            p.text(&e, PAD, 94.0, 11.0, false, pal.error)
+        }
+        None => p.text("Claude reads it when this step ends · Esc cancels", PAD, 94.0, 11.0, false, pal.subtle),
+    };
+}
+
 struct Open {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
@@ -220,37 +256,7 @@ impl App {
         let pal = self.pal;
         let lh = size.height as f32 / scale;
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal };
-        p.rrect(0.0, 0.0, lw, lh, 0.0, Some(pal.background), None);
-        if POPUP {
-            // No frame of its own, so an edge like the panel's.
-            p.rrect(0.5, 0.5, lw - 1.0, lh - 1.0, 0.0, None, Some((pal.text.a(0.22), 1.0)));
-        }
-
-        let to = match &self.project {
-            Some(name) => format!("Message to {name}"),
-            None => "Message to the session".into(),
-        };
-        let to = p.fonts.fit(&to, 12.5, true, lw - 2.0 * PAD);
-        p.text(&to, PAD, 24.0, 12.5, true, pal.text);
-
-        p.rrect(PAD, BOX_Y, lw - 2.0 * PAD, BOX_H, 8.0, Some(pal.text.a(0.06)), Some((pal.text.a(0.22), 1.0)));
-        let (tx, ty) = (PAD + 10.0, BOX_Y + BOX_H / 2.0 + 4.5);
-        let shown = tail(p.fonts, &self.text, lw - 2.0 * PAD - 24.0);
-        let used = if self.text.is_empty() {
-            p.text("Type a message", tx, ty, SIZE, false, pal.faint);
-            0.0
-        } else {
-            p.text(&shown, tx, ty, SIZE, false, pal.text)
-        };
-        p.rrect(tx + used + 1.0, BOX_Y + 9.0, 1.5, BOX_H - 18.0, 0.5, Some(pal.working), None);
-
-        match &self.error {
-            Some(e) => {
-                let e = p.fonts.fit(e, 11.0, false, lw - 2.0 * PAD);
-                p.text(&e, PAD, 94.0, 11.0, false, pal.error)
-            }
-            None => p.text("Claude reads it when this step ends · Esc cancels", PAD, 94.0, 11.0, false, pal.subtle),
-        };
+        paint(&mut p, self.project.as_deref(), &self.text, self.error.as_deref(), lw, lh);
 
         let Ok(mut buf) = o.surface.buffer_mut() else { return };
         // The background is opaque, so premultiplied RGBA is plain RGB here; softbuffer takes 0RGB.

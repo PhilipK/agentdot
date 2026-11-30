@@ -16,48 +16,45 @@ Runs on Linux (built for KDE Plasma on Wayland), Windows and macOS. [Install](#i
 
 ## What is it doing?
 
-The further out of its hole, the more it wants you. Questions and failures also play a sound.
+<p align="center">
+  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, quiet, limit reached, each with what it means" width="466">
+</p>
 
 <p align="center">
-  <img src="docs/states.png" alt="an agentimal in each state: working, subagents, your move, question, failed, idle, compacting, quiet" width="370">
+  <img src="docs/badges.png" alt="the badges of a working agentimal: thinking, reading, searching, writing, running, browsing, planning, waiting on agents, using a tool" width="516">
 </p>
 
 ## Whose is it?
 
-Each repository has its own animal, with its own voice. Accessories tell its sessions apart.
-
 <p align="center">
-  <img src="docs/critter-cast.png" alt="all thirteen animals asleep, working, done, asking and failed, and a cat in each of the 12 looks" width="628">
+  <img src="docs/critter-cast.png" alt="all thirteen animals asleep, working, done, asking and failed, and a cat in each of the 12 looks; one animal per repository, sessions in the same one wear different looks" width="628">
 </p>
 
 ## Hover for the details
 
-Click a row to jump to its terminal, right click to dismiss it. Drag the pill to move it anywhere.
-
 <p align="center">
-  <img src="docs/panel.png" alt="expanded panel listing four sessions with branches, a task list, subagents, a permission prompt and plan usage" width="500">
+  <img src="docs/panel.png" alt="expanded panel with a note on each part: repository, title, branch and current tool, task list, subagents, question, last answer, denials, usage limits, settings" width="560">
 </p>
 
-Turn on "Message bubble" in the settings to also [write to a working Claude Code
-session](docs/guide.md#messages) from its row.
+## Write to a session at work
+
+<p align="center">
+  <img src="docs/message.gif" alt="hover a working session, click its speech bubble, write a line, press Enter; Claude gets it when the turn ends" width="500">
+</p>
+
+Claude Code only. Off until you turn on "Message bubble" in the settings ([more](docs/guide.md#messages)).
 
 ## How much of the plan is left?
 
-The sky goes from morning to dusk as you spend your 5 hour limit.
-
 <p align="center">
-  <img src="docs/limits.png" alt="the sky at 32, 63 and 88 percent used, and the night with the limit countdown" width="430">
+  <img src="docs/limits.png" alt="the sky as a day: morning at 32 percent used, afternoon at 63, dusk at 88, and night with a countdown once the limit is reached" width="528">
 </p>
 
 ## Make it yours
 
-Three styles:
-
 <p align="center">
   <img src="docs/styles.png" alt="the same four sessions as a burrow, as tiles and in the classic style" width="500">
 </p>
-
-A row or a column, at two sizes:
 
 <p align="center">
   <img src="docs/layouts.png" alt="the pill as a row and as a column, each at normal and at large size" width="500">
@@ -66,7 +63,7 @@ A row or a column, at two sizes:
 Plain dots, when faces are too much:
 
 <p align="center">
-  <img src="docs/dots.png" alt="plain dots in each state" width="370">
+  <img src="docs/dots.png" alt="plain dots in each state" width="466">
 </p>
 
 On macOS they live in the menu bar:
