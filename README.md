@@ -18,7 +18,7 @@ about its session.
 Hover the agentimals for the details, click a row to jump straight to that terminal.
 
 * **See it at a glance:** working, done, asking, failed, idle, each further out of its hole than the last.
-* **Know who it is:** each repository has its own animal, twelve in all, with a coat and a voice of its own.
+* **Know who it is:** each repository has its own animal, thirteen in all, with a coat and a voice of its own.
 * **Never miss a prompt:** permission prompts and questions pulse orange, name the project and
   play a sound; the panel shows the whole question.
 * **Subagents included:** the young of their parent, in front of its hole and in the panel.
@@ -61,12 +61,12 @@ their row, larger, and follow the pointer with their eyes.
 ### An animal per repository
 
 <p align="center">
-  <img src="docs/critter-cast.png" alt="all twelve animals asleep, working, done, asking and failed, and a cat in each of the 12 looks" width="628">
+  <img src="docs/critter-cast.png" alt="all thirteen animals asleep, working, done, asking and failed, and a cat in each of the 12 looks" width="628">
 </p>
 
 A repository gets an animal the first time a session runs there and keeps it, worktrees included.
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
-With more than twelve repositories some share. Each session also has one of 12 looks (plain, or an
+With more than thirteen repositories some share. Each session also has one of 12 looks (plain, or an
 accessory such as a scarf, a top hat or a balloon), worn only while two of a kind are on screen.
 Turn Accessories off in the settings, or set `accessories` to `false`, and nobody wears any.
 

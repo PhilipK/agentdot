@@ -587,7 +587,9 @@ fn cast() {
         for (j, &(_, status, seen)) in states.iter().enumerate() {
             put(x, 56.0 + j as f32 * cell_h, critter(a.name(), Accessory::Plain), status, seen);
         }
-        put(x, 70.0 + states.len() as f32 * cell_h, critter("cat", Accessory::ALL[i]), Status::Working, true);
+        if let Some(&worn) = Accessory::ALL.get(i) {
+            put(x, 70.0 + states.len() as f32 * cell_h, critter("cat", worn), Status::Working, true);
+        }
     }
     let mut label = |text: &str, x: f32, y: f32| {
         p.text(text, x, y, 11.0, false, SUBTLE);
