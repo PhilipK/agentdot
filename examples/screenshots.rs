@@ -126,7 +126,7 @@ fn busy_at(stage: u8) -> State {
     web.pet.context = Some(64);
     web.tasks = tasks(&["Reproduce the loop", "Find the redirect source", "Fix session check", "Add tests", "Update changelog"], 2);
     let api = match stage {
-        0 | 1 => session("b", "api", "Add rate limiting", Status::Working, "Edit · limiter.rs", 50_000, false),
+        0 | 1 => session("b", "api", "Add rate limiting", Status::Working, "Bash · cargo test limiter", 50_000, false),
         _ => session(
             "b",
             "api",
@@ -138,7 +138,7 @@ fn busy_at(stage: u8) -> State {
         ),
     };
     let docs = match stage {
-        0 => session("c", "docs", "Rewrite quickstart", Status::Working, "Write · quickstart.md", 90_000, false),
+        0 => session("c", "docs", "Rewrite quickstart", Status::Working, "Read · getting-started.md", 90_000, false),
         _ => session(
             "c",
             "docs",
