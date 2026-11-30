@@ -2,6 +2,7 @@ pub mod animals;
 pub mod autohide;
 pub mod burrow;
 pub mod busy;
+pub mod clock;
 pub mod config;
 pub mod critters;
 pub mod display;

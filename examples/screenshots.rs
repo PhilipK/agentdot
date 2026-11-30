@@ -4,16 +4,15 @@
 
 use agentimals::animals::Animal;
 use agentimals::busy::{self, Busy};
-use agentimals::config::{Art, Config, Large, Layout, Pick};
+use agentimals::config::{Art, Config, Corner, Large, Layout, Pick};
 use agentimals::critters::{self, Accessory, Critter, Scene, Species};
-use agentimals::ipc::now_ms;
 use agentimals::limits::{Hit, Window};
 use agentimals::message_window;
 use agentimals::overlay::Core;
 use agentimals::pet::Pet;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
 use agentimals::settings::{self, Home, Model};
-use agentimals::state::{Compaction, Denial, Origin, Session, State, Status, Subagent, Task, TaskState};
+use agentimals::state::{Agent, Compaction, Denial, Exit, Origin, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
 use tiny_skia::{
@@ -31,8 +30,11 @@ const TEXT: Rgba = Rgba::hex(0xcdd6f4);
 const MIN: u64 = 60_000;
 const HOUR: u64 = 60 * MIN;
 
+/// When all of this happens, so that unchanged code draws unchanged images.
+const NOW: u64 = 1_800_000_000_000;
+
 fn session(id: &str, project: &str, title: &str, status: Status, activity: &str, since_ago: u64, seen: bool) -> Session {
-    let now = now_ms();
+    let now = NOW;
     Session {
         id: id.into(),
         cwd: format!("/home/me/src/{project}"),
@@ -66,7 +68,7 @@ fn session(id: &str, project: &str, title: &str, status: Status, activity: &str,
 }
 
 fn agent(id: &str, kind: &str, task: &str, activity: &str, started_ago: u64, finished_ago: Option<u64>) -> Subagent {
-    let now = now_ms();
+    let now = NOW;
     Subagent {
         id: id.into(),
         agent_type: kind.into(),
@@ -96,12 +98,12 @@ fn tasks(subjects: &[&str], done: usize) -> Vec<Task> {
 }
 
 fn denial(what: &str, reason: &str, ago: u64) -> Denial {
-    Denial { what: what.into(), reason: Some(reason.into()), at: now_ms() - ago }
+    Denial { what: what.into(), reason: Some(reason.into()), at: NOW - ago }
 }
 
 fn state(sessions: Vec<Session>, used: Option<f32>) -> State {
     let mut st = State::default();
-    let now = now_ms();
+    let now = NOW;
     for (i, mut s) in sessions.into_iter().enumerate() {
         s.started = now - 3 * HOUR + i as u64 * MIN;
         st.sessions.insert(s.id.clone(), s);
@@ -164,6 +166,10 @@ fn busy_at(stage: u8) -> State {
 
 fn busy() -> State {
     busy_at(2)
+}
+
+fn demo(cfg: Config, state: State) -> Core {
+    Core::demo_at(cfg, state, NOW)
 }
 
 // --- scene ---------------------------------------------------------------------------------
@@ -326,7 +332,7 @@ fn hero() {
     let mut prev: Option<Pixmap> = None;
     // Pointer path: from the lower left to the pill, down to the api row (right of its text),
     // then off the bottom.
-    let pill_w = Core::demo(Config::default(), busy()).desired_size().0 as f32;
+    let pill_w = demo(Config::default(), busy()).desired_size().0 as f32;
     let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
     let row = (w - MARGIN - 34.0, MARGIN + 134.0);
     let away = (w - 150.0, h + 10.0);
@@ -351,13 +357,13 @@ fn hero() {
         let stage = if t < done_at { 0 } else if t < ask_at { 1 } else { 2 };
         // Critters move by when things happened, so date each event back from this frame.
         let mut st = busy_at(stage);
-        let at = |event: f32| now_ms() - ((t - event) * 1000.0) as u64;
+        let at = |event: f32| NOW - ((t - event) * 1000.0) as u64;
         for (id, from, event) in [("c", 1, done_at), ("b", 2, ask_at)] {
             if stage >= from {
                 st.sessions.get_mut(id).unwrap().since = at(event);
             }
         }
-        let core = &mut Core::demo(Config::default(), st);
+        let core = &mut demo(Config::default(), st);
         let expanded = (open_at..close_at + 0.15).contains(&t);
         core.demo_pose(expanded, None, None, t);
         let size = core.desired_size();
@@ -433,7 +439,7 @@ fn write_gif_frame(enc: &mut gif::Encoder<File>, cur: &Pixmap, prev: Option<&Pix
 fn panel() {
     let (w, h) = (560.0, 420.0);
     let mut scene = backdrop_plain(w, h);
-    let mut core = Core::demo(Config::default(), busy());
+    let mut core = demo(Config::default(), busy());
     core.demo_pose(true, None, None, 0.4);
     let (w0, _) = core.desired_size();
     let (px, py) = (w0 as f32 - 34.0, 134.0);
@@ -483,7 +489,7 @@ fn message() {
     let mut enc = gif::Encoder::new(File::create(&path).unwrap(), (w * SCALE) as u16, (h * SCALE) as u16, &[]).unwrap();
     enc.set_repeat(gif::Repeat::Infinite).unwrap();
     let cfg = || Config { messages: true, ..Config::default() };
-    let pill_w = Core::demo(cfg(), busy_at(1)).desired_size().0 as f32;
+    let pill_w = demo(cfg(), busy_at(1)).desired_size().0 as f32;
     let start = (190.0, 240.0);
     let pill = (w - MARGIN - pill_w * 0.6, MARGIN + 19.0);
     let bubble = (w - MARGIN - 19.0, MARGIN + 20.0);
@@ -497,7 +503,7 @@ fn message() {
         let t = i as f32 / fps;
         let ptr = if t < open_at { glide(start, pill, t / (open_at - 0.2)) } else { glide(pill, bubble, (t - open_at - 0.3) / 0.9) };
         let expanded = (open_at..click_at + 0.3).contains(&t);
-        let core = &mut Core::demo(cfg(), busy_at(1));
+        let core = &mut demo(cfg(), busy_at(1));
         core.demo_pose(expanded, None, None, t);
         let left = w - MARGIN - core.desired_size().0 as f32;
         let hover = expanded.then_some(((ptr.0 - left) as f64, (ptr.1 - MARGIN) as f64));
@@ -554,7 +560,7 @@ fn states(critters: bool) {
     let mut denied = base(Status::Working, "Edit · main.rs", false);
     denied.denials = vec![denial("Bash · rm -rf build", "Irreversible Local Destruction", 5_000)];
     let mut quiet = base(Status::Working, "Bash · npm run build", false);
-    quiet.quiet_since = Some(now_ms() - 12 * MIN);
+    quiet.quiet_since = Some(NOW - 12 * MIN);
     let mut limited = base(Status::Error, "Usage limit reached", true);
     limited.limited = true;
     let cases: Vec<(&str, &str, Session, f32)> = vec![
@@ -594,9 +600,9 @@ fn states(critters: bool) {
         let limited = ss.iter().any(|s| s.limited);
         let mut st = state(ss, None);
         if limited {
-            st.limits.hit = Some(Hit { until: now_ms() + HOUR + 23 * MIN + 45_500, weekly: false, at: now_ms() - 60_000 });
+            st.limits.hit = Some(Hit { until: NOW + HOUR + 23 * MIN + 45_500, weekly: false, at: NOW - 60_000 });
         }
-        let mut core = Core::demo(Config { critters, ..Config::default() }, st);
+        let mut core = demo(Config { critters, ..Config::default() }, st);
         core.demo_pose(false, None, None, t);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + col * cell_w + cell_w / 2.0;
@@ -611,7 +617,7 @@ fn states(critters: bool) {
 
 /// Usage ring at three levels and the limit countdown.
 fn limits() {
-    let now = now_ms();
+    let now = NOW;
     let two = || {
         vec![
             session("a", "webapp", "Demo", Status::Working, "Edit", 20_000, false),
@@ -638,7 +644,7 @@ fn limits() {
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     for (i, (caption, note, st)) in cases.into_iter().enumerate() {
-        let mut core = Core::demo(Config::default(), st);
+        let mut core = demo(Config::default(), st);
         core.demo_pose(false, None, None, 0.3);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + i as f32 * cell_w + cell_w / 2.0;
@@ -673,7 +679,7 @@ fn badges() {
 fn critter_sheets() {
     let cfg = Config::default;
     // A 22 px menu bar with critters, up close.
-    let mut core = Core::demo(cfg(), busy());
+    let mut core = demo(cfg(), busy());
     core.demo_pose(false, None, None, 0.3);
     core.set_bar(true);
     let (sw, sh) = core.strip_size(22.0);
@@ -699,7 +705,7 @@ fn critter_sheets() {
                         s
                     })
                     .collect();
-                let mut core = Core::demo(cfg(), state(sessions, None));
+                let mut core = demo(cfg(), state(sessions, None));
                 core.demo_pose(false, None, None, 0.3);
                 let (w, h) = core.desired_size();
                 core.render(w, h, scale).unwrap()
@@ -713,6 +719,90 @@ fn critter_sheets() {
             sheet.draw_pixmap(4, y, pill.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         }
         sheet.save_png(format!("target/accessories-{scale}x.png")).unwrap();
+    }
+}
+
+/// Every look of the pill, the panel and the menu bar strip, in `target/frames`: to compare before
+/// and after a change that should not show.
+fn frames() {
+    let dir = Path::new("target/frames");
+    std::fs::create_dir_all(dir).unwrap();
+    let mut crowd = busy();
+    let mut more = vec![
+        session("e", "webapp", "", Status::Error, "Failed · overloaded error while talking to the server", 9_000, false),
+        session("f", "docs", "Wait for agents", Status::Working, "2 background agents", 70_000, false),
+        session("g", "api", "Compact", Status::Working, "Compacting context", 30_000, false),
+        session("h", "infra", "Build", Status::Working, "Bash · npm run build", 13 * MIN, false),
+        session("i", "api", "", Status::Done, "All done", 4 * MIN, true),
+        session("j", "webapp", "Leaving", Status::Done, "Bye", 60_000, true),
+        session("k", "docs", "Dismissed", Status::Idle, "Ready", 60_000, true),
+    ];
+    more[1].subagents = (0..6).map(|i| agent(&format!("f{i}"), "Explore", "Look", "Read · a.rs", 5_000, (i > 3).then_some(2_000))).collect();
+    more[2].compacting = Some(Compaction::default());
+    more[3].quiet_since = Some(NOW - 12 * MIN);
+    more[4].origin.agent = Agent::Copilot;
+    more[5].left = Some(Exit { at: NOW - 500, dismissed: false });
+    more[6].left = Some(Exit { at: NOW - 500, dismissed: true });
+    more[6].pet.context = Some(80);
+    for (i, mut s) in more.into_iter().enumerate() {
+        s.started = NOW - 2 * HOUR + i as u64 * MIN;
+        crowd.sessions.insert(s.id.clone(), s);
+    }
+    let few = || state(vec![session("a", "webapp", "One", Status::Working, "Edit · a.rs", 20_000, false)], Some(88.0));
+    let mut blocked = state(vec![session("a", "webapp", "One", Status::Error, "Usage limit reached", 20_000, true)], Some(100.0));
+    blocked.sessions.get_mut("a").unwrap().limited = true;
+    blocked.limits.hit = Some(Hit { until: NOW + HOUR, weekly: true, at: NOW - MIN });
+    let copy = |st: &State| State { sessions: st.sessions.clone(), limits: st.limits.clone(), ..State::default() };
+    let mut shared = busy();
+    for (id, status) in [("a", Status::Working), ("b", Status::Working), ("c", Status::NeedsInput)] {
+        let s = shared.sessions.get_mut(id).unwrap();
+        (s.status, s.seen, s.wrote) = (status, true, vec!["/home/me/src/webapp/.git".into()]);
+    }
+    let scenes = [("crowd", crowd), ("shared", shared), ("few", few()), ("blocked", blocked), ("empty", state(Vec::new(), None))];
+    let looks = [("dots", false, Art::Burrow), ("burrow", true, Art::Burrow), ("tiles", true, Art::Tiles)];
+    for (scene, st) in &scenes {
+        for (look, critters, style) in looks {
+            for (size, layout, large, corner) in [
+                ("row", Layout::Horizontal, Large::Off, Corner::TopRight),
+                ("column", Layout::Vertical, Large::Off, Corner::BottomLeft),
+                ("large", Layout::Horizontal, Large::Both, Corner::BottomRight),
+            ] {
+                let cfg = Config { critters, style, layout, large, corner, messages: true, hide_when_empty: false, ..Config::default() };
+                let mut core = demo(cfg, copy(st));
+                let save = |core: &mut Core, what: &str| {
+                    let (w, h) = core.desired_size();
+                    core.render(w, h, 1.5).unwrap().save_png(dir.join(format!("{scene}-{look}-{size}-{what}.png"))).unwrap();
+                };
+                for (what, expanded, hover) in [
+                    ("pill", false, None),
+                    ("pill-hover", false, Some((20.0, 12.0))),
+                    ("panel", true, None),
+                    ("panel-bubble", true, Some((281.0, 20.0))),
+                    ("panel-row", true, Some((90.0, 150.0))),
+                ] {
+                    core.demo_pose(expanded, hover, None, 0.7);
+                    save(&mut core, what);
+                }
+                core.demo_pose(true, None, None, 0.7);
+                core.set_screen_height(Some(420.0));
+                save(&mut core, "panel-short");
+                core.set_screen_height(None);
+                core.demo_pose(false, None, Some("sound off"), 0.7);
+                save(&mut core, "flash");
+                core.demo_pose(true, None, None, 0.7);
+                core.demo_morph(true, 0.4);
+                save(&mut core, "opening");
+                if size == "row" {
+                    core.demo_pose(false, None, None, 0.7);
+                    core.set_bar(true);
+                    for light in [false, true] {
+                        let (w, h) = core.strip_size(22.0);
+                        let pix = core.render_strip(w, h, 2.0, light).unwrap();
+                        pix.save_png(dir.join(format!("{scene}-{look}-strip-{light}.png"))).unwrap();
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -748,7 +838,7 @@ fn cast() {
     let mut put = |x: f32, y: f32, crit: Critter, status: Status, seen: bool| {
         let mut s = session("cast", "p", "Demo", status, "x", 20_000, seen);
         s.critter = Some(crit);
-        critters::draw(&mut p, x, y, 11.0, 0, &s, Rgba::hex(0), now_ms(), 0.4, &Scene::default());
+        critters::draw(&mut p, x, y, 11.0, 0, &s, Rgba::hex(0), NOW, 0.4, &Scene::default());
     };
     for (i, a) in Animal::ALL.into_iter().enumerate() {
         let x = left + (i as f32 + 0.5) * cell_w;
@@ -780,7 +870,7 @@ fn styles() {
     let mut scene = backdrop_plain(w, h);
     let mut fonts = Fonts::load();
     for (i, (caption, style)) in cases.into_iter().enumerate() {
-        let mut core = Core::demo(Config { style, ..Config::default() }, busy());
+        let mut core = demo(Config { style, ..Config::default() }, busy());
         core.demo_pose(false, None, None, 0.3);
         let ((pw, ph), pix) = overlay(&mut core);
         let cx = 8.0 + (i as f32 + 0.5) * (w - 16.0) / 3.0;
@@ -822,7 +912,7 @@ fn layouts() {
         ("vertical, large", Layout::Vertical, Large::Both, 410.0, 48.0),
     ];
     for (caption, layout, large, x, y) in cases {
-        let mut core = Core::demo(Config { layout, large, ..Config::default() }, busy());
+        let mut core = demo(Config { layout, large, ..Config::default() }, busy());
         core.demo_pose(false, None, None, 0.3);
         let ((pw, _), pix) = overlay(&mut core);
         place(&mut scene, &pix, x, y);
@@ -887,7 +977,7 @@ fn menubar() {
             let r = 3.0 + k as f32 * 3.2;
             p.arc(x + 8.0, top + 17.0, r, -2.4, 1.65, 1.6, ink.a(0.9));
         }
-        let mut core = Core::demo(Config::default(), busy());
+        let mut core = demo(Config::default(), busy());
         core.demo_pose(false, None, None, 0.3);
         core.set_bar(true);
         let (sw, sh) = core.strip_size(bar_h);
@@ -903,6 +993,7 @@ fn main() {
     states(true);
     states(false);
     critter_sheets();
+    frames();
     cast();
     styles();
     agentimals::animals::icon(256).unwrap().save_png("docs/icon.png").unwrap();

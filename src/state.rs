@@ -1051,10 +1051,7 @@ impl State {
             Some(pid) => crate::proc::alive(pid),
             None => true,
         });
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let pruned = self.prune_subagents(now);
+        let pruned = self.prune_subagents(crate::clock::now_ms());
         before != self.sessions.len() || pruned
     }
 

@@ -3,6 +3,7 @@
 //! desired logical size, and presents what `render` paints.
 
 use crate::autohide;
+use crate::clock::Clock;
 use crate::config::{Config, Corner, Layout};
 use crate::animals::{Animal, cub};
 use crate::burrow::{self, Sky};
@@ -472,6 +473,7 @@ pub struct Core {
     pub cfg: Config,
     state: State,
     fonts: Fonts,
+    clock: Clock,
     start: Instant,
 
     hover: Option<(f64, f64)>,
@@ -518,8 +520,9 @@ pub struct Core {
     bar: bool,
     /// The pointer is over the strip rather than the backend window.
     hover_strip: bool,
-    /// Follow edits to config.json; off for demo cores.
-    watch_config: bool,
+    /// The running overlay, rather than a demo core (tests, screenshots) which touches no files and
+    /// starts no windows.
+    live: bool,
     /// config.json's modified time as last loaded.
     config_mtime: Option<std::time::SystemTime>,
     /// Left button held on the pill or panel.
@@ -667,45 +670,28 @@ impl Core {
         let mut core = Core {
             auto_hide,
             muted: crate::sound::load_muted(&mute_path()),
-            flash: None,
-            countdown_key: None,
-            ring_key: None,
-            cfg,
-            state: load_state(),
-            fonts: Fonts::load(),
-            start: Instant::now(),
-            hover: None,
-            hover_since: None,
-            left_at: None,
-            expanded: false,
-            pinned: false,
-            dismissed: HashMap::new(),
-            leaving: Vec::new(),
-            last_reap: Instant::now(),
-            dirty: true,
-            moved: false,
-            aim: None,
-            jumped: None,
-            screen_h: None,
-            drawn: None,
-            settings: None,
-            message: None,
-            queued: HashMap::new(),
-            message_key: None,
-            bar: false,
-            hover_strip: false,
-            watch_config: true,
+            live: true,
             config_mtime: config_mtime(),
-            press: None,
-            morph: None,
+            ..Core::over(cfg, load_state(), Clock::Running)
         };
         core.adopt(true);
         core
     }
 
-    /// A core over a made up state that touches no files, for `examples/screenshots.rs`.
+    /// A core over a made up state that touches no files.
+    #[cfg(test)]
+    fn demo(cfg: Config, state: State) -> Core {
+        Core::over(cfg, state, Clock::Running)
+    }
+
+    /// A core over a made up state that touches no files and whose clock stands still at `now`
+    /// unix millis, for `examples/screenshots.rs`.
     #[doc(hidden)]
-    pub fn demo(cfg: Config, state: State) -> Core {
+    pub fn demo_at(cfg: Config, state: State, now: u64) -> Core {
+        Core::over(cfg, state, Clock::stopped(now))
+    }
+
+    fn over(cfg: Config, state: State, clock: Clock) -> Core {
         Core {
             auto_hide: false,
             muted: false,
@@ -715,7 +701,7 @@ impl Core {
             cfg,
             state,
             fonts: Fonts::load(),
-            start: Instant::now(),
+            start: clock.now(),
             hover: None,
             hover_since: None,
             left_at: None,
@@ -723,7 +709,7 @@ impl Core {
             pinned: false,
             dismissed: HashMap::new(),
             leaving: Vec::new(),
-            last_reap: Instant::now(),
+            last_reap: clock.now(),
             dirty: true,
             moved: false,
             aim: None,
@@ -736,10 +722,11 @@ impl Core {
             message_key: None,
             bar: false,
             hover_strip: false,
-            watch_config: false,
+            live: false,
             config_mtime: None,
             press: None,
             morph: None,
+            clock,
         }
     }
 
@@ -749,8 +736,8 @@ impl Core {
     pub fn demo_pose(&mut self, expanded: bool, hover: Option<(f64, f64)>, flash: Option<&'static str>, t: f32) {
         self.expanded = expanded;
         self.hover = hover;
-        self.flash = flash.map(|f| (Instant::now(), f));
-        let now = Instant::now();
+        self.flash = flash.map(|f| (self.clock.now(), f));
+        let now = self.clock.now();
         self.start = now.checked_sub(Duration::from_secs_f32(t)).unwrap_or(now);
         self.morph = None;
     }
@@ -760,7 +747,7 @@ impl Core {
     #[doc(hidden)]
     pub fn demo_morph(&mut self, expanded: bool, open: f32) {
         self.expanded = expanded;
-        self.morph = Some(Morph { at: Instant::now(), from: open.clamp(0.0, 1.0) });
+        self.morph = Some(Morph { at: self.clock.now(), from: open.clamp(0.0, 1.0) });
     }
 
     /// Open the panel or shut it, growing out of the pill or shrinking back into it where the
@@ -773,7 +760,7 @@ impl Core {
         self.expanded = on;
         self.aim = None;
         let pill = !self.bar && self.flash.is_none() && !self.dragging() && !self.pill_hidden(&self.lineup());
-        self.morph = pill.then(|| Morph { at: Instant::now(), from });
+        self.morph = pill.then(|| Morph { at: self.clock.now(), from });
     }
 
     /// How open the panel is while it grows or shrinks, from 0 for the pill to 1 for the panel,
@@ -781,7 +768,7 @@ impl Core {
     fn openness(&self) -> Option<f32> {
         let m = self.morph?;
         let to = if self.expanded { 1.0 } else { 0.0 };
-        let gone = m.at.elapsed().as_secs_f32() / MORPH_SECS;
+        let gone = self.clock.since(m.at).as_secs_f32() / MORPH_SECS;
         let left = (to - m.from).abs() - gone;
         (left > 0.0).then(|| to - left * (to - m.from).signum())
     }
@@ -800,7 +787,7 @@ impl Core {
     fn lineup(&self) -> View<'_> {
         let mut view = self.view();
         if self.cfg.critters {
-            let now = ipc::now_ms();
+            let now = self.clock.now_ms();
             let live: std::collections::HashSet<&str> = view.sessions.iter().map(|s| s.id.as_str()).collect();
             let going = self.leaving.iter().filter(|s| !critters::gone(s, now) && !live.contains(s.id.as_str()));
             let going: Vec<&Session> = going.collect();
@@ -834,7 +821,7 @@ impl Core {
         }
         let before: Vec<Session> = self.view().sessions.into_iter().cloned().collect();
         let out = change(self);
-        let now = ipc::now_ms();
+        let now = self.clock.now_ms();
         let live: std::collections::HashSet<String> = self.view().sessions.iter().map(|s| s.id.clone()).collect();
         self.leaving.retain(|s| !live.contains(&s.id));
         for s in before.into_iter().filter(|s| !live.contains(&s.id)) {
@@ -859,7 +846,7 @@ impl Core {
     /// The most urgent unseen session, named in the collapsed pill. A session stopped by the
     /// usage limit is left out while the countdown stands in for it.
     fn urgent_label(&self, view: &View) -> Option<String> {
-        let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
+        let blocked = self.state.limits.blocked(self.clock.now_ms()).is_some();
         most_urgent(view.sessions.iter().copied().filter(|s| !(blocked && s.limited))).map(|s| s.project())
     }
 
@@ -878,14 +865,14 @@ impl Core {
     /// The pill, were it showing, would be hidden.
     fn pill_hidden(&self, view: &View) -> bool {
         // Waiting out a usage limit: keep the countdown in view.
-        if self.state.limits.blocked(ipc::now_ms()).is_some() {
+        if self.state.limits.blocked(self.clock.now_ms()).is_some() {
             return false;
         }
         if view.sessions.is_empty() {
             return self.cfg.hide_when_empty || self.auto_hide;
         }
         let linger = self.cfg.auto_hide_linger_secs * 1000;
-        self.auto_hide && !autohide::should_show(&view.sessions, ipc::now_ms(), linger)
+        self.auto_hide && !autohide::should_show(&view.sessions, self.clock.now_ms(), linger)
     }
 
     /// Switch menu bar mode on or off (see `render_strip`).
@@ -919,7 +906,7 @@ impl Core {
 
     /// The style of the panel when `open`, or of the pill.
     fn style_for(&self, open: bool) -> Style {
-        let mut st = Style { now: ipc::now_ms(), ..Style::new(&self.cfg, self.bar) };
+        let mut st = Style { now: self.clock.now_ms(), ..Style::new(&self.cfg, self.bar) };
         if open {
             let room = st.panel_w - 12.0 - st.text_x;
             let sessions = self.lineup().sessions;
@@ -974,7 +961,7 @@ impl Core {
     /// Size of the pill, or of what stands in for it, in logical px.
     fn pill_size(&self, view: &View) -> (u32, u32) {
         let n = view.sessions.len();
-        let lv = self.limit_view(ipc::now_ms());
+        let lv = self.limit_view(self.clock.now_ms());
         if self.bar {
             return (1, 1);
         }
@@ -1033,7 +1020,7 @@ impl Core {
             return true;
         }
         // Timers are not exact: one that is a little early must not cost a frame.
-        let due = || self.drawn.is_none_or(|at| at.elapsed() >= self.interval() * 3 / 4);
+        let due = || self.drawn.is_none_or(|at| self.clock.since(at) >= self.interval() * 3 / 4);
         (self.moved || self.animating()) && due()
     }
 
@@ -1049,7 +1036,7 @@ impl Core {
             return Duration::from_millis(16);
         }
         if self.cfg.critters && !self.hidden() {
-            let now = ipc::now_ms();
+            let now = self.clock.now_ms();
             if !self.leaving.is_empty() || self.state.sessions.values().any(|s| critters::lively(s, now)) {
                 return Duration::from_millis(33);
             }
@@ -1124,21 +1111,21 @@ impl Core {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);
                 let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
-                self.flash = Some((Instant::now(), text));
+                self.flash = Some((self.clock.now(), text));
                 self.changed();
             }
             Request::Mute => {
                 self.muted = !self.muted;
                 crate::sound::save_muted(&mute_path(), self.muted);
                 let text = if self.muted { "sound off" } else { "sound on" };
-                self.flash = Some((Instant::now(), text));
+                self.flash = Some((self.clock.now(), text));
                 if !self.muted {
                     crate::sound::play(Alert::Done, self.cfg.sample_voice(), self.cfg.volume);
                 }
                 self.changed();
             }
             Request::Limits(update) => {
-                if self.state.limits.update(update, ipc::now_ms()) {
+                if self.state.limits.update(update, self.clock.now_ms()) {
                     self.changed();
                 }
             }
@@ -1200,7 +1187,7 @@ impl Core {
             let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &p)| (p.species, p.animal));
             let running: Vec<(Species, Animal)> = others.iter().map(|o| (o.species, o.animal())).collect();
             let (species, animal) =
-                picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
+                picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
             let alone = others.iter().all(|o| o.animal() != animal);
             let mut worn: Vec<Accessory> =
                 others.iter().filter(|o| o.species == species || o.animal() == animal).map(|o| o.accessory).collect();
@@ -1227,7 +1214,7 @@ impl Core {
             let accessory = Accessory::pick(&worn, critters::seed(&id), animal.banned());
             sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal), alone });
         }
-        if self.watch_config && self.state.book != before {
+        if self.live && self.state.book != before {
             self.state.book.save();
         }
     }
@@ -1243,7 +1230,7 @@ impl Core {
     fn changed(&mut self) {
         self.dirty = true;
         // Demo cores (tests, screenshots) keep their made up sessions out of the real state.
-        if !self.watch_config {
+        if !self.live {
             return;
         }
         if self.expanded {
@@ -1252,7 +1239,7 @@ impl Core {
         save_state(&self.state);
         // Write critters down for when their sessions are resumed.
         if self.cfg.critters {
-            let now = ipc::now_ms();
+            let now = self.clock.now_ms();
             let State { sessions, book, .. } = &mut self.state;
             if sessions.values().fold(false, |acc, s| book.keep(&s.id, s.pet, now) | acc) {
                 book.save();
@@ -1342,7 +1329,7 @@ impl Core {
         let key = fresh_key();
         self.message_key = Some((id.to_string(), key.clone()));
         // Demo cores (tests, screenshots) start no windows.
-        if !self.watch_config {
+        if !self.live {
             return;
         }
         if let Some(mut child) = self.message.take()
@@ -1384,7 +1371,7 @@ impl Core {
         }
         s.mark_seen();
         self.queued.entry(id.to_string()).or_default().push(text);
-        self.flash = Some((Instant::now(), "sent when its turn ends"));
+        self.flash = Some((self.clock.now(), "sent when its turn ends"));
         self.changed();
         (true, "Claude reads it when this step ends")
     }
@@ -1406,7 +1393,7 @@ impl Core {
         let before = self.queued.len();
         self.queued.retain(|id, _| sessions.get(id).is_some_and(can_message));
         if self.queued.len() < before {
-            self.flash = Some((Instant::now(), "message not sent"));
+            self.flash = Some((self.clock.now(), "message not sent"));
             self.dirty = true;
         }
     }
@@ -1430,7 +1417,7 @@ impl Core {
     /// Where to jump next: to whoever calls and was not looked at, then by turns to those that
     /// were but still wait. One stopped by the usage limit comes last, as nothing can be done for it.
     fn next_call(&self) -> Option<String> {
-        let blocked = self.state.limits.blocked(ipc::now_ms()).is_some();
+        let blocked = self.state.limits.blocked(self.clock.now_ms()).is_some();
         let mut calls = self.view().sessions;
         calls.retain(|s| s.status.is_urgent() || (s.status == Status::Done && !s.seen));
         calls.sort_by_key(|s| (blocked && s.limited, s.seen, call_order(s)));
@@ -1491,7 +1478,7 @@ impl Core {
     pub fn pointer_enter(&mut self, x: f64, y: f64) {
         self.hover = Some((x, y));
         self.keep_aim();
-        self.hover_since = Some(Instant::now());
+        self.hover_since = Some(self.clock.now());
         self.left_at = None;
         self.dirty = true;
     }
@@ -1503,14 +1490,14 @@ impl Core {
         self.keep_aim();
         // Moving on after a drop starts the hover dwell again.
         if self.hover_since.is_none() && self.press.is_none() {
-            self.hover_since = Some(Instant::now());
+            self.hover_since = Some(self.clock.now());
         }
     }
 
     pub fn pointer_leave(&mut self) {
         self.hover = None;
         self.hover_since = None;
-        self.left_at = Some(Instant::now());
+        self.left_at = Some(self.clock.now());
         self.dirty = true;
     }
 
@@ -1593,7 +1580,7 @@ impl Core {
             return;
         }
         self.dirty = true;
-        if !self.watch_config {
+        if !self.live {
             return;
         }
         let offset = self.cfg.offset.map(|o| serde_json::json!({ "x": o.x, "y": o.y }));
@@ -1651,7 +1638,7 @@ impl Core {
 
     /// Timers: hover intent, reaping dead sessions, interrupt detection.
     pub fn tick(&mut self) {
-        let now = Instant::now();
+        let now = self.clock.now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
             && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120)
@@ -1681,7 +1668,7 @@ impl Core {
                 self.changed();
             }
         self.tick_limits();
-        let ms = ipc::now_ms();
+        let ms = self.clock.now_ms();
         if self.leaving.iter().any(|s| critters::gone(s, ms)) {
             self.leaving.retain(|s| !critters::gone(s, ms));
             self.dirty = true;
@@ -1689,10 +1676,10 @@ impl Core {
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.parting(|core| core.state.reap());
-            if self.watch_config && config_mtime() != self.config_mtime {
+            if self.live && config_mtime() != self.config_mtime {
                 self.reload();
             }
-            let ms = ipc::now_ms();
+            let ms = self.clock.now_ms();
             let quiet_after = self.cfg.stuck_after_mins.saturating_mul(60_000);
             let news = self.state.check_interrupts(ms)
                 | self.state.check_limits(ms)
@@ -1713,7 +1700,7 @@ impl Core {
             }
             // Elapsed times in the panel tick over, and branches get switched without an event.
             if self.expanded {
-                if self.watch_config {
+                if self.live {
                     self.find_branches();
                 }
                 self.dirty = true;
@@ -1723,7 +1710,7 @@ impl Core {
 
     /// Tick the limit countdown, announce when the limit lifts, follow the window reset.
     fn tick_limits(&mut self) {
-        let now = ipc::now_ms();
+        let now = self.clock.now_ms();
         match self.state.limits.blocked(now) {
             Some(hit) => {
                 let key = (hit.until - now).div_ceil(1000);
@@ -1735,7 +1722,7 @@ impl Core {
             None => {
                 if self.state.limits.hit.take().is_some() {
                     if self.countdown_key.is_some() {
-                        self.flash = Some((Instant::now(), "limit reset"));
+                        self.flash = Some((self.clock.now(), "limit reset"));
                         self.on_alert(Alert::Done, None);
                     }
                     self.changed();
@@ -1753,7 +1740,7 @@ impl Core {
     fn start_frame(&mut self) {
         self.dirty = false;
         self.moved = false;
-        self.drawn = Some(Instant::now());
+        self.drawn = Some(self.clock.now());
     }
 
     /// Paint a frame of logical size `w` x `h` at `scale` device px per logical px.
@@ -1819,7 +1806,7 @@ impl Core {
         pix.draw_pixmap(x, y, pill.as_ref(), &paint(1.0 - e), id, Some(&mask));
 
         // The critters, each from its place in the pill to its row in the panel.
-        let t = self.start.elapsed().as_secs_f32();
+        let t = self.clock.since(self.start).as_secs_f32();
         let sessions = self.cast();
         let (from, to) = (self.style_for(false), self.style_for(true));
         let zoom = self.zoom_for(false);
@@ -1856,12 +1843,12 @@ impl Core {
         let bw = (w as f32 * scale).round().max(1.0) as u32;
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
-        let t = self.start.elapsed().as_secs_f32();
+        let t = self.clock.since(self.start).as_secs_f32();
 
         // Take what we need out of self so the painter can borrow fonts mutably.
         let expanded = open;
         let opacity = self.cfg.opacity;
-        let now_ms = ipc::now_ms();
+        let now_ms = self.clock.now_ms();
         let hit = self.hover.and_then(|(x, y)| self.hit(x, y));
         let sessions = self.cast();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
@@ -1890,7 +1877,7 @@ impl Core {
     }
 
     fn strip_parts(&self, view: &View) -> StripParts {
-        let lv = self.limit_view(ipc::now_ms());
+        let lv = self.limit_view(self.clock.now_ms());
         let n = view.sessions.len();
         StripParts {
             shown: n.min(STRIP_MAX),
@@ -1948,7 +1935,7 @@ impl Core {
         let bw = (w as f32 * scale).round().max(1.0) as u32;
         let bh = (h as f32 * scale).round().max(1.0) as u32;
         let mut pix = Pixmap::new(bw, bh)?;
-        let t = self.start.elapsed().as_secs_f32();
+        let t = self.clock.since(self.start).as_secs_f32();
         let sessions = self.cast();
         let view = View { sessions: sessions.iter().collect() };
         let hidden = self.hidden_in(&view);
@@ -2760,11 +2747,12 @@ fn load_state() -> State {
 mod tests {
     use super::*;
     use crate::config::{Corner, Large};
+    use crate::clock::now_ms;
     use crate::limits::Window;
     use crate::state::{Task, TaskState};
 
     fn session(i: usize) -> Session {
-        let now = ipc::now_ms();
+        let now = now_ms();
         Session {
             id: format!("s{i}"),
             cwd: format!("/src/p{i}"),
@@ -2966,7 +2954,7 @@ mod tests {
 
     fn event(id: &str, name: &str, takes_messages: bool) -> HookMsg {
         let payload = serde_json::json!({ "session_id": id, "hook_event_name": name });
-        HookMsg { origin: Default::default(), payload, ts: ipc::now_ms(), takes_messages }
+        HookMsg { origin: Default::default(), payload, ts: now_ms(), takes_messages }
     }
 
     /// Open the message box for `id` (a demo core starts no window) and return its key.
@@ -3518,7 +3506,7 @@ mod tests {
             core.expanded = false;
         }
         // Closing, however long the frames above took.
-        let at = ipc::now_ms() - 1_000;
+        let at = now_ms() - 1_000;
         core.leaving.iter_mut().for_each(|s| s.left = s.left.map(|x| Exit { at, ..x }));
         let part = core.desired_size().0;
         age_leavers(&mut core, 500);
@@ -3583,7 +3571,7 @@ mod tests {
     fn critters_pace_frames_by_what_moves() {
         let mut core = pill_core(1);
         core.cfg.critters = true;
-        let now = ipc::now_ms();
+        let now = now_ms();
         let set = |core: &mut Core, status, since| {
             let s = core.state.sessions.get_mut("s0").unwrap();
             (s.status, s.since) = (status, since);
@@ -3625,7 +3613,7 @@ mod tests {
         let mut core = pill_core(1);
         core.cfg.critters = true;
         let s = core.state.sessions.get_mut("s0").unwrap();
-        (s.status, s.since) = (Status::Done, ipc::now_ms() - 60_000);
+        (s.status, s.since) = (Status::Done, now_ms() - 60_000);
         core.pointer_enter(5.0, 5.0);
         core.pointer_leave();
         assert_eq!(core.interval(), Duration::from_millis(50));
@@ -3806,7 +3794,7 @@ mod tests {
         let mut core = asking(&[Some(1_000), None]);
         let s = core.state.sessions.get_mut("s1").unwrap();
         (s.status, s.limited, s.since) = (Status::Error, true, s.since - 60_000);
-        core.state.limits.hit = Some(Hit { until: ipc::now_ms() + 600_000, weekly: false, at: 0 });
+        core.state.limits.hit = Some(Hit { until: now_ms() + 600_000, weekly: false, at: 0 });
         assert_eq!(core.next_call().as_deref(), Some("s0"));
     }
 
@@ -3911,7 +3899,7 @@ mod tests {
             s.critter = Some(Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal), alone: true });
             (s.started, s.since, s.activity) = (s.started - 60_000, s.since - 60_000, "Edit · a.rs".into());
         }
-        core.state.limits.five_hour = Some(Window { used, resets_at: ipc::now_ms() + left });
+        core.state.limits.five_hour = Some(Window { used, resets_at: now_ms() + left });
         core.demo_pose(false, None, None, 0.4);
         core
     }
@@ -4015,7 +4003,7 @@ mod tests {
         let mut s = burrow_core(&[Animal::Fox], 20.0, 0).state.sessions.remove("s0").unwrap();
         let scene = Scene { art: Art::Burrow, ..Scene::default() };
         let (w, h, r) = (40.0f32, CRITTER_PILL_H, CRITTER_DOT / 2.0);
-        let now = ipc::now_ms();
+        let now = now_ms();
         let mut paint = |s: &Session, badge: bool| {
             let mut pix = Pixmap::new(w as u32 * 4, h as u32 * 4).unwrap();
             let mut p = Painter { pix: &mut pix, scale: 4.0, fonts: &mut fonts, pal };

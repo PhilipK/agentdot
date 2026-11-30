@@ -1,6 +1,7 @@
 //! Local socket protocol between `agentimals hook` / `agentimals status` and the daemon: a unix socket
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
+use crate::clock::now_ms;
 use crate::state::{Agent, HookMsg, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,11 +84,21 @@ fn pick_runtime_dir(env: Option<PathBuf>, run_user: PathBuf, home: &std::path::P
     }
 }
 
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+/// Longest list kept of a hook payload, and of one's task list, which is counted.
+const LIST_MAX: usize = 8;
+const TODOS_MAX: usize = 200;
+
+/// What the daemon reads of a tool's output: the ids of the subagent or task it made.
+fn trim_response(v: &Value) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    if let Some(id) = v.get("agentId") {
+        out.insert("agentId".into(), id.clone());
+    }
+    if let Some(Value::Object(task)) = v.get("task") {
+        let kept = task.iter().filter(|(k, _)| ["id", "subject"].contains(&k.as_str()));
+        out.insert("task".into(), Value::Object(kept.map(|(k, v)| (k.clone(), v.clone())).collect()));
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
 }
 
 /// Shrink a hook payload: drop tool output, cap long strings. Keeps socket traffic tiny.
@@ -101,8 +112,13 @@ fn trim(v: &mut Value, depth: usize) {
             s.truncate(cut);
         }
         Value::Object(m) => {
-            m.remove("tool_response");
-            for (_, x) in m.iter_mut() {
+            if let Some(kept) = m.remove("tool_response").as_ref().and_then(trim_response) {
+                m.insert("tool_response".into(), kept);
+            }
+            for (key, x) in m.iter_mut() {
+                if let Value::Array(a) = x {
+                    a.truncate(if key == "todos" { TODOS_MAX } else { LIST_MAX });
+                }
                 if depth > 3 {
                     *x = Value::Null;
                 } else {
@@ -111,8 +127,10 @@ fn trim(v: &mut Value, depth: usize) {
             }
         }
         Value::Array(a) => {
-            a.truncate(8);
             for x in a {
+                if let Value::Array(inner) = x {
+                    inner.truncate(LIST_MAX);
+                }
                 trim(x, depth + 1);
             }
         }
@@ -704,9 +722,32 @@ mod imp {
 }
 
 #[cfg(test)]
-mod stop_tests {
-    use super::stop_reply;
-    use serde_json::Value;
+mod tests {
+    use super::{stop_reply, trim};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn trimming_keeps_what_the_daemon_reads() {
+        let mut v = json!({
+            "tool_name": "Agent",
+            "tool_input": {"prompt": "x".repeat(1000), "todos": (0..20).map(|i| json!({"content": i.to_string()})).collect::<Vec<_>>(),
+                "edits": vec!["e"; 20]},
+            "tool_response": {"agentId": "a1", "content": "y".repeat(1000), "task": {"id": "7", "subject": "Ship it", "more": 1}},
+        });
+        trim(&mut v, 0);
+        // Ids link a tool call to its subagent or task.
+        assert_eq!(v["tool_response"], json!({"agentId": "a1", "task": {"id": "7", "subject": "Ship it"}}));
+        // A task list is counted, other lists are not.
+        assert_eq!(v["tool_input"]["todos"].as_array().map(Vec::len), Some(20));
+        assert_eq!(v["tool_input"]["edits"].as_array().map(Vec::len), Some(8));
+        assert_eq!(v["tool_input"]["prompt"].as_str().map(str::len), Some(400));
+        // Output without anything to read is dropped.
+        for response in [json!({"stdout": "z"}), json!("text"), json!([{"type": "text"}])] {
+            let mut v = json!({"tool_response": response});
+            trim(&mut v, 0);
+            assert_eq!(v, json!({}));
+        }
+    }
 
     #[test]
     fn queued_messages_keep_claude_going() {
