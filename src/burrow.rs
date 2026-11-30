@@ -312,9 +312,9 @@ impl Sky {
 pub(crate) const CORNER: f32 = 11.0;
 
 /// The pill as a landscape, `w` x `h`, its animals taking up the first `long` along it: sky, sun or
-/// moon, hills, and the ground the holes are in, or
-/// with `rows` (the middles of the places, `r` in radius) a ledge for each. `at` is its top left
-/// corner in `p`.
+/// moon, hills, and the ground the holes are in, or with `rows` (the middles of the places down a
+/// column, `r` in radius) a ledge for each but the last, which stands on the ground. `at` is its
+/// top left corner in `p`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
     let scale = p.scale;
@@ -323,23 +323,26 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
     {
         let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal: p.pal };
         let (top, bottom) = sky.colors();
-        let bands = h.ceil() as usize;
+        // A column's sky ends at the ground under its last animal.
+        let floor = |mid: f32| mid + r * GROUND - 0.5;
+        let sky_h = rows.and_then(|rows| rows.last()).map_or(h, |&mid| floor(mid));
+        let bands = sky_h.ceil() as usize;
         for i in 0..bands {
             let c = over(top, bottom, i as f32 / bands as f32);
             q.rrect(0.0, i as f32, w, 1.0 + 0.5 / scale, 0.0, Some(c), None);
         }
         match sky {
             Sky::Night => {
-                for i in 0..(w.max(h) / 8.0) as usize {
-                    let (x, y) = (i as f32 * 37.0 % w, (i as f32 * 13.0) % (h - 14.0).max(1.0) + 3.0);
+                for i in 0..(w.max(sky_h) / 8.0) as usize {
+                    let (x, y) = (i as f32 * 37.0 % w, (i as f32 * 13.0) % (sky_h - 14.0).max(1.0) + 3.0);
                     q.rrect(x.floor(), y.floor(), 1.0, 1.0, 0.0, Some(Rgba(255, 255, 255, 0.4 + 0.35 * (t * 2.0 + i as f32).sin())), None);
                 }
-                orb(&mut q, sky, (w, h), long, rows.is_some());
+                orb(&mut q, sky, sky_h, long);
             }
-            Sky::Day { .. } => orb(&mut q, sky, (w, h), long, rows.is_some()),
+            Sky::Day { .. } => orb(&mut q, sky, sky_h, long),
             Sky::Plain => {}
         }
-        let ground = middle + r * GROUND - 0.5;
+        let ground = floor(middle);
         match rows {
             None => {
                 let mut pb = PathBuilder::new();
@@ -355,10 +358,16 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
                 q.rrect(0.0, ground, w, h - ground, 0.0, Some(EARTH), None);
                 q.rrect(0.0, ground, w, 1.1, 0.0, Some(GRASS), None);
             }
+            // A ledge sticking out of the cliff for each animal but the last, which is on the ground.
             Some(rows) => {
-                for mid in rows {
-                    let y = mid + r * GROUND - 0.5;
-                    q.rrect(0.0, y, w, 4.5, 0.0, Some(EARTH), None);
+                if let Some((last, ledges)) = rows.split_last() {
+                    for &mid in ledges {
+                        let y = floor(mid);
+                        q.rrect(3.0, y + 2.0, w - 6.0, 3.5, 1.75, Some(Rgba(0, 0, 0, 0.22)), None);
+                        ledge(&mut q, 2.0, y, w - 2.0);
+                    }
+                    let y = floor(*last);
+                    q.rrect(0.0, y, w, h - y, 0.0, Some(EARTH), None);
                     q.rrect(0.0, y, w, 1.1, 0.0, Some(GRASS), None);
                 }
             }
@@ -385,20 +394,18 @@ pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), lon
     p.pix.draw_pixmap((at.0 * scale).round() as i32, (at.1 * scale).round() as i32, pix.as_ref(), &paint, Transform::identity(), None);
 }
 
-/// The sun or moon of a landscape `w` x `h` whose animals take up the first `long` along it, in a
-/// column down the side when `column`.
-pub(crate) fn orb(p: &mut Painter, sky: Sky, (w, h): (f32, f32), long: f32, column: bool) {
+/// The sun or moon of a landscape whose sky is `h` high, crossing the first `long` of it.
+pub(crate) fn orb(p: &mut Painter, sky: Sky, h: f32, long: f32) {
     let (top, bottom) = sky.colors();
     match sky {
         Sky::Night => {
-            let (x, y) = if column { (w - 9.0, 8.0) } else { (long - 12.0, 8.0) };
+            let (x, y) = (long - 12.0, 8.0);
             p.circle(x, y, 4.0, Rgba::hex(0xf2ecd0));
             p.circle(x + 1.8, y - 1.0, 3.4, over(top, bottom, 8.0 / h));
         }
         Sky::Day { used, .. } => {
             let used = used.clamp(0.0, 1.0);
-            let along = 7.0 + (long - 14.0) * used;
-            let (x, y) = if column { (7.0, along) } else { (along, 6.5 + (used - 0.45).abs() * 9.0) };
+            let (x, y) = (7.0 + (long - 14.0) * used, 6.5 + (used - 0.45).abs() * 9.0);
             p.circle(x, y, 6.5, Rgba(255, 214, 120, 0.22));
             p.circle(x, y, 3.4, if used > 0.8 { Rgba::hex(0xff9a5a) } else { Rgba::hex(0xffdf8a) });
         }

@@ -84,6 +84,8 @@ const COL_GAP: f32 = 9.0;
 const CRITTER_COL_GAP: f32 = 13.0;
 const CRITTER_COL_TOP: f32 = 11.0;
 const CRITTER_COL_END: f32 = 9.0;
+/// More sky above the first animal in a burrow column, for the sun to cross.
+const BURROW_COL_SKY: f32 = 9.0;
 
 /// How much larger a large pill is drawn. A large panel keeps its text size, but its critters match
 /// those in a large pill, and it is wider by what they take.
@@ -142,6 +144,7 @@ impl Style {
         };
         let pill_h = if critters { CRITTER_PILL_H } else { PILL_H };
         let (start, end, gap) = match (critters, vertical) {
+            (true, true) if art == Art::Burrow => (CRITTER_COL_TOP + BURROW_COL_SKY, CRITTER_COL_END, CRITTER_COL_GAP),
             (true, true) => (CRITTER_COL_TOP, CRITTER_COL_END, CRITTER_COL_GAP),
             (false, true) => (PAD, PAD, COL_GAP),
             (true, false) => {
@@ -1886,8 +1889,8 @@ fn draw_pill(
     let burrow = st.critters && st.scene.art == Art::Burrow && !sessions.is_empty();
     if burrow {
         let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
-        // The sun keeps clear of the label and the countdown.
-        let long = st.start + st.dots_len(sessions) + st.end;
+        // The sun keeps clear of the label and the countdown, and crosses the top of a column.
+        let long = if st.vertical { w } else { st.start + st.dots_len(sessions) + st.end };
         burrow::landscape(p, (0.0, 0.0), (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent);
         st.scene.hush = urgent;
         match urgent {
@@ -2226,7 +2229,7 @@ fn draw_panel_landscape(p: &mut Painter, w: f32, h: f32, spots: &[(f32, f32, f32
     }
     // The sun stays bright over it. The moon is cut out of the sky's color, so it stays dim.
     if let sky @ Sky::Day { .. } = lv.sky() {
-        burrow::orb(p, sky, (w, h), w, false);
+        burrow::orb(p, sky, h, w);
     }
     let ledge = st.text_x - 10.0;
     for &(_, y, sr) in spots {
