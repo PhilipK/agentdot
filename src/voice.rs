@@ -67,6 +67,7 @@ fn call(animal: Animal) -> &'static [u8] {
         Animal::Crab => include_bytes!("../assets/voices/crab.pcm"),
         Animal::Hedgehog => include_bytes!("../assets/voices/hedgehog.pcm"),
         Animal::Cat => include_bytes!("../assets/voices/cat.pcm"),
+        Animal::Whale => include_bytes!("../assets/voices/whale.pcm"),
     }
 }
 

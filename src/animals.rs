@@ -1,4 +1,4 @@
-//! The cast of the burrow and tile styles: twelve animals that keep the color of their coat
+//! The cast of the burrow and tile styles: thirteen animals that keep the color of their coat
 //! whatever their session is up to. Only heads are drawn here; `burrow` and `tiles` put them
 //! somewhere.
 
@@ -27,12 +27,13 @@ pub enum Animal {
     Crab,
     Hedgehog,
     Cat,
+    Whale,
 }
 
 use Animal::*;
 
 impl Animal {
-    pub const ALL: [Animal; 12] = [Fox, Frog, Owl, Rabbit, Duck, Bear, Pig, Octopus, Mouse, Crab, Hedgehog, Cat];
+    pub const ALL: [Animal; 13] = [Fox, Frog, Owl, Rabbit, Duck, Bear, Pig, Octopus, Mouse, Crab, Hedgehog, Cat, Whale];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -48,6 +49,7 @@ impl Animal {
             Crab => "crab",
             Hedgehog => "hedgehog",
             Cat => "cat",
+            Whale => "whale",
         }
     }
 
@@ -70,6 +72,7 @@ impl Animal {
             Crab => "planter",
             Hedgehog => "honey",
             Cat => "cat",
+            Whale => "blob",
         };
         Species::by_name(name).expect("a species of the cast")
     }
@@ -84,7 +87,8 @@ impl Animal {
             "star" | "bun" | "bug" => Duck,
             "bull" | "block" => Bear,
             "ox" | "heart" | "radish" => Pig,
-            "jelly" | "blob" => Octopus,
+            "jelly" => Octopus,
+            "blob" => Whale,
             "robot" => Mouse,
             "demon" | "starfruit" => Crab,
             "planter" | "seed" => Hedgehog,
@@ -107,6 +111,7 @@ impl Animal {
             Crab => "VE-EV",
             Hedgehog => "^E.E^",
             Cat => "=E.E=",
+            Whale => "<E~E>",
         }
     }
 
@@ -131,6 +136,7 @@ impl Animal {
             Crab => coat(0xea5a47, 0xa9331f, 0xffb3a1, 0x2b0a05, 0x2d5f84),
             Hedgehog => coat(0xe0b98f, 0x5d473c, 0xf5dcbf, 0x1f140d, 0x7d6a2c),
             Cat => coat(0x7387a6, 0x4a5b78, 0xdfe7f2, 0x10161f, 0x8f3f55),
+            Whale => coat(0x3f78c9, 0x26508f, 0xcfe4f6, 0x0b1830, 0xa65a2e),
         }
     }
 
@@ -147,7 +153,7 @@ impl Animal {
             Duck | Octopus => 1.25,
             Pig => 1.2,
             Frog => 1.15,
-            Bear => 1.1,
+            Bear | Whale => 1.1,
         }
     }
 
@@ -174,6 +180,7 @@ impl Animal {
             Crab => (-1.06, 0.42),
             Hedgehog => (0.12, 0.38),
             Cat => (-0.1, 0.44),
+            Whale => (0.0, 0.56),
         }
     }
 }
@@ -466,6 +473,21 @@ pub(crate) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
             pen.oval(0.0, 0.32, 0.13, 0.1, Rgba::hex(0xd9788c));
             sides.into_iter().for_each(|d| pen.line(&[(0.6 * d, 0.34), (1.06 * d, 0.26)], 0.07, light));
             mouth(pen, pose, 0.48, ink);
+        }
+        Whale => {
+            // A spout of water out of the blowhole, falling to both sides.
+            for d in sides {
+                pen.curve((0.0, -0.84), (0.1 * d, -1.28), (0.42 * d, -1.0), 0.13, light);
+                pen.oval(0.48 * d, -0.9, 0.08, 0.08, light);
+            }
+            pen.oval(0.0, 0.08, 1.1, 0.86, main);
+            // A pale throat with grooves down it.
+            let throat: Vec<(f32, f32)> = lower_half(0.0, 0.3, 0.86, 0.6).collect();
+            pen.poly(&throat, light);
+            [-0.44, -0.15, 0.15, 0.44].into_iter().for_each(|x| pen.line(&[(x, 0.56), (x * 0.9, 0.76)], 0.06, main));
+            pen.oval(0.0, -0.74, 0.12, 0.06, dark);
+            sides.into_iter().for_each(|d| pen.oval(0.86 * d, 0.24, 0.12, 0.08, Rgba::hex(0xe98fa0)));
+            mouth(pen, pose, 0.3, ink);
         }
     }
     eyes(pen, animal, pose, worn == Accessory::Eyepatch);
