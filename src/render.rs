@@ -124,23 +124,65 @@ impl Palette {
 }
 
 pub struct Fonts {
-    regular: fontdue::Font,
-    bold: fontdue::Font,
+    regular: Face,
+    bold: Face,
     cache: HashMap<(bool, char, u32), (fontdue::Metrics, Vec<u8>)>,
+}
+
+/// A font, and which of its glyphs each character is drawn with.
+struct Face {
+    font: fontdue::Font,
+    /// From the font's Unicode character maps only. fontdue reads the legacy Mac Roman map as
+    /// Unicode too, so in fonts that have one, like Helvetica on macOS, U+0080 to U+00FF come out
+    /// as other letters: a middle dot as a sum sign.
+    glyphs: HashMap<char, u16>,
+}
+
+impl Face {
+    fn new(bytes: &[u8], index: u32) -> Option<Face> {
+        let settings = fontdue::FontSettings { collection_index: index, ..Default::default() };
+        let font = fontdue::Font::from_bytes(bytes, settings).ok()?;
+        Some(Face { glyphs: unicode_glyphs(bytes, index), font })
+    }
+
+    fn glyph(&self, c: char) -> u16 {
+        match self.glyphs.get(&c) {
+            Some(&g) => g,
+            // A font without a Unicode map: fontdue's guess is the best there is.
+            None if self.glyphs.is_empty() => self.font.lookup_glyph_index(c),
+            None => 0,
+        }
+    }
+
+    fn advance(&self, c: char, size: f32) -> f32 {
+        self.font.metrics_indexed(self.glyph(c), size).advance_width
+    }
+}
+
+/// The glyph of each character in the Unicode character maps of font `index` in `bytes`.
+fn unicode_glyphs(bytes: &[u8], index: u32) -> HashMap<char, u16> {
+    let mut glyphs = HashMap::new();
+    let Ok(face) = ttf_parser::Face::parse(bytes, index) else { return glyphs };
+    let Some(cmap) = face.tables().cmap else { return glyphs };
+    for table in cmap.subtables.into_iter().filter(|t| t.is_unicode()) {
+        table.codepoints(|code| {
+            if let (Some(c), Some(g)) = (char::from_u32(code), table.glyph_index(code)) && g.0 != 0 {
+                glyphs.entry(c).or_insert(g.0);
+            }
+        });
+    }
+    glyphs
 }
 
 /// (path, index in a font collection)
 type FontFile = (&'static str, u32);
 
-fn load_font(candidates: &[FontFile]) -> fontdue::Font {
+fn load_font(candidates: &[FontFile]) -> Face {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
     for &(path, index) in candidates {
         let path = path.replace("%WINDIR%", &windir);
-        if let Ok(bytes) = std::fs::read(&path) {
-            let settings = fontdue::FontSettings { collection_index: index, ..Default::default() };
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, settings) {
-                return f;
-            }
+        if let Some(face) = std::fs::read(&path).ok().and_then(|bytes| Face::new(&bytes, index)) {
+            return face;
         }
     }
     panic!("agentimals: no usable font found in {candidates:?}");
@@ -191,14 +233,14 @@ impl Fonts {
         Fonts { regular: load_font(REGULAR), bold: load_font(BOLD), cache: HashMap::new() }
     }
 
-    fn font(&self, bold: bool) -> &fontdue::Font {
+    fn font(&self, bold: bool) -> &Face {
         if bold { &self.bold } else { &self.regular }
     }
 
     /// Width in logical px.
     pub fn measure(&self, text: &str, size: f32, bold: bool) -> f32 {
         let f = self.font(bold);
-        text.chars().map(|c| f.metrics(c, size).advance_width).sum()
+        text.chars().map(|c| f.advance(c, size)).sum()
     }
 
     /// Cut `text` with an ellipsis so it fits in `max` logical px.
@@ -211,7 +253,7 @@ impl Fonts {
         let mut w = 0.0;
         let mut out = String::new();
         for c in text.chars() {
-            let adv = f.metrics(c, size).advance_width;
+            let adv = f.advance(c, size);
             if w + adv + ell > max {
                 break;
             }
@@ -235,7 +277,7 @@ impl Fonts {
             }
             let (mut w, mut end, mut space) = (0.0, 0, None);
             for (i, c) in rest.char_indices() {
-                w += self.font(bold).metrics(c, size).advance_width;
+                w += self.font(bold).advance(c, size);
                 if w > max && i > 0 {
                     break;
                 }
@@ -447,11 +489,11 @@ impl Painter<'_> {
         let alpha = c.3.clamp(0.0, 1.0);
         for ch in text.chars() {
             let fonts = &mut *self.fonts;
-            let font = if bold { &fonts.bold } else { &fonts.regular };
+            let face = if bold { &fonts.bold } else { &fonts.regular };
             let (m, bitmap) = fonts
                 .cache
                 .entry((bold, ch, key_px))
-                .or_insert_with(|| font.rasterize(ch, px));
+                .or_insert_with(|| face.font.rasterize_indexed(face.glyph(ch), px));
             let gx = (pen + m.xmin as f32).round() as i32;
             let top = m.height as f32 + m.ymin as f32;
             let gy = (if down { base + top } else { base - top }).round() as i32;
@@ -524,6 +566,20 @@ mod tests {
         // Half a lap: down the right side to the bottom center.
         let (l, t, r, b) = ring(0.5);
         assert!((15..=17).contains(&l) && t == 0 && r == 33 && b == 89, "{:?}", (l, t, r, b));
+    }
+
+    #[test]
+    fn characters_are_looked_up_in_the_unicode_map_only() {
+        // Three glyphs cut from DejaVu Sans, with a Unicode map plus a Mac Roman one where byte
+        // 0xB7 is the sum sign, as in Helvetica.
+        let bytes = include_bytes!("testdata/mac-roman.ttf");
+        let face = Face::new(bytes, 0).unwrap();
+        assert_eq!(face.font.lookup_glyph_index('·'), face.glyph('∑'), "fontdue reads the Mac Roman map");
+        assert_ne!(face.glyph('·'), face.glyph('∑'));
+        assert_ne!(face.glyph('·'), 0);
+        assert_eq!(face.glyph('a'), face.font.lookup_glyph_index('a'));
+        // Not in the font at all.
+        assert_eq!(face.glyph('á'), 0);
     }
 
     #[test]

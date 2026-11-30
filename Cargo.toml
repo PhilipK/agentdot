@@ -24,6 +24,8 @@ path = "src/bin/agentimalsd.rs"
 
 [dependencies]
 fontdue = "0.9.5"
+# fontdue maps characters through every cmap, Mac Roman included; we look them up in the Unicode ones.
+ttf-parser = "0.25.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tiny-skia = "0.12.0"
