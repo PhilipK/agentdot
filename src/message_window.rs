@@ -20,7 +20,7 @@ const PAD: f32 = 14.0;
 const BOX_Y: f32 = 36.0;
 const BOX_H: f32 = 34.0;
 const SIZE: f32 = 13.0;
-/// Longest message, in chars; a terminal prompt is no place for an essay.
+/// Longest message, in chars.
 const MAX: usize = 4000;
 
 /// Windows can place a window where we like, so there the box pops up frameless at the pointer
@@ -92,8 +92,7 @@ fn key_from_stdin() -> Option<String> {
     Some(line.trim().to_string()).filter(|k| !k.is_empty())
 }
 
-/// Line breaks would press Enter early in the terminal, so they and tabs become spaces. Other
-/// control characters (Esc, Ctrl+C) would act as keys there, so they go.
+/// A message is one line, so line breaks and tabs become spaces. Other control characters go.
 pub(crate) fn one_line(text: &str) -> String {
     let joined: Vec<&str> = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
     let joined = joined.join(" ").replace('\t', " ");

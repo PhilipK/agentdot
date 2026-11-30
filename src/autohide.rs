@@ -48,7 +48,7 @@ mod tests {
                 p[k] = v;
             }
         }
-        state.apply(HookMsg { origin: Origin::default(), payload: p, ts });
+        state.apply(HookMsg { origin: Origin::default(), payload: p, ts, takes_messages: false });
     }
 
     fn shown(state: &State, now: u64) -> bool {

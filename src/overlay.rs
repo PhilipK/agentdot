@@ -15,7 +15,7 @@ use crate::pet::Book;
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::repo::Repo;
 use crate::voice::Voice;
-use crate::state::{Agent, Alert, Denial, Exit, Session, State, Status, Subagent};
+use crate::state::{Agent, Alert, Denial, Exit, HookMsg, Session, State, Status, Subagent};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -965,21 +965,34 @@ impl Core {
         }
     }
 
+    /// Take a hook event in. A Stop hook that asks gets the session's messages in the same step:
+    /// asking separately could be answered before the event, and a turn that goes on would look
+    /// done.
+    fn hook(&mut self, msg: HookMsg) -> Option<Vec<String>> {
+        let id = crate::state::session_id(&msg.payload).map(str::to_string);
+        let takes = msg.takes_messages;
+        let mut alert = self.parting(|core| core.state.apply(msg));
+        let msgs = takes.then(|| id.as_deref().map(|id| self.take_queued(id)).unwrap_or_default());
+        if let (Some(id), Some(_)) = (&id, msgs.as_ref().filter(|m| !m.is_empty())) {
+            self.carry_on(id);
+            alert = alert.filter(|a| *a != Alert::Done);
+        }
+        self.drop_unsent();
+        // Critters first: the alert is in the session's voice.
+        self.adopt(false);
+        if let Some(alert) = alert {
+            self.on_alert(alert, id.as_deref());
+        }
+        self.changed();
+        msgs
+    }
+
     pub fn handle(&mut self, req: Request, conn: Conn) {
         match req {
             Request::Hook(hook) => {
-                let id = crate::state::session_id(&hook.payload).map(str::to_string);
-                let stop = hook.payload.get("hook_event_name").and_then(|v| v.as_str()) == Some("Stop");
-                let mut alert = self.parting(|core| core.state.apply(*hook));
-                if stop && id.as_deref().is_some_and(|id| self.carry_on(id)) {
-                    alert = None;
+                if let Some(msgs) = self.hook(*hook) {
+                    ipc::reply(conn, serde_json::to_vec(&msgs).unwrap_or_default());
                 }
-                // Critters first: the alert is in the session's voice.
-                self.adopt(false);
-                if let Some(alert) = alert {
-                    self.on_alert(alert, id.as_deref());
-                }
-                self.changed();
             }
             Request::Toggle => {
                 self.pinned = !self.pinned;
@@ -1019,10 +1032,6 @@ impl Core {
             Request::Send { session, text, key } => {
                 let (sent, note) = self.send(&session, text, &key);
                 ipc::reply(conn, serde_json::to_vec(&ipc::SendReply { sent, note: note.into() }).unwrap_or_default());
-            }
-            Request::TakeQueued { session } => {
-                let msgs = self.take_queued(&session);
-                ipc::reply(conn, serde_json::to_vec(&msgs).unwrap_or_default());
             }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
@@ -1249,17 +1258,23 @@ impl Core {
 
     /// A turn ended with messages waiting: its Stop hook hands them over and the session goes on,
     /// so it is not done yet.
-    fn carry_on(&mut self, id: &str) -> bool {
-        if !self.queued.contains_key(id) {
-            return false;
-        }
-        match self.state.sessions.get_mut(id) {
-            Some(s) if s.status == Status::Done => {
+    fn carry_on(&mut self, id: &str) {
+        if let Some(s) = self.state.sessions.get_mut(id)
+            && s.status == Status::Done {
                 s.status = Status::Working;
                 s.activity = "Reading your message".into();
-                true
             }
-            _ => false,
+    }
+
+    /// Forget messages whose turn ended without taking them (interrupted, failed, session closed),
+    /// and say so: at the end of some later turn they could make no sense any more.
+    fn drop_unsent(&mut self) {
+        let sessions = &self.state.sessions;
+        let before = self.queued.len();
+        self.queued.retain(|id, _| sessions.get(id).is_some_and(can_message));
+        if self.queued.len() < before {
+            self.flash = Some((Instant::now(), "message not sent"));
+            self.dirty = true;
         }
     }
 
@@ -1500,7 +1515,7 @@ impl Core {
             }
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
-            self.queued.retain(|k, _| live.contains(k));
+            self.drop_unsent();
             if reaped || news {
                 self.changed();
             }
@@ -2713,6 +2728,11 @@ mod tests {
         assert_eq!(core.voice_of(Some("s0")), Some(Voice::Animal(Animal::Owl)));
     }
 
+    fn event(id: &str, name: &str, takes_messages: bool) -> HookMsg {
+        let payload = serde_json::json!({ "session_id": id, "hook_event_name": name });
+        HookMsg { origin: Default::default(), payload, ts: ipc::now_ms(), takes_messages }
+    }
+
     /// Open the message box for `id` (a demo core starts no window) and return its key.
     fn boxed(core: &mut Core, id: &str) -> String {
         core.open_message(id);
@@ -2796,17 +2816,46 @@ mod tests {
     fn a_turn_with_messages_waiting_is_not_done() {
         let mut core = pill_core(1);
         core.cfg.messages = true;
-        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
-        assert!(!core.carry_on("s0"));
-        core.state.sessions.get_mut("s0").unwrap().status = Status::Working;
         let key = boxed(&mut core, "s0");
         core.send("s0", "also update the docs".into(), &key);
-        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
-        assert!(core.carry_on("s0"));
+        // The event and the messages go in one step, so the session never shows as done.
+        assert_eq!(core.hook(event("s0", "Stop", true)), Some(vec!["also update the docs".to_string()]));
         assert_eq!(core.state.sessions["s0"].status, Status::Working);
-        core.take_queued("s0");
-        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
-        assert!(!core.carry_on("s0"));
+        assert_eq!(core.state.sessions["s0"].activity, "Reading your message");
+        // Nothing waiting: done.
+        assert_eq!(core.hook(event("s0", "Stop", true)), Some(Vec::new()));
+        assert_eq!(core.state.sessions["s0"].status, Status::Done);
+        // Other hooks get no answer.
+        assert_eq!(core.hook(event("s0", "UserPromptSubmit", false)), None);
+    }
+
+    #[test]
+    fn a_message_whose_turn_never_ends_well_is_dropped() {
+        let unsent = |core: &Core| core.queued.is_empty() && core.flash.map(|f| f.1) == Some("message not sent");
+        let waiting = || {
+            let mut core = pill_core(2);
+            core.cfg.messages = true;
+            let key = boxed(&mut core, "s0");
+            assert!(core.send("s0", "also update the docs".into(), &key).0);
+            core
+        };
+        // Carried through the rest of the turn, prompts included, and other sessions' turns.
+        let mut core = waiting();
+        core.hook(event("s0", "PreToolUse", false));
+        core.hook(event("s0", "PermissionRequest", false));
+        core.hook(event("s1", "Stop", true));
+        assert_eq!(core.queued["s0"].len(), 1);
+        // The turn failed, or ended with nobody asking for it.
+        for e in ["StopFailure", "Stop", "SessionEnd"] {
+            let mut core = waiting();
+            core.hook(event("s0", e, false));
+            assert!(unsent(&core), "{e}");
+        }
+        // Interrupted: no hook tells, the tick finds out.
+        let mut core = waiting();
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Idle;
+        core.drop_unsent();
+        assert!(unsent(&core));
     }
 
     #[test]

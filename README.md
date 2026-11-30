@@ -416,6 +416,7 @@ chat, and cannot answer a permission prompt. That has limits:
 - **Only from the box.** The daemon hands each box it opens a one time key, and takes a message
   only with that key. Other programs, such as another agent, cannot send one.
 
+A message whose turn is interrupted or fails is dropped, and the pill says "message not sent".
 Waiting messages are kept in memory only: restarting the overlay or turning messages off drops them.
 
 ## Settings

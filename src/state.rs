@@ -89,6 +89,9 @@ pub struct HookMsg {
     pub payload: Value,
     /// Unix millis when the hook fired.
     pub ts: u64,
+    /// A Stop hook waiting for the session's messages, as a JSON array of strings.
+    #[serde(default)]
+    pub takes_messages: bool,
 }
 
 /// How and when (millis) a session left the overlay.
@@ -1151,7 +1154,7 @@ mod tests {
     use serde_json::json;
 
     fn msg(payload: Value, ts: u64) -> HookMsg {
-        HookMsg { origin: Origin::default(), payload, ts }
+        HookMsg { origin: Origin::default(), payload, ts, takes_messages: false }
     }
 
     fn ev(state: &mut State, event: &str, extra: Value, ts: u64) -> Option<Alert> {

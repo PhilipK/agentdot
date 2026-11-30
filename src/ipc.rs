@@ -30,9 +30,6 @@ pub enum Request {
     /// A message for a session, from the message box the daemon opened for it with `key`. The
     /// daemon keeps it for the session's Stop hook and replies with a `SendReply`.
     Send { session: String, text: String, key: String },
-    /// Hand over and forget the messages queued for a session (from its Stop hook). Replies
-    /// with a JSON array of strings.
-    TakeQueued { session: String },
     /// Stop the daemon.
     Quit,
 }
@@ -140,33 +137,23 @@ pub fn run_hook() {
     let origin = origin();
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
     // reason not to stop yet: Claude reads them and carries on.
-    let stop = payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop")
+    let takes_messages = payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop")
+        && payload.get("agent_id").is_none()
         && origin.agent == Agent::Claude
         && crate::config::try_load().is_ok_and(|c| c.messages);
-    let session = payload.get("session_id").and_then(Value::as_str).map(str::to_string);
-    let req = Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms() }));
-    let Ok(mut stream) = imp::connect() else { return };
-    if let Ok(mut line) = serde_json::to_vec(&req) {
-        line.push(b'\n');
-        let _ = stream.write_all(&line);
-    }
-    if let (true, Some(session)) = (stop, session)
-        && let Some(out) = take_queued(session).and_then(|msgs| stop_reply(&msgs))
-    {
+    let Ok(conn) = send(&Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms(), takes_messages }))) else { return };
+    if takes_messages && let Some(out) = read_messages(conn).and_then(|msgs| stop_reply(&msgs)) {
         println!("{out}");
     }
 }
 
-/// Messages queued for `session`, waiting at most two seconds so a stuck daemon never holds up
-/// the agent.
-fn take_queued(session: String) -> Option<Vec<String>> {
+/// The messages the daemon answers a Stop hook with, waiting at most two seconds so a stuck
+/// daemon never holds up the agent.
+fn read_messages(conn: Conn) -> Option<Vec<String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let got = send(&Request::TakeQueued { session }).ok().and_then(|conn| {
-            let mut line = String::new();
-            BufReader::new(conn).read_line(&mut line).ok()?;
-            serde_json::from_str::<Vec<String>>(&line).ok()
-        });
+        let mut line = String::new();
+        let got = BufReader::new(conn).read_line(&mut line).ok().and_then(|_| serde_json::from_str(&line).ok());
         let _ = tx.send(got);
     });
     rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
