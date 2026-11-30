@@ -425,28 +425,29 @@ impl Session {
             .or_else(|| self.tasks.iter().find(|t| t.state == TaskState::Pending))
     }
 
-    fn task_mut(&mut self, id: Option<&str>, subject: Option<&str>) -> Option<&mut Task> {
-        let i = self
-            .tasks
+    fn task_index(&self, id: Option<&str>, subject: Option<&str>) -> Option<usize> {
+        self.tasks
             .iter()
             .position(|t| matches!((id, t.id.as_deref()), (Some(a), Some(b)) if same_task_id(a, b)))
             .or_else(|| {
                 let subject = subject?;
                 self.tasks.iter().position(|t| t.subject == subject && (id.is_none() || t.id.is_none()))
-            })?;
+            })
+    }
+
+    fn task_mut(&mut self, id: Option<&str>, subject: Option<&str>) -> Option<&mut Task> {
+        let i = self.task_index(id, subject)?;
         self.tasks.get_mut(i)
     }
 
     /// Add a task, or fill in what a second report of the same one knows.
     fn upsert_task(&mut self, id: Option<&str>, subject: Option<&str>, active_form: Option<&str>) {
         let Some(subject) = subject.map(|t| one_line(t, 80)) else { return };
-        let task = match self.task_mut(id, Some(&subject)) {
-            Some(t) => t,
-            None => {
-                self.tasks.push(Task { subject: subject.clone(), ..Task::default() });
-                self.tasks.last_mut().unwrap()
-            }
-        };
+        let i = self.task_index(id, Some(&subject)).unwrap_or_else(|| {
+            self.tasks.push(Task { subject: subject.clone(), ..Task::default() });
+            self.tasks.len() - 1
+        });
+        let task = &mut self.tasks[i];
         if task.id.is_none() {
             task.id = id.map(str::to_string);
         }
@@ -687,7 +688,7 @@ impl State {
         let new_job = event == "SessionStart" && matches!(s(p, "source"), Some("startup" | "clear"));
         let known = self.sessions.contains_key(&id);
         let kept = if known || new_job { None } else { self.book.get(&id) };
-        self.sessions.entry(id.clone()).or_insert_with(|| Session {
+        let sess = self.sessions.entry(id.clone()).or_insert_with(|| Session {
             id: id.clone(),
             cwd: s(p, "cwd").unwrap_or("?").to_string(),
             title: None,
@@ -715,7 +716,6 @@ impl State {
             left: None,
             titles: Titles::default(),
         });
-        let sess = self.sessions.get_mut(&id).expect("just inserted");
         if new_job {
             sess.pet = Pet::default();
             sess.forget_work();
