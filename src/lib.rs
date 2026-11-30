@@ -21,6 +21,7 @@ pub mod settings;
 mod settings_window;
 mod shell;
 pub mod sound;
+mod store;
 mod text;
 pub mod transcript;
 

@@ -398,8 +398,8 @@ impl Model {
             Err(e) => (Config::default(), Some(e)),
         };
         Model {
-            auto_hide: autohide::load(&crate::overlay::autohide_path()).unwrap_or(cfg.auto_hide),
-            muted: sound::load_muted(&crate::overlay::mute_path()),
+            auto_hide: autohide::load(&crate::store::autohide_path()).unwrap_or(cfg.auto_hide),
+            muted: sound::load_muted(&crate::store::mute_path()),
             repos: homes(&cfg),
             picked: None,
             cfg,
@@ -506,8 +506,8 @@ pub fn persist(change: &Change, model: &Model) -> Result<(), String> {
             }
         }
         Change::Pin(repo, animal) => config::pin(repo, *animal)?,
-        Change::AutoHide(on) => autohide::save(&crate::overlay::autohide_path(), *on),
-        Change::Mute(muted) => sound::save_muted(&crate::overlay::mute_path(), *muted),
+        Change::AutoHide(on) => autohide::save(&crate::store::autohide_path(), *on),
+        Change::Mute(muted) => sound::save_muted(&crate::store::mute_path(), *muted),
     }
     // The overlay may not be running; it reads the files when it starts.
     let _ = ipc::send(&Request::Reload);

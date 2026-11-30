@@ -285,6 +285,11 @@ pub fn path() -> PathBuf {
     base.unwrap_or_else(|| home().join(".config")).join("agentimals").join("config.json")
 }
 
+/// When config.json was last written.
+pub fn config_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(path()).ok()?.modified().ok()
+}
+
 /// The config, or why config.json could not be read. A missing file is all defaults.
 pub fn try_load() -> Result<Config, String> {
     match std::fs::read_to_string(path()) {
