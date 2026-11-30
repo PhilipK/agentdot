@@ -239,6 +239,9 @@ pub struct Config {
     pub repo_critters: std::collections::BTreeMap<String, Pick>,
     /// Name each session's branch in the panel.
     pub show_branch: bool,
+    /// Write sessions messages: the speech bubble on a working Claude Code session's panel row.
+    /// Off, there is no bubble and hooks never hold a turn open.
+    pub messages: bool,
     /// macOS: show the dots in the menu bar instead of a screen corner, falling back to the
     /// corner while the menu bar is hidden (fullscreen apps, auto hidden menu bar).
     pub menu_bar: bool,
@@ -274,6 +277,7 @@ impl Default for Config {
             status_face: false,
             repo_critters: Default::default(),
             show_branch: true,
+            messages: false,
             menu_bar: true,
             stuck_after_mins: 10,
             colors: Palette::default(),
@@ -419,6 +423,14 @@ mod tests {
         assert!(cfg.critters);
         let cfg: Config = serde_json::from_str(r#"{"critters": false}"#).unwrap();
         assert!(!cfg.critters);
+    }
+
+    #[test]
+    fn messages_are_opt_in() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(!cfg.messages);
+        let cfg: Config = serde_json::from_str(r#"{"messages": true}"#).unwrap();
+        assert!(cfg.messages);
     }
 
     #[test]

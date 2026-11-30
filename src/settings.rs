@@ -75,6 +75,7 @@ pub enum Item {
     Style,
     Accessories,
     Branch,
+    Messages,
     Limit,
     LimitLevels,
 }
@@ -105,6 +106,7 @@ impl Item {
             Item::Style => "Style",
             Item::Accessories => "Accessories",
             Item::Branch => "Git branch",
+            Item::Messages => "Message bubble",
             Item::Limit => "Plan usage",
             Item::LimitLevels => "Color usage by level",
         }
@@ -130,6 +132,7 @@ impl Item {
             Item::Accessories => "Hats, scarves and such tell two of a kind apart",
             Item::Critters => "One kind per repository; off draws plain dots",
             Item::Branch => "Name the git branch a session is on, in the panel",
+            Item::Messages => "Write to a working Claude session from its panel row",
             Item::Limit => "5 hour usage: the time of day in a burrow, else a ring around the pill",
             Item::LimitLevels => "The sky darkens, the bar goes from teal to sand, orange and red",
         }
@@ -163,7 +166,7 @@ fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
     }
-    let panel = vec![Item::Branch, Item::Limit, Item::LimitLevels];
+    let panel = vec![Item::Branch, Item::Messages, Item::Limit, Item::LimitLevels];
     [vec![("SOUNDS", sounds), ("WHEN TO SHOW", show)], vec![("PILL", pill), ("PANEL AND USAGE", panel)]]
 }
 
@@ -350,6 +353,7 @@ impl Model {
             Item::Critters => self.cfg.critters,
             Item::Accessories => self.cfg.accessories,
             Item::Branch => self.cfg.show_branch,
+            Item::Messages => self.cfg.messages,
             Item::Limit => self.cfg.show_session_limit,
             Item::LimitLevels => self.cfg.session_limit_levels,
             Item::Volume | Item::Linger | Item::Opacity | Item::Corner | Item::Layout | Item::Large | Item::Style => false,
@@ -434,6 +438,7 @@ impl Model {
             Hit::Toggle(Item::Critters) => flip("critters", &mut c.critters),
             Hit::Toggle(Item::Accessories) => flip("accessories", &mut c.accessories),
             Hit::Toggle(Item::Branch) => flip("show_branch", &mut c.show_branch),
+            Hit::Toggle(Item::Messages) => flip("messages", &mut c.messages),
             Hit::Toggle(Item::Limit) => flip("show_session_limit", &mut c.show_session_limit),
             Hit::Toggle(Item::LimitLevels) => flip("session_limit_levels", &mut c.session_limit_levels),
             Hit::Choice(Item::Volume, i) => {
@@ -757,6 +762,9 @@ mod tests {
         assert!(!m.on(Item::Accessories));
         assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
+        assert!(!m.on(Item::Messages));
+        assert_eq!(m.apply(Hit::Toggle(Item::Messages)), Some(Change::Config("messages", Value::Bool(true))));
+        assert!(m.on(Item::Messages));
         assert_eq!(m.apply(Hit::Toggle(Item::Mute)), Some(Change::Mute(true)));
         assert!(m.muted);
         assert_eq!(m.apply(Hit::Toggle(Item::AutoHide)), Some(Change::AutoHide(true)));

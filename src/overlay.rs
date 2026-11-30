@@ -38,6 +38,15 @@ const FOOT_H: f32 = 22.0;
 /// Settings cog: its center's distance from the panel's right edge, and the click target size.
 const COG_X: f32 = 17.0;
 const COG_HIT: f32 = 24.0;
+/// Room the speech bubble takes beside a hovered row's time, and its click target size.
+const BUBBLE_ROOM: f32 = 20.0;
+const BUBBLE_HIT: f32 = 22.0;
+
+/// Center of the speech bubble of the row whose block starts at `top`, at the right end of the
+/// row's first line.
+fn bubble_at(panel_w: f32, top: f32, lead: f32) -> (f32, f32) {
+    (panel_w - 12.0 - 7.0, top + lead + 12.0)
+}
 /// Clock icon in front of the countdown.
 const CLOCK: f32 = 9.0;
 const LABEL_SIZE: f32 = 11.5;
@@ -102,6 +111,8 @@ const LARGE_TEXT_X: f32 = 58.0;
 #[derive(Clone)]
 struct Style {
     critters: bool,
+    /// Hovered rows offer a message bubble.
+    messages: bool,
     /// The pill is a column: lengths along it go down rather than right.
     vertical: bool,
     /// How thick the pill is.
@@ -168,6 +179,7 @@ impl Style {
         let panel_w = PANEL_W + if critters { text_x - CRITTER_TEXT_X } else { 0.0 };
         Style {
             critters,
+            messages: cfg.messages,
             vertical,
             pill_h,
             start,
@@ -293,6 +305,8 @@ fn folded(s: &Session) -> bool {
 enum Target {
     /// A session by id: its dot in the pill, its block in the panel.
     Session(String),
+    /// The speech bubble on a hovered panel row: write the session a message.
+    Message(String),
     /// The cog in the panel footer.
     Settings,
 }
@@ -417,6 +431,12 @@ pub struct Core {
     dirty: bool,
     /// The settings window started from the cog, so a second click does not open another.
     settings: Option<std::process::Child>,
+    /// The message window, while open.
+    message: Option<std::process::Child>,
+    /// Messages from the box, handed to each session's next Stop hook.
+    queued: HashMap<String, Vec<String>>,
+    /// The session and key of the message box opened last; a message must bring both.
+    message_key: Option<(String, String)>,
     /// macOS menu bar mode: the collapsed dots live in a status item strip (`render_strip`),
     /// the backend window only carries the panel.
     bar: bool,
@@ -496,6 +516,44 @@ struct Press {
     dragging: bool,
 }
 
+/// A session can be written a message: a Claude Code session in the middle of a turn, whose
+/// Stop hook hands the message over when the turn ends. Nothing is ever typed anywhere.
+fn can_message(s: &Session) -> bool {
+    s.origin.agent == Agent::Claude && matches!(s.status, Status::Working | Status::NeedsInput)
+}
+
+/// A key nobody can guess, for one message window.
+fn fresh_key() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // Each RandomState is seeded from the system's randomness.
+    let part = || {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        h.finish()
+    };
+    format!("{:016x}{:016x}", part(), part())
+}
+
+/// Run this binary again with `args`, as a window of its own (settings, message). `input` goes
+/// to its stdin, which no other process can read.
+fn spawn_self(args: &[&str], input: Option<&str>) -> std::io::Result<std::process::Child> {
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        stdin.write_all(format!("{input}\n").as_bytes())?;
+    }
+    Ok(child)
+}
+
 fn config_mtime() -> Option<std::time::SystemTime> {
     std::fs::metadata(crate::config::path()).ok()?.modified().ok()
 }
@@ -538,6 +596,9 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            message: None,
+            queued: HashMap::new(),
+            message_key: None,
             bar: false,
             hover_strip: false,
             watch_config: true,
@@ -572,6 +633,9 @@ impl Core {
             last_reap: Instant::now(),
             dirty: true,
             settings: None,
+            message: None,
+            queued: HashMap::new(),
+            message_key: None,
             bar: false,
             hover_strip: false,
             watch_config: false,
@@ -905,7 +969,11 @@ impl Core {
         match req {
             Request::Hook(hook) => {
                 let id = crate::state::session_id(&hook.payload).map(str::to_string);
-                let alert = self.parting(|core| core.state.apply(*hook));
+                let stop = hook.payload.get("hook_event_name").and_then(|v| v.as_str()) == Some("Stop");
+                let mut alert = self.parting(|core| core.state.apply(*hook));
+                if stop && id.as_deref().is_some_and(|id| self.carry_on(id)) {
+                    alert = None;
+                }
                 // Critters first: the alert is in the session's voice.
                 self.adopt(false);
                 if let Some(alert) = alert {
@@ -948,6 +1016,14 @@ impl Core {
                 }
             }
             Request::Reload => self.reload(),
+            Request::Send { session, text, key } => {
+                let (sent, note) = self.send(&session, text, &key);
+                ipc::reply(conn, serde_json::to_vec(&ipc::SendReply { sent, note: note.into() }).unwrap_or_default());
+            }
+            Request::TakeQueued { session } => {
+                let msgs = self.take_queued(&session);
+                ipc::reply(conn, serde_json::to_vec(&msgs).unwrap_or_default());
+            }
             Request::Status => ipc::reply(conn, serde_json::to_vec(&self.state.ordered()).unwrap_or_default()),
             Request::Quit => std::process::exit(0),
         }
@@ -960,6 +1036,9 @@ impl Core {
         match crate::config::try_load() {
             Ok(cfg) => self.cfg = cfg,
             Err(e) => eprintln!("agentimals: bad config, keeping the last good one: {e}"),
+        }
+        if !self.cfg.messages {
+            self.queued.clear();
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
@@ -1060,7 +1139,14 @@ impl Core {
                 let h = st.session_h(s);
                 if y >= top && y < top + h {
                     // One on its way out cannot be clicked any more.
-                    return s.left.is_none().then(|| Target::Session(s.id.clone()));
+                    if s.left.is_some() {
+                        return None;
+                    }
+                    let (bx, by) = bubble_at(st.panel_w, top, st.lead());
+                    if self.cfg.messages && can_message(s) && (x - bx).abs() <= BUBBLE_HIT / 2.0 && (y - by).abs() <= BUBBLE_HIT / 2.0 {
+                        return Some(Target::Message(s.id.clone()));
+                    }
+                    return Some(Target::Session(s.id.clone()));
                 }
                 top += h;
             }
@@ -1088,24 +1174,98 @@ impl Core {
                 focus::raise_process(child.id());
                 return;
             }
-        let Ok(exe) = std::env::current_exe() else { return };
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg("settings")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: no console flashing up when the daemon runs as agentimals.exe.
-            cmd.creation_flags(0x0800_0000);
-        }
-        match cmd.spawn() {
+        match spawn_self(&["settings"], None) {
             Ok(child) => {
                 focus::raise_process(child.id());
                 self.settings = Some(child);
             }
             Err(e) => eprintln!("agentimals: could not open settings: {e}"),
         }
+    }
+
+    /// Open the message window for a session, closing one still open for another.
+    fn open_message(&mut self, id: &str) {
+        // Fold the panel away so it does not sit over the box, and keep it shut until the
+        // pointer comes back.
+        self.expanded = false;
+        self.pinned = false;
+        self.hover_since = None;
+        self.dirty = true;
+        // The box proves it is the one we opened with this key, handed over on its stdin. A new
+        // box makes any older key useless.
+        let key = fresh_key();
+        self.message_key = Some((id.to_string(), key.clone()));
+        // Demo cores (tests, screenshots) start no windows.
+        if !self.watch_config {
+            return;
+        }
+        if let Some(mut child) = self.message.take()
+            && matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        // The click came to us, so we may hand the foreground on: the box must get the keys.
+        ipc::allow_foreground();
+        match spawn_self(&["message", id], Some(&key)) {
+            Ok(child) => self.message = Some(child),
+            Err(e) => eprintln!("agentimals: could not open the message window: {e}"),
+        }
+    }
+
+    /// A message from the box opened with `key` for session `id`: kept for the session's Stop
+    /// hook, which hands it over when the turn ends. Nothing is typed anywhere, so it cannot land
+    /// in the wrong tab, chat or prompt. Returns whether it was kept, and what to tell the user.
+    fn send(&mut self, id: &str, text: String, key: &str) -> (bool, &'static str) {
+        if !self.cfg.messages {
+            return (false, "messages are off");
+        }
+        // Only the box the daemon opened for this session, once: no other program on the
+        // machine (another agent, say) can put words in a session's mouth.
+        match self.message_key.take() {
+            Some((for_id, k)) if for_id == id && !k.is_empty() && k == key => {}
+            other => {
+                self.message_key = other;
+                return (false, "open the message box from the bubble");
+            }
+        }
+        let text = crate::message_window::one_line(&text);
+        if text.is_empty() {
+            return (false, "nothing to send");
+        }
+        let Some(s) = self.state.sessions.get_mut(id) else { return (false, "that session is gone") };
+        if !can_message(s) {
+            return (false, "it only takes messages while Claude is working");
+        }
+        s.mark_seen();
+        self.queued.entry(id.to_string()).or_default().push(text);
+        self.flash = Some((Instant::now(), "sent when its turn ends"));
+        self.changed();
+        (true, "Claude reads it when this step ends")
+    }
+
+    /// A turn ended with messages waiting: its Stop hook hands them over and the session goes on,
+    /// so it is not done yet.
+    fn carry_on(&mut self, id: &str) -> bool {
+        if !self.queued.contains_key(id) {
+            return false;
+        }
+        match self.state.sessions.get_mut(id) {
+            Some(s) if s.status == Status::Done => {
+                s.status = Status::Working;
+                s.activity = "Reading your message".into();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Hand over the messages queued for a session, forgetting them.
+    fn take_queued(&mut self, id: &str) -> Vec<String> {
+        let msgs = self.queued.remove(id).unwrap_or_default();
+        if !msgs.is_empty() {
+            self.dirty = true;
+        }
+        msgs
     }
 
     /// Focus the session that most needs the user: questions first, then finished turns.
@@ -1253,6 +1413,11 @@ impl Core {
         let Some((x, y)) = self.hover else { return };
         let id = match self.hit(x, y) {
             Some(Target::Session(id)) => id,
+            Some(Target::Message(id)) if button == Button::Left => {
+                self.open_message(&id);
+                return;
+            }
+            Some(Target::Message(id)) => id,
             Some(Target::Settings) => {
                 if button == Button::Left {
                     self.open_settings();
@@ -1322,12 +1487,16 @@ impl Core {
                 | self.state.check_limits(ms)
                 | self.state.check_quiet(ms, quiet_after)
                 | self.state.check_titles();
-            // Reap a closed settings window.
+            // Reap closed settings and message windows.
             if self.settings.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
                 self.settings = None;
             }
+            if self.message.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+                self.message = None;
+            }
             let live: std::collections::HashSet<_> = self.state.sessions.keys().cloned().collect();
             self.dismissed.retain(|k, _| live.contains(k));
+            self.queued.retain(|k, _| live.contains(k));
             if reaped || news {
                 self.changed();
             }
@@ -2023,7 +2192,8 @@ fn draw_panel(
         let top = next;
         let block = st.session_h(s);
         next += block;
-        let hovered = hit == Some(&Target::Session(s.id.clone()));
+        let on_bubble = hit == Some(&Target::Message(s.id.clone()));
+        let hovered = on_bubble || hit == Some(&Target::Session(s.id.clone()));
         let call = (s.status.is_urgent() && !s.seen && s.left.is_none()).then(|| status_color(&p.pal, s.status));
         if hovered || call.is_some() {
             let fill = call.map_or(p.pal.text.a(0.07), |c| c.a(if hovered { 0.17 } else { 0.11 }));
@@ -2070,10 +2240,19 @@ fn draw_panel(
         }
         let (l1, l2) = (top + st.lead() + 16.0, top + st.lead() + 30.5);
         let time = ago(now.saturating_sub(s.since));
+        // With messages on, a hovered row that can take one offers a bubble at the end of its
+        // first line.
+        let time_right = if st.messages && hovered && s.left.is_none() && can_message(s) {
+            let (bx, by) = bubble_at(w, top, st.lead());
+            draw_bubble(p, bx, by, on_bubble);
+            right - BUBBLE_ROOM
+        } else {
+            right
+        };
         let tw = p.fonts.measure(&time, 10.5, false);
-        p.text(&time, right - tw, l1, 10.5, false, p.pal.faint);
+        p.text(&time, time_right - tw, l1, 10.5, false, p.pal.faint);
 
-        let avail = right - tw - 8.0 - x;
+        let avail = time_right - tw - 8.0 - x;
         let project = s.project();
         let name = p.fonts.fit(&project, 12.5, true, avail);
         let used = p.text(&name, x, l1, 12.5, true, p.pal.text);
@@ -2237,6 +2416,29 @@ fn draw_panel_landscape(p: &mut Painter, w: f32, h: f32, spots: &[(f32, f32, f32
     }
     if !st.ghost {
         burrow::border(p, w, h, BURROW_EDGE, 1.0);
+    }
+}
+
+/// The message button: a speech bubble with three dots, brighter with a soft backdrop on hover.
+fn draw_bubble(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
+    if hover {
+        p.circle(cx, cy, 10.0, p.pal.text.a(0.10));
+    }
+    let c = if hover { p.pal.text } else { p.pal.subtle };
+    let (bw, bh) = (13.0, 9.5);
+    let (x, y) = (cx - bw / 2.0, cy - bh / 2.0 - 1.0);
+    p.rrect(x, y, bw, bh, 3.5, Some(c), None);
+    // The tail, under the bubble's left side.
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x + 2.5, y + bh - 0.5);
+    pb.line_to(x + 2.5, y + bh + 3.0);
+    pb.line_to(x + 6.5, y + bh - 0.5);
+    pb.close();
+    if let Some(path) = pb.finish() {
+        p.fill_shape(&path, c);
+    }
+    for k in -1..=1 {
+        p.circle(cx + k as f32 * 3.2, y + bh / 2.0, 0.95, p.pal.background);
     }
 }
 
@@ -2492,6 +2694,146 @@ mod tests {
         (core.cfg.critters, core.cfg.style) = (true, Art::Burrow);
         core.state.sessions.get_mut("s0").unwrap().critter.as_mut().unwrap().animal = Some(Animal::Owl);
         assert_eq!(core.voice_of(Some("s0")), Some(Voice::Animal(Animal::Owl)));
+    }
+
+    /// Open the message box for `id` (a demo core starts no window) and return its key.
+    fn boxed(core: &mut Core, id: &str) -> String {
+        core.open_message(id);
+        core.message_key.as_ref().unwrap().1.clone()
+    }
+
+    #[test]
+    fn messages_wait_for_the_turn_to_end() {
+        let mut core = pill_core(3);
+        core.cfg.messages = true;
+        assert_eq!(core.state.sessions["s0"].origin.agent, Agent::Claude);
+        let key = boxed(&mut core, "s0");
+        assert!(core.send("s0", "also update the docs".into(), &key).0);
+        let key = boxed(&mut core, "s0");
+        assert!(core.send("s0", "then commit".into(), &key).0);
+        assert_eq!(core.flash.map(|f| f.1), Some("sent when its turn ends"));
+        // A session already waiting for the user has no turn to end: nothing is kept.
+        core.state.sessions.get_mut("s1").unwrap().status = Status::Done;
+        let key = boxed(&mut core, "s1");
+        assert_eq!(core.send("s1", "hello".into(), &key), (false, "it only takes messages while Claude is working"));
+        // Nor for Copilot, whose Stop hook cannot carry on.
+        core.state.sessions.get_mut("s2").unwrap().origin.agent = Agent::Copilot;
+        let key = boxed(&mut core, "s2");
+        assert!(!core.send("s2", "hello".into(), &key).0);
+        assert_eq!(core.take_queued("s1"), Vec::<String>::new());
+        assert_eq!(core.take_queued("s2"), Vec::<String>::new());
+        // The Stop hook takes them once.
+        assert_eq!(core.take_queued("s0"), vec!["also update the docs".to_string(), "then commit".to_string()]);
+        assert!(core.take_queued("s0").is_empty());
+    }
+
+    #[test]
+    fn only_the_box_the_daemon_opened_can_send() {
+        let mut core = pill_core(2);
+        core.cfg.messages = true;
+        let refused = (false, "open the message box from the bubble");
+        // No box open: another program asking is turned away.
+        assert_eq!(core.send("s0", "rm -rf the tests".into(), ""), refused);
+        let key = boxed(&mut core, "s0");
+        // A guess, or the key for another session, does not do.
+        assert_eq!(core.send("s0", "hi".into(), "0123456789abcdef0123456789abcdef"), refused);
+        assert_eq!(core.send("s1", "hi".into(), &key), refused);
+        // A newer box makes the old key useless.
+        let newer = boxed(&mut core, "s0");
+        assert_ne!(key, newer);
+        assert_eq!(core.send("s0", "hi".into(), &key), refused);
+        // The right one works once.
+        assert!(core.send("s0", "hi".into(), &newer).0);
+        assert_eq!(core.send("s0", "again".into(), &newer), refused);
+        assert_eq!(core.take_queued("s0"), vec!["hi".to_string()]);
+        assert!(core.take_queued("s1").is_empty());
+    }
+
+    #[test]
+    fn messages_are_off_by_default() {
+        let mut core = pill_core(1);
+        assert!(!core.cfg.messages);
+        // Where the bubble would be is just the row, and nothing is kept for the session.
+        core.expanded = true;
+        let st = core.style();
+        let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+        assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session("s0".into())));
+        let key = boxed(&mut core, "s0");
+        assert_eq!(core.send("s0", "hello".into(), &key), (false, "messages are off"));
+        assert!(core.take_queued("s0").is_empty());
+        assert!(!core.state.sessions["s0"].seen);
+    }
+
+    #[test]
+    fn a_session_at_a_prompt_gets_it_once_the_turn_ends() {
+        let mut core = pill_core(1);
+        core.cfg.messages = true;
+        core.state.sessions.get_mut("s0").unwrap().status = Status::NeedsInput;
+        // Nothing is typed, so the prompt cannot be answered by it; the Stop hook hands it over.
+        let key = boxed(&mut core, "s0");
+        assert!(core.send("s0", "no, use the other one".into(), &key).0);
+        assert_eq!(core.take_queued("s0"), vec!["no, use the other one".to_string()]);
+    }
+
+    #[test]
+    fn a_turn_with_messages_waiting_is_not_done() {
+        let mut core = pill_core(1);
+        core.cfg.messages = true;
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(!core.carry_on("s0"));
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Working;
+        let key = boxed(&mut core, "s0");
+        core.send("s0", "also update the docs".into(), &key);
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(core.carry_on("s0"));
+        assert_eq!(core.state.sessions["s0"].status, Status::Working);
+        core.take_queued("s0");
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        assert!(!core.carry_on("s0"));
+    }
+
+    #[test]
+    fn the_bubble_on_a_row_writes_that_session_a_message() {
+        for critters in [false, true] {
+            let mut core = pill_core(3);
+            core.expanded = true;
+            core.cfg.critters = critters;
+            core.cfg.messages = true;
+            let st = core.style();
+            let mut top = PANEL_PAD;
+            for s in core.lineup().sessions {
+                let (bx, by) = bubble_at(st.panel_w, top, st.lead());
+                assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Message(s.id.clone())));
+                // The rest of the row still jumps.
+                assert_eq!(hit_id(&core, st.row_x as f64, (top + st.session_h(s) / 2.0) as f64), Some(s.id.clone()));
+                top += st.session_h(s);
+            }
+        }
+        // A session waiting for the user, or a Copilot one, cannot take a message: no bubble.
+        let mut core = pill_core(2);
+        core.cfg.messages = true;
+        core.expanded = true;
+        core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+        core.state.sessions.get_mut("s1").unwrap().origin.agent = Agent::Copilot;
+        let st = core.style();
+        let mut top = PANEL_PAD;
+        for s in core.lineup().sessions {
+            let (bx, by) = bubble_at(st.panel_w, top, st.lead());
+            assert_eq!(core.hit(bx as f64, by as f64), Some(Target::Session(s.id.clone())));
+            top += st.session_h(s);
+        }
+        // Clicking it starts the message window, not a jump; a demo core opens nothing.
+        let mut core = pill_core(1);
+        core.cfg.messages = true;
+        core.expanded = true;
+        let st = core.style();
+        let (bx, by) = bubble_at(st.panel_w, PANEL_PAD, st.lead());
+        core.pointer_enter(bx as f64, by as f64);
+        core.click(Button::Left);
+        assert!(core.message.is_none());
+        // The panel folds away so it does not cover the box.
+        assert!(!core.expanded);
+        assert!(!core.state.sessions["s0"].seen);
     }
 
     #[test]

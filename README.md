@@ -150,6 +150,9 @@ with the command it is about, and an idle session takes a single line. Each row 
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its
 status changes. The cog at the bottom right opens the [settings](#settings) window.
 
+With `messages` on (off by default, "Message bubble" in the [settings](#settings)), you
+can also write to a session, see [messages](#messages).
+
 Drag the pill (or the open panel) to put the agentimals anywhere on screen. The panel shuts while you
 drag and the spot is remembered. The pill sticks to the screen corner nearest to where you drop
 it, so it grows and opens towards the middle of the screen. Picking a corner in the settings
@@ -394,6 +397,27 @@ difference. If two repositories sound too much alike, give one another agentimal
 "sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentimals-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
 
+## Messages
+
+Off by default. Turn on "Message bubble" in the [settings](#settings), or set `messages`
+to `true` in the [config](#config). While off, there is no bubble and hooks never hold a turn open.
+
+A hovered row of a Claude Code session that is working (or waiting at a prompt in the middle of a
+turn) then shows a speech bubble next to its time. Click it, write a line, press Enter (Esc cancels,
+Ctrl+V pastes). The message waits in the overlay until the session's turn ends; then its Stop hook
+hands it over and Claude carries on with it, as if you had sent it right after the turn.
+
+Nothing is ever typed into a window, so a message cannot land in the wrong tab, shell, editor or
+chat, and cannot answer a permission prompt. That has limits:
+
+- **Claude Code only.** Copilot's Stop hook cannot carry a turn on, so its rows have no bubble.
+- **Only while it works.** A session already waiting for you has no turn left to end, so it has no
+  bubble either; write to it where it runs.
+- **Only from the box.** The daemon hands each box it opens a one time key, and takes a message
+  only with that key. Other programs, such as another agent, cannot send one.
+
+Waiting messages are kept in memory only: restarting the overlay or turning messages off drops them.
+
 ## Settings
 
 Click the cog in the expanded panel (or run `agentimals settings`) for a settings window with every
@@ -435,6 +459,7 @@ shows it and saves nothing until it is fixed.
   "status_face": false,
   "repo_critters": {},
   "show_branch": true,
+  "messages": false,
   "menu_bar": true,
   "stuck_after_mins": 10,
   "colors": {

@@ -37,6 +37,11 @@ fn main() {
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
         "settings" => agentimals::run_settings(),
+        // The message box, when the daemon runs as `agentimals daemon`; not for use by hand.
+        "message" => match std::env::args().nth(2) {
+            Some(session) => agentimals::run_message(&session),
+            None => Err("the message box opens from the bubble in the panel".into()),
+        },
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),

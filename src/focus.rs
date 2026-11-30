@@ -394,7 +394,8 @@ mod imp {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+        BringWindowToTop, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow,
+        GetWindowThreadProcessId,
         IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
@@ -420,6 +421,12 @@ mod imp {
         1
     }
 
+    /// The window that owns `h`, all the way up; `h` itself when nothing owns it.
+    fn root_owner(h: HWND) -> HWND {
+        let root = unsafe { GetAncestor(h, GA_ROOTOWNER) };
+        if root.is_null() { h } else { root }
+    }
+
     /// Raise the top level window of the nearest ancestor (Windows Terminal, VS Code, ...),
     /// falling back to the console window the hook saw. Picks the window, not the tab.
     pub fn activate(origin: &Origin) -> Result<(), String> {
@@ -428,7 +435,9 @@ mod imp {
         let hwnd = s
             .best
             .map(|(_, h)| h)
-            .or_else(|| origin.console_window.map(|h| h as usize as HWND))
+            // Under Windows Terminal the console window is a hidden pseudo console window owned by
+            // the terminal's own window; that one is what comes to the front.
+            .or_else(|| origin.console_window.map(|h| root_owner(h as usize as HWND)))
             .ok_or("no window for session")?;
         unsafe {
             if IsIconic(hwnd) != 0 {
