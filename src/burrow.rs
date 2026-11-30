@@ -30,7 +30,7 @@ const CEILING: f32 = 3.3;
 
 /// Head radius of an animal in a place `r` in radius, and how far below its middle the ground is.
 const HEAD: f32 = 8.0 / 9.0;
-const GROUND: f32 = 0.95;
+pub(crate) const GROUND: f32 = 0.95;
 
 /// Where an animal of this session stands, and where it came from.
 fn lifts(s: &Session) -> (f32, f32) {
@@ -309,15 +309,16 @@ impl Sky {
     }
 }
 
-const CORNER: f32 = 11.0;
+pub(crate) const CORNER: f32 = 11.0;
 
 /// The pill as a landscape, `w` x `h`, its animals taking up the first `long` along it: sky, sun or
 /// moon, hills, and the ground the holes are in, or
-/// with `rows` (the middles of the places, `r` in radius) a ledge for each.
+/// with `rows` (the middles of the places, `r` in radius) a ledge for each. `at` is its top left
+/// corner in `p`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
+pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), (w, h): (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
     let scale = p.scale;
-    let (pw, ph) = (p.pix.width(), p.pix.height());
+    let (pw, ph) = ((w * scale).ceil() as u32 + 1, (h * scale).ceil() as u32 + 1);
     let (Some(mut pix), Some(mut mask)) = (Pixmap::new(pw, ph), Mask::new(pw, ph)) else { return };
     {
         let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal: p.pal };
@@ -389,7 +390,7 @@ pub(crate) fn landscape(p: &mut Painter, (w, h): (f32, f32), long: f32, sky: Sky
         pix.apply_mask(&mask);
     }
     let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
-    p.pix.draw_pixmap(0, 0, pix.as_ref(), &paint, Transform::identity(), None);
+    p.pix.draw_pixmap((at.0 * scale).round() as i32, (at.1 * scale).round() as i32, pix.as_ref(), &paint, Transform::identity(), None);
 }
 
 /// The landscape's edge.

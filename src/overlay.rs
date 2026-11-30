@@ -1650,7 +1650,7 @@ fn draw_pill(
         let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
         // The sun keeps clear of the label and the countdown.
         let long = st.start + st.dots_len(sessions) + st.end;
-        burrow::landscape(p, (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent);
+        burrow::landscape(p, (0.0, 0.0), (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent);
         st.scene.hush = urgent;
         match urgent {
             true => burrow::border(p, w, h, call.a(pulse), 1.5),
@@ -1768,6 +1768,9 @@ fn draw_panel(
     p.rrect(0.75, 0.75, w - 1.5, h - 1.5, 11.0, Some(p.pal.background.a(0.95)), Some((p.pal.text.a(0.12), 1.0)));
     if sessions.is_empty() {
         p.text("No agent sessions running", 14.0, PANEL_PAD + ROW_H / 2.0 + 4.0, 12.0, false, p.pal.subtle);
+    }
+    if st.critters && st.scene.art == Art::Burrow && !sessions.is_empty() {
+        draw_landscape_column(p, h, sessions, t, lv, &st);
     }
     let mut next = PANEL_PAD;
     for (i, s) in sessions.iter().enumerate() {
@@ -1937,6 +1940,29 @@ fn draw_panel(
     p.rrect(PANEL_PAD + 6.0, foot, w - 2.0 * (PANEL_PAD + 6.0), 1.0, 0.5, Some(p.pal.text.a(0.08)), None);
     draw_limit_row(p, w - COG_HIT, foot, lv);
     draw_cog(p, w - COG_X, foot + FOOT_H / 2.0 + 0.5, hit == Some(&Target::Settings));
+}
+
+/// The burrow landscape behind the critters in the panel: one column of sky with a ledge for each
+/// session, as in a vertical pill, the sun showing the usage.
+fn draw_landscape_column(p: &mut Painter, h: f32, sessions: &[Session], t: f32, lv: &LimitView, st: &Style) {
+    let (x, y) = (PANEL_PAD, PANEL_PAD);
+    let size = (st.text_x - 8.0 - x, h - PANEL_PAD - FOOT_H - y);
+    let mut top = PANEL_PAD;
+    let rows: Vec<f32> = sessions
+        .iter()
+        .map(|s| {
+            let small = folded(s);
+            let middle = if small { FOLDED_H / 2.0 - 1.0 } else { st.row_y() };
+            let r = if small { st.row_r.min(FOLDED_R) } else { st.row_r };
+            let mid = top + middle * critters::room(s, st.now);
+            top += st.session_h(s);
+            // Ledges sit at the ground of a critter of radius `row_r`.
+            mid + (r - st.row_r) * burrow::GROUND - y
+        })
+        .collect();
+    burrow::landscape(p, (x, y), size, size.1, lv.sky(), 0.0, st.row_r, Some(&rows), t, 1.0, false);
+    let edge = (x + 0.5, y + 0.5, size.0 - 1.0, size.1 - 1.0);
+    p.rrect(edge.0, edge.1, edge.2, edge.3, burrow::CORNER - 0.5, None, Some((Rgba(255, 255, 255, 0.14), 1.0)));
 }
 
 /// The settings cog: eight teeth around a hollow hub, brighter with a soft backdrop on hover.
