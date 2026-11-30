@@ -260,6 +260,24 @@ pub struct Painter<'a> {
     pub pal: Palette,
 }
 
+/// A rectangle with corners rounded to `r`.
+pub fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let k = 0.5523 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    pb.line_to(x + w, y + h - r);
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+    pb.line_to(x + r, y + h);
+    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.close();
+    pb.finish()
+}
+
 fn paint(c: Rgba) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(c.color());
@@ -278,20 +296,7 @@ impl Painter<'_> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>) {
-        let r = r.min(w / 2.0).min(h / 2.0);
-        let k = 0.5523 * r;
-        let mut pb = PathBuilder::new();
-        pb.move_to(x + r, y);
-        pb.line_to(x + w - r, y);
-        pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-        pb.line_to(x + w, y + h - r);
-        pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-        pb.line_to(x + r, y + h);
-        pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-        pb.line_to(x, y + r);
-        pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-        pb.close();
-        let Some(path) = pb.finish() else { return };
+        let Some(path) = rrect_path(x, y, w, h, r) else { return };
         let tf = self.tf();
         if let Some(c) = fill {
             self.pix.fill_path(&path, &paint(c), FillRule::Winding, tf, None);
@@ -320,6 +325,18 @@ impl Painter<'_> {
     pub fn fill_shape(&mut self, path: &tiny_skia::Path, c: Rgba) {
         let tf = self.tf();
         self.pix.fill_path(path, &paint(c), FillRule::Winding, tf, None);
+    }
+
+    /// Fill `path` with a color going from `from` to `to` left to right, between `x.0` and `x.1`.
+    pub fn fade_shape(&mut self, path: &tiny_skia::Path, x: (f32, f32), from: Rgba, to: Rgba) {
+        let stops = vec![tiny_skia::GradientStop::new(0.0, from.color()), tiny_skia::GradientStop::new(1.0, to.color())];
+        let (a, b) = (tiny_skia::Point::from_xy(x.0, 0.0), tiny_skia::Point::from_xy(x.1, 0.0));
+        let Some(shader) = tiny_skia::LinearGradient::new(a, b, stops, tiny_skia::SpreadMode::Pad, Transform::identity()) else {
+            return;
+        };
+        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+        let tf = self.tf();
+        self.pix.fill_path(path, &paint, FillRule::Winding, tf, None);
     }
 
     pub fn stroke_shape(&mut self, path: &tiny_skia::Path, width: f32, c: Rgba) {
