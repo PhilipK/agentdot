@@ -184,6 +184,17 @@ pub struct Critter {
     /// What it is in the burrow and tile styles; older state files have none.
     #[serde(default)]
     pub animal: Option<Animal>,
+    /// The only one of its animal when it came. As an animal it leaves its accessory off, so that
+    /// its look does not change when others of its kind come and go.
+    #[serde(default)]
+    pub alone: bool,
+}
+
+impl Critter {
+    /// Its animal, or the one standing in for its species.
+    pub(crate) fn animal(&self) -> Animal {
+        self.animal.unwrap_or_else(|| Animal::of(self.species))
+    }
 }
 
 /// A number that stays the same for a name, to pick things by.
@@ -198,7 +209,7 @@ impl Session {
     /// Its animal, or one to stand in until it has one.
     pub(crate) fn animal(&self) -> Animal {
         match &self.critter {
-            Some(c) => c.animal.unwrap_or_else(|| Animal::of(c.species)),
+            Some(c) => c.animal(),
             None => Animal::ALL[(seed(&self.id) % Animal::ALL.len() as u64) as usize],
         }
     }

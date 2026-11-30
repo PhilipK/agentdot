@@ -711,16 +711,12 @@ impl Core {
         view
     }
 
-    /// The lineup as it is drawn: accessories, unless turned off, come out only where two animals
-    /// are alike, or on every classic creature.
+    /// The lineup as it is drawn: accessories, unless turned off, are worn by animals that met
+    /// their like when they came, and by every classic creature.
     fn cast(&self) -> Vec<Session> {
         let mut sessions: Vec<Session> = self.lineup().sessions.into_iter().cloned().collect();
-        let animals: Vec<Animal> = sessions.iter().map(Session::animal).collect();
-        for s in &mut sessions {
-            let animal = s.animal();
-            let alone = || animals.iter().filter(|&&a| a == animal).count() == 1;
-            let bare = !self.cfg.accessories || self.cfg.style != Art::Classic && alone();
-            if let Some(c) = s.critter.as_mut().filter(|_| bare) {
+        for c in sessions.iter_mut().filter_map(|s| s.critter.as_mut()) {
+            if !self.cfg.accessories || self.cfg.style != Art::Classic && c.alone {
                 c.accessory = Accessory::Plain;
             }
         }
@@ -1056,7 +1052,7 @@ impl Core {
     }
 
     /// Give sessions without one their critter: the species of their repository, and an accessory
-    /// no other session of that species wears. With `all`, check the others against the config
+    /// no other session of that species or animal wears. With `all`, check the others against the config
     /// too, in case their repository's species changed.
     fn adopt(&mut self, all: bool) {
         if !self.cfg.critters {
@@ -1079,24 +1075,34 @@ impl Core {
             let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
             let repo = Repo::of(std::path::Path::new(dir));
             let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &p)| (p.species, p.animal));
-            let running: Vec<(Species, Animal)> =
-                others.iter().map(|o| (o.species, o.animal.unwrap_or_else(|| Animal::of(o.species)))).collect();
+            let running: Vec<(Species, Animal)> = others.iter().map(|o| (o.species, o.animal())).collect();
             let (species, animal) =
                 picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
+            let alone = others.iter().all(|o| o.animal() != animal);
+            let mut worn: Vec<Accessory> =
+                others.iter().filter(|o| o.species == species || o.animal() == animal).map(|o| o.accessory).collect();
+            // One that came alone looks plain, whatever it wears as a classic creature.
+            if others.iter().any(|o| o.alone && o.animal() == animal) {
+                worn.push(Accessory::Plain);
+            }
             match &mut sess.critter {
                 Some(c) if (c.species, c.animal) == (species, Some(animal)) && !animal.banned().contains(&c.accessory) => continue,
-                // The accessory stays with one that only its animal changed for, unless this animal bars it.
-                Some(c) if c.species == species && !animal.banned().contains(&c.accessory) => {
+                // The accessory stays with one that only its animal changed for, unless this animal bars it
+                // or it is worn already.
+                Some(c)
+                    if c.species == species
+                        && !animal.banned().contains(&c.accessory)
+                        && (c.alone && alone || !worn.contains(&c.accessory)) =>
+                {
                     c.animal = Some(animal);
+                    c.alone &= alone;
                     continue;
                 }
                 _ => {}
             }
-            let alike = |o: &&Critter| o.species == species || o.animal == Some(animal);
-            let worn: Vec<Accessory> = others.iter().filter(alike).map(|o| o.accessory).collect();
             // By id alone, so a resumed session usually finds its own again.
             let accessory = Accessory::pick(&worn, critters::seed(&id), animal.banned());
-            sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal) });
+            sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal), alone });
         }
         if self.watch_config && self.state.book != before {
             self.state.book.save();
@@ -2994,7 +3000,7 @@ mod tests {
             let looks: std::collections::HashSet<Vec<u8>> = Accessory::ALL
                 .into_iter()
                 .map(|accessory| {
-                    s.critter = Some(Critter { repo: String::new(), species, accessory, animal: None });
+                    s.critter = Some(Critter { repo: String::new(), species, accessory, animal: None, alone: false });
                     // One session's share of the pill.
                     let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
                     let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
@@ -3031,7 +3037,7 @@ mod tests {
         let (mut s, mut fonts) = (session(0), Fonts::load());
         let wear = |s: &mut Session, animal: Animal| {
             let species = animal.species();
-            s.critter = Some(Critter { repo: String::new(), species, accessory: Accessory::Plain, animal: Some(animal) });
+            s.critter = Some(Critter { repo: String::new(), species, accessory: Accessory::Plain, animal: Some(animal), alone: false });
         };
         for art in [Art::Burrow, Art::Tiles] {
             let cast: Vec<_> = Animal::ALL
@@ -3137,7 +3143,7 @@ mod tests {
         let mut core = pill_core(3);
         core.cfg.critters = true;
         for (id, animal) in [("s0", Animal::Rabbit), ("s1", Animal::Duck), ("s2", Animal::Bear)] {
-            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal) };
+            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Plain, animal: Some(animal), alone: false };
             let s = core.state.sessions.get_mut(id).unwrap();
             (s.critter, s.since) = (Some(critter), s.since - 60_000);
         }
@@ -3161,11 +3167,43 @@ mod tests {
     }
 
     #[test]
+    fn animals_keep_their_look_whoever_comes_and_goes() {
+        // Other ids pick other accessories, plain among them.
+        for n in 0..40 {
+            let mut core = pill_core(0);
+            core.cfg.critters = true;
+            core.cfg.style = Art::Burrow;
+            core.cfg.repo_critters.insert("app".into(), Animal::Fox.species().into());
+            let arrive = |core: &mut Core, i: u64| {
+                let mut s = session(i as usize);
+                (s.id, s.cwd, s.started) = (format!("{n}-{i}"), "/nowhere/app".into(), i);
+                core.state.sessions.insert(s.id.clone(), s);
+                core.adopt(false);
+            };
+            let look = |core: &Core, i: u64| {
+                let id = format!("{n}-{i}");
+                core.cast().iter().find(|s| s.id == id).unwrap().critter.as_ref().unwrap().accessory
+            };
+            arrive(&mut core, 0);
+            assert_eq!(look(&core, 0), Accessory::Plain);
+            arrive(&mut core, 1);
+            let second = look(&core, 1);
+            assert_eq!(look(&core, 0), Accessory::Plain, "{n}");
+            assert_ne!(second, Accessory::Plain, "{n}");
+            core.state.sessions.remove(&format!("{n}-0"));
+            assert_eq!(look(&core, 1), second, "{n}");
+            arrive(&mut core, 2);
+            assert_eq!(look(&core, 1), second, "{n}");
+            assert_ne!(look(&core, 2), second, "{n}");
+        }
+    }
+
+    #[test]
     fn animals_dress_up_only_among_their_own() {
         let mut core = pill_core(3);
         core.cfg.critters = true;
-        for (id, animal) in [("s0", Animal::Fox), ("s1", Animal::Fox), ("s2", Animal::Owl)] {
-            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Crown, animal: Some(animal) };
+        for (id, animal, alone) in [("s0", Animal::Fox, false), ("s1", Animal::Fox, false), ("s2", Animal::Owl, true)] {
+            let critter = Critter { repo: String::new(), species: animal.species(), accessory: Accessory::Crown, animal: Some(animal), alone };
             core.state.sessions.get_mut(id).unwrap().critter = Some(critter);
         }
         let worn = |core: &Core| core.cast().iter().map(|s| s.critter.as_ref().unwrap().accessory).collect::<Vec<_>>();

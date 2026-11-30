@@ -67,7 +67,8 @@ their row, larger, and follow the pointer with their eyes.
 A repository gets an animal the first time a session runs there and keeps it, worktrees included.
 Outside git the folder counts. It is fixed when the session starts, so a later `cd` changes nothing.
 With more than thirteen repositories some share. Each session also has one of 12 looks (plain, or an
-accessory such as a scarf, a top hat or a balloon), worn only while two of a kind are on screen.
+accessory such as a scarf, a top hat or a balloon), which it keeps, and
+the only one of its kind when it starts stays plain (in the classic style it dresses up too).
 Turn Accessories off in the settings, or set `accessories` to `false`, and nobody wears any.
 
 To pick animals yourself, click one in the field guide of the [settings](#settings) window and then

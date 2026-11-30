@@ -560,7 +560,7 @@ fn species_of(project: &str) -> &'static str {
 
 fn critter(name: &str, accessory: Accessory) -> Critter {
     let pick = Animal::by_name(name).map(Pick::from).or_else(|| Species::by_name(name).map(Pick::from)).unwrap();
-    Critter { repo: String::new(), species: pick.species, accessory, animal: Some(pick.animal) }
+    Critter { repo: String::new(), species: pick.species, accessory, animal: Some(pick.animal), alone: false }
 }
 
 /// Every animal in every state, and the accessories that tell siblings apart.
