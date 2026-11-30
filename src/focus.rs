@@ -15,6 +15,20 @@ pub fn focus(origin: Origin) {
     });
 }
 
+/// Bring the window of a process we started, such as the settings window, to the front. A fresh
+/// process may not have its window yet, so retry for a moment.
+pub fn raise_process(pid: u32) {
+    std::thread::spawn(move || {
+        let origin = Origin { ancestors: vec![pid], ..Origin::default() };
+        for _ in 0..10 {
+            if imp::activate(&origin).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+}
+
 #[cfg(windows)]
 fn select_tab(origin: &Origin) -> Origin {
     origin.clone()
