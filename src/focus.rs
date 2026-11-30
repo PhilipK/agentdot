@@ -302,8 +302,9 @@ if (best) {{
 "#
         );
         let name = format!("agentimals-focus-{}", std::process::id());
-        let path = std::env::temp_dir().join(format!("{name}.js"));
-        std::fs::write(&path, script).map_err(|e| e.to_string())?;
+        // KWin runs what is in there, so it must not be where others can write.
+        let path = crate::ipc::runtime_dir().join(format!("{name}.js"));
+        crate::private::replace(&path, script.as_bytes()).map_err(|e| e.to_string())?;
         let qdbus = |args: &[&str]| {
             Command::new("qdbus6")
                 .args(["org.kde.KWin"])

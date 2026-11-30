@@ -106,11 +106,22 @@ fn command(exe: &Path, sub: &str) -> String {
     format!("{path} {sub}")
 }
 
-/// Whether a command line runs `agentimals <sub>`, or agentdot as it used to be called.
+/// Whether a command line is `agentimals <sub>` and nothing more, or agentdot as it used to be
+/// called. The binary's own name counts, not folders on the way to it.
 fn runs_us(v: &Value, sub: &str) -> bool {
-    v["command"].as_str().is_some_and(|c| {
-        c.strip_suffix(sub).is_some_and(|c| c.ends_with(' ')) && (c.contains("agentimals") || c.contains("agentdot"))
-    })
+    let Some(line) = v["command"].as_str() else { return false };
+    if std::env::current_exe().is_ok_and(|exe| line == command(&exe, sub)) {
+        return true;
+    }
+    let Some(exe) = line.strip_suffix(sub).and_then(|l| l.strip_suffix(' ')) else { return false };
+    // As `command` writes it: quoted when the path has spaces.
+    let exe = match exe.strip_prefix('"').and_then(|e| e.strip_suffix('"')) {
+        Some(quoted) if !quoted.contains('"') => quoted,
+        None if !exe.contains(char::is_whitespace) => exe,
+        _ => return false,
+    };
+    let name = exe.rsplit(['/', '\\']).next().unwrap_or(exe);
+    ["agentimals", "agentdot"].iter().any(|us| crate::proc::is_named(name, us))
 }
 
 fn is_ours_statusline(v: &Value) -> bool {
@@ -142,54 +153,72 @@ fn wrap_statusline(settings: &mut Value, ours: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Give the user's status line back, or drop ours if there was none.
-fn unwrap_statusline(settings: &mut Value) {
-    let Some(obj) = settings.as_object_mut() else { return };
+/// Give the user's status line back, or drop ours if there was none. Returns whether it was ours;
+/// the kept original may go once the settings are written.
+fn unwrap_statusline(settings: &mut Value) -> bool {
+    let Some(obj) = settings.as_object_mut() else { return false };
     if !obj.get("statusLine").is_some_and(is_ours_statusline) {
-        return;
+        return false;
     }
     let saved = crate::limits::wrapped_path();
     match std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         Some(orig) => obj.insert("statusLine".into(), orig),
         None => obj.remove("statusLine"),
     };
-    let _ = std::fs::remove_file(saved);
+    true
 }
 
-fn is_ours(entry: &Value) -> bool {
-    entry["hooks"]
-        .as_array()
-        .map(|hs| hs.iter().any(|h| runs_us(h, "hook")))
-        .unwrap_or(false)
-}
-
-/// Remove our hook entries from settings, returning the edited document.
+/// Remove our hooks from settings, returning the edited document. Other hooks stay, also those
+/// that share an entry with one of ours.
 fn strip(mut settings: Value) -> Value {
-    if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
-        for list in hooks.values_mut() {
-            if let Some(arr) = list.as_array_mut() {
-                arr.retain(|e| !is_ours(e));
-            }
+    if let Some(events) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
+        for entries in events.values_mut().filter_map(Value::as_array_mut) {
+            entries.retain_mut(|entry| {
+                let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+                let before = hooks.len();
+                hooks.retain(|h| !runs_us(h, "hook"));
+                hooks.len() == before || !hooks.is_empty()
+            });
         }
-        hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
+        events.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
     }
     settings
 }
 
-fn read_settings() -> Result<Value, String> {
-    match std::fs::read_to_string(settings_path()) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("settings.json: {e}")),
-        Err(_) => Ok(json!({})),
+/// The settings, empty when there are none yet. Any other trouble reading them is an error: taken
+/// for empty, they would be overwritten, permission rules and all.
+fn read_settings(path: &Path) -> Result<Value, String> {
+    let fail = |e: String| format!("{}: {e}", path.display());
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| fail(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(fail(e.to_string())),
     }
 }
 
-fn write_settings(v: &Value) -> Result<(), String> {
-    let path = settings_path();
-    if path.exists() {
-        std::fs::copy(&path, path.with_extension("json.agentimals-backup")).map_err(|e| e.to_string())?;
+/// Replace the settings in one step, so nobody finds half a file. The first backup is kept: it
+/// has the settings as they were before agentimals.
+fn write_settings(path: &Path, v: &Value) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    // Settings may be a link into someone's dotfiles, which stays one.
+    let target = match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(_) => std::fs::read_link(path).map_or(path.to_path_buf(), |to| path.with_file_name(to)),
+    };
+    let old = std::fs::metadata(&target).ok();
+    let backup = path.with_extension("json.agentimals-backup");
+    if old.is_some() && std::fs::symlink_metadata(&backup).is_err() {
+        std::fs::copy(&target, &backup).map_err(fail)?;
     }
     let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n";
-    std::fs::write(&path, text).map_err(|e| e.to_string())
+    let tmp = target.with_extension(format!("json.agentimals-{}", std::process::id()));
+    let replaced = crate::private::create(&tmp, text.as_bytes())
+        .and_then(|()| old.map_or(Ok(()), |m| std::fs::set_permissions(&tmp, m.permissions())))
+        .and_then(|()| std::fs::rename(&tmp, &target));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    replaced.map_err(fail)
 }
 
 /// Stop agentdot and its autostart and take over its files. Its hooks and status line are ours
@@ -209,9 +238,9 @@ pub fn install() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let statusline = command(&exe, "statusline");
     let command = command(&exe, "hook");
+    // First, so that settings we cannot read stop us before anything has changed.
+    let mut settings = strip(read_settings(&settings_path())?);
     replace_agentdot();
-
-    let mut settings = strip(read_settings()?);
     wrap_statusline(&mut settings, &statusline)?;
     let hooks = settings
         .as_object_mut()
@@ -228,16 +257,19 @@ pub fn install() -> Result<(), String> {
             .ok_or("hook list is not an array")?
             .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
     }
-    write_settings(&settings)?;
+    write_settings(&settings_path(), &settings)?;
     println!("hooks added to {}", settings_path().display());
     install_copilot(&exe)?;
     autostart::install(&exe)
 }
 
 pub fn uninstall() -> Result<(), String> {
-    let mut settings = strip(read_settings()?);
-    unwrap_statusline(&mut settings);
-    write_settings(&settings)?;
+    let mut settings = strip(read_settings(&settings_path())?);
+    let unwrapped = unwrap_statusline(&mut settings);
+    write_settings(&settings_path(), &settings)?;
+    if unwrapped {
+        let _ = std::fs::remove_file(crate::limits::wrapped_path());
+    }
     uninstall_copilot();
     autostart::uninstall();
     println!("agentimals hooks and autostart removed");
@@ -444,6 +476,7 @@ mod autostart {
 #[cfg(all(test, unix))]
 mod tests {
     use serde_json::json;
+    use std::path::PathBuf;
 
     #[test]
     fn agentdot_commands_are_ours() {
@@ -456,6 +489,125 @@ mod tests {
             "SessionEnd": [{"hooks": [cmd("/bin/agentimals hook")]}],
         }});
         assert_eq!(super::strip(settings), json!({"hooks": {"Stop": [{"hooks": [cmd("other hook")]}]}}));
+    }
+
+    #[test]
+    fn strip_keeps_other_hooks_in_the_same_entry() {
+        let cmd = |c: &str| json!({"type": "command", "command": c});
+        let settings = json!({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [cmd("/bin/agentimals hook"), cmd("/usr/bin/block-rm")]},
+        ]}});
+        assert_eq!(
+            super::strip(settings),
+            json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [cmd("/usr/bin/block-rm")]}]}})
+        );
+    }
+
+    #[test]
+    fn strip_leaves_entries_it_does_not_know_alone() {
+        let settings = json!({"hooks": {"Stop": ["text", {"matcher": "x"}, {"hooks": []}], "Other": {"a": 1}}});
+        assert_eq!(super::strip(settings.clone()), settings);
+    }
+
+    #[test]
+    fn only_our_own_binary_is_ours() {
+        let ours = |c: &str| super::runs_us(&json!({ "command": c }), "hook");
+        assert!(ours("/home/me/.local/bin/agentimals hook"));
+        assert!(ours("\"/home/a b/agentimals\" hook"));
+        assert!(ours("\"C:/Users/a b/.local/bin/agentimals.exe\" hook"));
+        assert!(!ours("/src/agentimals/guard.sh --mode hook"));
+        assert!(!ours("/src/agentimals/guard hook"));
+        assert!(!ours("bash /src/agentimals hook"));
+        assert!(!ours("\"/src/my agentimals/guard\" hook"));
+        assert!(!ours("/bin/not-agentimals hook"));
+        assert!(!ours("/bin/agentimals hook && /bin/agentimals hook"));
+    }
+
+    #[test]
+    fn this_binary_is_ours_whatever_its_name() {
+        // The test binary is called agentimals-<hash>.
+        let exe = std::env::current_exe().unwrap();
+        assert!(super::runs_us(&json!({ "command": super::command(&exe, "hook") }), "hook"));
+    }
+
+    /// A fresh folder, and settings.json in it.
+    fn settings_file(test: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("agentimals-install-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn missing_settings_start_empty() {
+        let (dir, path) = settings_file("missing");
+        assert_eq!(super::read_settings(&path), Ok(json!({})));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unreadable_settings_are_an_error_not_empty() {
+        let (dir, path) = settings_file("unreadable");
+        let utf16: Vec<u8> = "\u{feff}{\"permissions\": {}}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, utf16).unwrap();
+        assert!(super::read_settings(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_first_backup_is_kept() {
+        let (dir, path) = settings_file("backup");
+        std::fs::write(&path, "original").unwrap();
+        super::write_settings(&path, &json!({"n": 1})).unwrap();
+        super::write_settings(&path, &json!({"n": 2})).unwrap();
+        let backup = std::fs::read_to_string(dir.join("settings.json.agentimals-backup")).unwrap();
+        assert_eq!(backup, "original");
+        assert_eq!(super::read_settings(&path), Ok(json!({"n": 2})));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_are_replaced_whole() {
+        use std::os::unix::fs::MetadataExt;
+        let (dir, path) = settings_file("whole");
+        std::fs::write(&path, "{}").unwrap();
+        // A reader, or a crash, must never find half a file: the old one stays until the new is done.
+        let open = std::fs::File::open(&path).unwrap();
+        super::write_settings(&path, &json!({"n": 1})).unwrap();
+        assert_ne!(open.metadata().unwrap().ino(), std::fs::metadata(&path).unwrap().ino());
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 2, "only settings and backup: {names:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = settings_file("mode");
+        std::fs::write(&path, "{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        super::write_settings(&path, &json!({})).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn linked_settings_stay_a_link() {
+        let (dir, path) = settings_file("link");
+        for start in [Some("{}"), None] {
+            let real = dir.join("dotfiles.json");
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&real);
+            if let Some(text) = start {
+                std::fs::write(&real, text).unwrap();
+            }
+            std::os::unix::fs::symlink("dotfiles.json", &path).unwrap();
+            super::write_settings(&path, &json!({"n": 1})).unwrap();
+            assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+            assert_eq!(super::read_settings(&real), Ok(json!({"n": 1})));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

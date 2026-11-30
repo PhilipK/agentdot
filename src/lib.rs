@@ -13,6 +13,7 @@ pub mod message_window;
 pub mod migrate;
 pub mod overlay;
 pub mod pet;
+mod private;
 pub mod proc;
 pub mod render;
 pub mod repo;
@@ -38,7 +39,7 @@ pub fn run_settings() -> Result<(), String> {
 }
 
 /// The message box for a session, started by the daemon when its speech bubble is clicked. It
-/// can only send with the key the daemon hands it on stdin, so other programs cannot.
+/// can only send with the key the daemon hands it on stdin.
 pub fn run_message(session: &str) -> Result<(), String> {
     if !config::try_load()?.messages {
         return Err("messages are off: turn on \"Message bubble\" in the settings, or set \"messages\": true in config.json".into());

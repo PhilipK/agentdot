@@ -1089,7 +1089,7 @@ impl Core {
     /// done.
     fn hook(&mut self, msg: HookMsg) -> Option<Vec<String>> {
         let id = crate::state::session_id(&msg.payload).map(str::to_string);
-        let takes = msg.takes_messages;
+        let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
         let mut alert = self.parting(|core| core.state.apply(msg));
         let msgs = takes.then(|| id.as_deref().map(|id| self.take_queued(id)).unwrap_or_default());
         if let (Some(id), Some(_)) = (&id, msgs.as_ref().filter(|m| !m.is_empty())) {
@@ -1365,8 +1365,8 @@ impl Core {
         if !self.cfg.messages {
             return (false, "messages are off");
         }
-        // Only the box the daemon opened for this session, once: no other program on the
-        // machine (another agent, say) can put words in a session's mouth.
+        // Only the box the daemon opened for this session, once. A program of the user's that wants
+        // to badly enough can still take the daemon's place; see the guide.
         match self.message_key.take() {
             Some((for_id, k)) if for_id == id && !k.is_empty() && k == key => {}
             other => {
@@ -3046,6 +3046,20 @@ mod tests {
         let key = boxed(&mut core, "s0");
         assert!(core.send("s0", "no, use the other one".into(), &key).0);
         assert_eq!(core.take_queued("s0"), vec!["no, use the other one".to_string()]);
+    }
+
+    #[test]
+    fn only_the_end_of_the_sessions_own_turn_takes_messages() {
+        let mut core = pill_core(1);
+        core.cfg.messages = true;
+        let key = boxed(&mut core, "s0");
+        assert!(core.send("s0", "hi".into(), &key).0);
+        // Any other event that asks is not a hook that would hand them over.
+        assert_eq!(core.hook(event("s0", "PostToolUse", true)), None);
+        let mut sub = event("s0", "Stop", true);
+        sub.payload["agent_id"] = "a1".into();
+        assert_eq!(core.hook(sub), None);
+        assert_eq!(core.hook(event("s0", "Stop", true)), Some(vec!["hi".to_string()]));
     }
 
     #[test]

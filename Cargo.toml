@@ -36,8 +36,10 @@ softbuffer = { version = "0.4.6", default-features = false, features = ["wayland
 smithay-client-toolkit = "0.21.1"
 wayland-client = "0.31.15"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString"] }
 core-graphics = "0.24"
@@ -49,6 +51,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Memory",

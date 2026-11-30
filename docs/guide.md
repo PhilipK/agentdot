@@ -14,6 +14,7 @@ The details behind the [README](../README.md), which has the pictures and the in
 * [Config](#config)
 * [Commands](#commands)
 * [Platforms](#platforms)
+* [Safety](#safety)
 * [Copilot CLI](#copilot-cli)
 * [How it works](#how-it-works)
 * [Upgrading from agentdot](#upgrading-from-agentdot)
@@ -177,7 +178,9 @@ chat, and cannot answer a permission prompt. That has limits:
 - **Only while it works.** A session already waiting for you has no turn left to end, so it has no
   bubble either; write to it where it runs.
 - **Only from the box.** The daemon hands each box it opens a one time key, and takes a message
-  only with that key. Other programs, such as another agent, cannot send one.
+  only with that key. Other users on the machine are kept out altogether. Programs that run as you
+  are not: one that sets out to can stop the daemon and answer in its place, just as it could edit
+  your Claude Code settings. Leave messages off if you run agents you would not trust with that.
 
 A message whose turn is interrupted or fails is dropped, and the pill says "message not sent".
 Waiting messages are kept in memory only: restarting the overlay or turning messages off drops them.
@@ -358,7 +361,7 @@ The same binary builds on all three; `agentimals install` sets up hooks and logi
 | iTerm2 tab switching | n/a | n/a | yes, through AppleScript; macOS asks once to let agentimals control iTerm2 |
 | tmux pane switching | yes | n/a | yes |
 | Autostart | systemd user service | `HKCU\…\Run` value starting `agentimalsd.exe` | LaunchAgent `net.local.agentimals` |
-| Socket / state | `$XDG_RUNTIME_DIR` | named pipe `\\.\pipe\agentimals-<user>`, state in `%LOCALAPPDATA%\agentimals` | `~/Library/Caches/agentimals` |
+| Socket / state | `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` or `~/.cache/agentimals` | named pipe `\\.\pipe\agentimals-<user>`, state in `%LOCALAPPDATA%\agentimals` | `~/Library/Caches/agentimals` |
 | Config | `~/.config/agentimals/config.json` | `%APPDATA%\agentimals\config.json` | `~/.config/agentimals/config.json` |
 | Sounds | `pw-play`, agentimal voices or freedesktop sounds | agentimal voices or Windows Media sounds (`volume` ignored) | `afplay`, agentimal voices or system sounds |
 
@@ -414,6 +417,28 @@ bar"), the corner pill takes over until it comes back, so fullscreen video and g
 it. On a notched MacBook, an item that does not fit next to the notch is hidden by macOS, and the
 corner pill should show instead. Set `menu_bar` to `false` (or turn off Menu bar in the settings) to
 float the pill on screen as on Linux, at full size and draggable.
+
+## Safety
+
+agentimals has no network code and needs no special rights; on macOS iTerm2 tab switching asks for
+one. Its hooks never answer a permission prompt: they print nothing at all, unless
+[messages](#messages) are on and one is waiting.
+
+The socket takes and gives nothing to other users: both ends check who they talk to, and the folder
+it is in must be yours alone. On Windows the pipe belongs to your account and is closed to others.
+
+`install` keeps your settings as they were before it in
+`~/.claude/settings.json.agentimals-backup`, and never overwrites that file. Settings it cannot read
+it leaves alone. `uninstall` takes out only agentimals' own hooks; the backup stays, so delete it
+yourself if your settings hold secrets.
+
+Releases come with `SHA256SUMS`, and with a proof that GitHub built them from this repository
+(releases up to 0.9.0 have neither):
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify agentimals-*.tar.gz --repo PhilipK/agentimals
+```
 
 ## Copilot CLI
 
