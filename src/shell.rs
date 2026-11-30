@@ -49,7 +49,8 @@ pub fn visits(command: &str, cwd: &Path, home: &Path) -> Vec<PathBuf> {
 
 /// The words of each simple command, up to the first heredoc: what follows is not shell.
 fn commands(text: &str) -> Vec<Vec<String>> {
-    let mut all = vec![Vec::new()];
+    let mut all = Vec::new();
+    let mut current: Vec<String> = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -66,17 +67,17 @@ fn commands(text: &str) -> Vec<Vec<String>> {
                 w.extend(chars.by_ref().take_while(|&q| q != c));
             }
             ';' | '&' | '|' | '(' | ')' | '\n' => {
-                let last = all.last_mut().expect("starts with one");
-                last.extend(word.take());
-                if !last.is_empty() {
-                    all.push(Vec::new());
+                current.extend(word.take());
+                if !current.is_empty() {
+                    all.push(std::mem::take(&mut current));
                 }
             }
-            c if c.is_whitespace() => all.last_mut().expect("starts with one").extend(word.take()),
+            c if c.is_whitespace() => current.extend(word.take()),
             c => word.get_or_insert_default().push(c),
         }
     }
-    all.last_mut().expect("starts with one").extend(word);
+    current.extend(word);
+    all.push(current);
     all
 }
 

@@ -66,10 +66,17 @@ fn copilot_hooks(exe: &Path) -> Value {
     json!({"version": 1, "hooks": hooks})
 }
 
+fn create_parent(path: &Path) -> Result<(), String> {
+    match path.parent() {
+        Some(dir) => std::fs::create_dir_all(dir).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
 fn install_copilot(exe: &Path) -> Result<(), String> {
     let Some(home) = copilot_home() else { return Ok(()) };
     let path = copilot_hooks_path(&home);
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    create_parent(&path)?;
     let text = serde_json::to_string_pretty(&copilot_hooks(exe)).map_err(|e| e.to_string())? + "\n";
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("Copilot CLI hooks written to {}", path.display());
@@ -119,8 +126,9 @@ fn wrap_statusline(settings: &mut Value, ours: &str) -> Result<(), String> {
     let mut line = match current {
         Some(v) if is_ours_statusline(&v) => v,
         Some(v) if v.get("command").is_some() => {
-            std::fs::create_dir_all(saved.parent().unwrap()).map_err(|e| e.to_string())?;
-            std::fs::write(&saved, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+            create_parent(&saved)?;
+            std::fs::write(&saved, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
             println!("status line wrapped, original kept in {}", saved.display());
             v
         }
@@ -238,6 +246,7 @@ pub fn uninstall() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod autostart {
+    use super::create_parent;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -263,7 +272,7 @@ WantedBy=graphical-session.target
             exe.display()
         );
         let path = unit_path("agentimals.service");
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        create_parent(&path)?;
         std::fs::write(&path, unit).map_err(|e| e.to_string())?;
         let ok = Command::new("systemctl").args(["--user", "daemon-reload"]).status().is_ok_and(|s| s.success())
             && Command::new("systemctl")
@@ -297,6 +306,7 @@ WantedBy=graphical-session.target
 
 #[cfg(target_os = "macos")]
 mod autostart {
+    use super::create_parent;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -336,7 +346,7 @@ mod autostart {
             log = escape(&log.to_string_lossy()),
         );
         let path = plist_path(LABEL);
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        create_parent(&path)?;
         std::fs::write(&path, plist).map_err(|e| e.to_string())?;
         // Replace a loaded older copy.
         let _ = Command::new("launchctl").args(["bootout", &format!("{}/{LABEL}", domain())]).output();

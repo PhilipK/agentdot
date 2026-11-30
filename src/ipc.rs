@@ -163,7 +163,7 @@ pub fn run_status() -> Result<(), String> {
     let mut out = String::new();
     BufReader::new(stream).read_line(&mut out).map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
-    println!("{}", serde_json::to_string_pretty(&v).unwrap());
+    println!("{}", serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?);
     Ok(())
 }
 
