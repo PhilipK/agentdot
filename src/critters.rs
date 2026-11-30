@@ -689,29 +689,21 @@ fn draw_egg(p: &mut Painter, cx: f32, cy: f32, r: f32, age: f32) {
     }
 }
 
+/// Size of the working badge: 15 px across on a critter of radius 9.
+const BADGE: f32 = 1.5;
+
 /// Draw session `i`'s critter around (`cx`, `cy`) with body radius `r`, in its status color `c`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut Painter, cx: f32, cy: f32, r: f32, i: usize, s: &Session, c: Rgba, now: u64, t: f32, scene: &Scene) {
     draw_art(p, cx, cy, r, i, s, c, now, t, scene);
     if s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
-        draw_busy(p, cx - r * 0.78, cy - r * 0.78, r / 9.0, t, s);
+        // Big enough to tell what it is doing from across the room, and on the side away from a
+        // flower so it does not hide it.
+        let k = r / 9.0 * BADGE;
+        let flower = s.critter.as_ref().is_some_and(|c| c.accessory == Accessory::Flower);
+        let side = if flower { 1.0 } else { -1.0 };
+        crate::busy::draw(p, cx + side * r * 0.62, cy - r * 0.66, k, t, crate::busy::Busy::of(s));
     }
-}
-
-/// A small spinner in the corner of a working critter, so it reads at a glance whatever the art.
-/// Slower while waiting on background agents, dim and slow once the session has gone quiet. `k` is
-/// its size relative to a critter of radius 9.
-fn draw_busy(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, s: &Session) {
-    let c = p.pal.working;
-    let (c, speed) = match () {
-        _ if s.compacting.is_some() => (c, 2.0),
-        _ if s.quiet_since.is_some() => (c.a(0.5), 0.3),
-        _ if s.awaiting_background() => (c, 0.6),
-        _ => (c, 1.0),
-    };
-    p.circle(x, y, 5.0 * k, p.pal.background);
-    p.ring(x, y, 3.2 * k, 1.5 * k, c.a(0.25));
-    p.arc(x, y, 3.2 * k, t * TAU * 0.8 * speed, 2.0, 1.5 * k, c);
 }
 
 #[allow(clippy::too_many_arguments)]
