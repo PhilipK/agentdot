@@ -324,6 +324,7 @@ agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)
 agentimals quit       # stop the daemon
+agentimals --version  # print the version (also -V)
 ```
 
 ## Platforms

@@ -14,7 +14,8 @@ usage:
   agentimals settings   open the settings window (also the cog in the panel)
   agentimals quit       stop the overlay
   agentimals install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
-  agentimals uninstall  remove both again";
+  agentimals uninstall  remove both again
+  agentimals --version  print the version (also -V)";
 
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
@@ -45,6 +46,10 @@ fn main() {
         "quit" => ipc::send(&ipc::Request::Quit).map(drop),
         "install" => install::install(),
         "uninstall" => install::uninstall(),
+        "--version" | "-V" => {
+            println!("agentimals {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         _ => {
             println!("{USAGE}");
             Ok(())
