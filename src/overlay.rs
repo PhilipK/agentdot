@@ -862,9 +862,9 @@ impl Core {
             let (species, animal) =
                 picked.unwrap_or_else(|| book.critter_for(&repo.key, &self.cfg.repo_critters, &running, ipc::now_ms()));
             match &mut sess.critter {
-                Some(c) if (c.species, c.animal) == (species, Some(animal)) => continue,
-                // The accessory stays with one that only its animal changed for.
-                Some(c) if c.species == species => {
+                Some(c) if (c.species, c.animal) == (species, Some(animal)) && !animal.banned().contains(&c.accessory) => continue,
+                // The accessory stays with one that only its animal changed for, unless this animal bars it.
+                Some(c) if c.species == species && !animal.banned().contains(&c.accessory) => {
                     c.animal = Some(animal);
                     continue;
                 }
@@ -873,7 +873,7 @@ impl Core {
             let alike = |o: &&Critter| o.species == species || o.animal == Some(animal);
             let worn: Vec<Accessory> = others.iter().filter(alike).map(|o| o.accessory).collect();
             // By id alone, so a resumed session usually finds its own again.
-            let accessory = Accessory::pick(&worn, critters::seed(&id));
+            let accessory = Accessory::pick(&worn, critters::seed(&id), animal.banned());
             sess.critter = Some(Critter { repo: repo.key, species, accessory, animal: Some(animal) });
         }
         if self.watch_config && self.state.book != before {
