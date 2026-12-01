@@ -4,11 +4,13 @@
 mod accessory;
 mod animal;
 mod book;
+mod garden;
 mod pet;
 
 pub use accessory::Accessory;
 pub use animal::Animal;
 pub use book::{Book, Home, Kept, Pins, pinned};
+pub use garden::{Bloom, Flower, Garden};
 pub use pet::{Moment, Mood, Pet};
 
 use serde::{Deserialize, Serialize};

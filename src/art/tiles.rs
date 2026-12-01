@@ -3,7 +3,7 @@
 //! for a burrow.
 
 use super::head::{Coat, DUSK, Pen, WHITE, head};
-use super::pose::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Pose, pose, secs, spring, watch};
+use super::pose::{EGG_SECS, Eyes, LATE, Pose, flesh_out, leave_secs, pose, secs, spring, watch};
 use super::{Figure, Scene, badge as busy_badge, over};
 use crate::cast::{Accessory, Animal};
 use crate::render::{Painter, Rgba};
@@ -18,7 +18,7 @@ pub(super) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     let &Figure { s, i, x: cx, y: cy, r, now, t } = f;
     let (mut size, mut pose) = (r, Pose::still(Eyes::Shut));
     if let Some(exit) = s.left {
-        let e = (secs(exit.at, now) - LATE).max(0.0) / (LEAVE_SECS - LATE);
+        let e = (secs(exit.at, now) - LATE).max(0.0) / (leave_secs(&exit) - LATE);
         size *= (1.0 - e).max(0.0);
         if !exit.dismissed {
             pose.eyes = Eyes::Happy;
@@ -26,6 +26,9 @@ pub(super) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     } else {
         size *= spring((secs(s.started, now) - EGG_SECS * 0.3).max(0.0));
         pose = self::pose(s, now, t);
+        if scene.detail {
+            flesh_out(&mut pose, s, now, t, false);
+        }
         if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
             watch(&mut pose, i, cx, cy, scene, s.status == Status::NeedsInput);
         }
@@ -76,7 +79,7 @@ pub(super) fn face(p: &mut Painter, cx: f32, cy: f32, r: f32, of: &Face, pose: &
         // As large as fits with its ears.
         let k = (1.95 / (animal.top() + 0.9)).max(0.8) * 0.86;
         let (sx, sy) = (pose.sx * (1.0 + 0.1 * belly), 1.0);
-        let mut pen = Pen { p: &mut q, x: r, y: r * 1.31, r: r * k, sx, sy, dim };
+        let mut pen = Pen { p: &mut q, x: r, y: r * 1.31, r: r * k, sx, sy, dim, turn: Transform::identity() };
         head(&mut pen, animal, pose, worn);
         if let Some(u) = busy {
             let h = r * 0.24;
@@ -124,7 +127,7 @@ fn badge(p: &mut Painter, cx: f32, cy: f32, r: f32, s: &Session) {
 pub(super) fn sign(p: &mut Painter, x: f32, y: f32, q: f32, status: Status, c: Rgba) {
     let back = Rgba::hex(0x11111b);
     p.circle(x, y, q * 1.28, back);
-    let mut pen = Pen { p, x, y, r: q, sx: 1.0, sy: 1.0, dim: 0.0 };
+    let mut pen = Pen { p, x, y, r: q, sx: 1.0, sy: 1.0, dim: 0.0, turn: Transform::identity() };
     match status {
         Status::NeedsInput => {
             pen.oval(0.0, 0.0, 1.0, 1.0, c);

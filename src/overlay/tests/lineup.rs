@@ -1,4 +1,5 @@
 use super::*;
+use crate::cast::Bloom;
 
 /// As if `ms` had passed since the critters that are leaving left.
 fn age_leavers(core: &mut Core, ms: u64) {
@@ -154,4 +155,25 @@ fn sessions_editing_the_same_checkout_know_of_each_other() {
     let mut core = editing(&[0, 1]);
     core.state.sessions.get_mut("s1").unwrap().wrote = vec!["/src/app/.git/worktrees/a".into()];
     assert_eq!(shared(&core), [None, None, None]);
+}
+
+#[test]
+fn one_that_is_done_for_good_waves_and_leaves_a_flower() {
+    for (large, waves) in [(Large::Off, false), (Large::Pill, true)] {
+        let mut core = burrow_core(&[Animal::Fox, Animal::Owl], 20.0, 0);
+        core.cfg.large = large;
+        core.parting(|c| c.state.sessions.remove("s0"));
+        let exit = core.leaving[0].left.unwrap();
+        assert_eq!((exit.waves, exit.dismissed), (waves, false));
+        // Waving takes longer.
+        assert_eq!(art::gone(&core.leaving[0], exit.at + 1_500), !waves);
+        assert!(art::gone(&core.leaving[0], exit.at + 3_000));
+        let flowers = core.state.book.garden.flowers(now_ms());
+        assert_eq!(flowers.iter().map(|f| f.bloom).collect::<Vec<_>>(), [Bloom::Farewell(Animal::Fox)]);
+        // One that is only out of sight does neither.
+        let since = core.state.sessions["s1"].since;
+        core.parting(|c| c.dismissed.insert("s1".into(), since));
+        assert!(core.leaving.iter().any(|s| s.left.is_some_and(|x| x.dismissed && !x.waves)));
+        assert_eq!(core.state.book.garden.flowers(now_ms()).len(), 1);
+    }
 }

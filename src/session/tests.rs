@@ -1,6 +1,7 @@
 //! Sessions followed through the payloads that agents send.
 
 use super::*;
+use crate::cast::Bloom;
 use crate::agents::{HookMsg, parse};
 use crate::transcript::modified_ms;
 use serde_json::{Value, json};
@@ -204,6 +205,22 @@ fn resumed_session_gets_its_critter_back() {
     // A fresh start under the same id does not.
     ev(&mut st, "SessionStart", json!({"source": "clear"}), 5_000);
     assert_eq!(st.sessions["s1"].pet, Pet::default());
+}
+
+#[test]
+fn finished_turns_plant_flowers() {
+    let mut st = State::default();
+    let blooms = |st: &State| st.book.garden.flowers(9_000).iter().map(|f| f.bloom).collect::<Vec<_>>();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+    ev(&mut st, "Stop", json!({}), 2_000);
+    assert_eq!(blooms(&st), [Bloom::Turn]);
+    // Once a turn.
+    ev(&mut st, "Stop", json!({}), 3_000);
+    assert_eq!(blooms(&st).len(), 1);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 4_000);
+    st.sessions.get_mut("s1").unwrap().tasks = vec![Task { state: TaskState::Done, ..Task::default() }];
+    ev(&mut st, "Stop", json!({}), 5_000);
+    assert_eq!(blooms(&st), [Bloom::Turn, Bloom::Tasks]);
 }
 
 #[test]

@@ -113,12 +113,33 @@ orange asking, red failed, gray idle.
 * **Vertical:** the pill runs down the screen as a column instead of a row, project name and
   countdown reading downwards. Pick it under Layout in the [settings](#settings), or set `layout`
   to `vertical` (default `horizontal`).
-* **Large:** the pill is drawn at twice its size, agentimals in the panel grow to match, or both; the
+* **Large:** the pill is drawn at twice its size, with [more to see](#large), agentimals in the panel grow to match, or both; the
   panel's text stays as it is. Pick Pill, Panel or Both under Large in the settings, or set `large` to
   `"pill"`, `"panel"` or `true`. With Panel the pill stays small and the animals are large once you
   hover it.
 
 Layout and size go together, and work with plain dots too. The macOS menu bar keeps its row and size.
+
+### Large
+
+Animals drawn large, in the pill or in the panel, have more to them:
+
+* **At work** they hold the thing they work with instead of putting up a sign: a book, a pad and
+  pencil, a magnifying glass, a laptop, a globe, a checklist, a cup of tea while their young work, or a
+  wand for any other tool. Thinking and compacting still show beside them.
+* **Asleep** they rest their chin on their paws. **Failed** they hang over the rim, dizzy and with a
+  plaster, in the same red light beside the same cross.
+* **Stuck** ones have a snail creep past their hole. It is past after 40 minutes.
+* **Cheeks** get rosy as the [mood](#belly-and-mood) rises, ears twitch, droop and fold, and the sun
+  lights the side of them it is on.
+* **Young** look like their parent, and show the acorn they found when they are done.
+* **Goodbye:** a session that ends waves before it goes underground.
+
+The large pill in burrow style also has clouds, hills and grass, hearts and Zzz over the animals, and a
+**garden**: every finished turn plants a flower, a finished task list a sunflower, and a session that
+ends leaves a tulip in the color of its animal. After six hours with nothing new the grass is bare
+again. Turn it off with Garden in the settings, or set `garden` to `false`. The flowers are kept in
+`critters.json`.
 
 ## The panel
 
@@ -282,6 +303,7 @@ shows it and saves nothing until it is fixed.
   "critters": true,
   "style": "burrow",
   "accessories": true,
+  "garden": true,
   "status_face": false,
   "repo_critters": {},
   "show_branch": true,

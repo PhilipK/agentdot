@@ -3,7 +3,7 @@
 //!     cargo run --release --example screenshots
 
 use agentimals::art::{self, Figure, Scene, badge};
-use agentimals::cast::{Accessory, Animal, Critter};
+use agentimals::cast::{Accessory, Animal, Bloom, Critter};
 use agentimals::config::{Art, Config, Corner, Large, Layout};
 use agentimals::limits::{Hit, Window};
 use agentimals::overlay::Core;
@@ -732,8 +732,8 @@ fn frames() {
     more[2].compacting = Some(Compaction::default());
     more[3].quiet_since = Some(NOW - 12 * MIN);
     more[4].origin.agent = Agent::Copilot;
-    more[5].left = Some(Exit { at: NOW - 500, dismissed: false });
-    more[6].left = Some(Exit { at: NOW - 500, dismissed: true });
+    more[5].left = Some(Exit { at: NOW - 500, dismissed: false, waves: false });
+    more[6].left = Some(Exit { at: NOW - 500, dismissed: true, waves: false });
     more[6].pet.context = Some(80);
     for (i, mut s) in more.into_iter().enumerate() {
         s.started = NOW - 2 * HOUR + i as u64 * MIN;
@@ -914,6 +914,35 @@ fn layouts() {
     save_png(&scene, "layouts.png");
 }
 
+/// What there is to see in a large pill only.
+fn large() {
+    let (w, h) = (500.0, 112.0);
+    let mut scene = backdrop_plain(w, h);
+    let mut web = session("a", "webapp", "Fix login", Status::Working, "Edit · session.ts", 40_000, false);
+    web.subagents = vec![
+        agent("a1", "Explore", "Find auth middleware", "Grep · redirectTo", 74_000, None),
+        agent("a2", "general-purpose", "Write tests", "Bash · npm test", 41_000, None),
+    ];
+    let read = session("b", "infra", "Read up", Status::Working, "Read · main.tf", 50_000, false);
+    let mut search = session("c", "search", "Find it", Status::Working, "Grep · x", 50_000, false);
+    search.busy = Busy::Search;
+    search.critter = Some(critter("cat", Accessory::Bow));
+    let mut done = session("d", "docs", "Rewrite quickstart", Status::Done, "Done", 2_000, false);
+    done.critter = Some(critter("frog", Accessory::Plain));
+    let idle = session("e", "docs", "Nothing to do", Status::Idle, "Ready", 26 * MIN, false);
+    let mut failed = session("f", "shop", "Failed", Status::Error, "Failed", 60_000, true);
+    failed.critter = Some(critter("rabbit", Accessory::Plain));
+    let mut st = state(vec![web, read, search, done, idle, failed], Some(40.0));
+    for i in 0..12 {
+        st.book.garden.plant(if i == 5 { Bloom::Tasks } else { Bloom::Turn }, NOW - HOUR + i * MIN);
+    }
+    let mut core = demo(Config { large: Large::Pill, ..Config::default() }, st);
+    core.demo_pose(false, None, None, 0.8);
+    let ((pw, ph), pix) = overlay(&mut core);
+    place(&mut scene, &pix, (w - pw) / 2.0, (h - ph) / 2.0);
+    save_png(&scene, "large.png");
+}
+
 /// The settings window in a plain frame, as `agentimals settings` or the panel's cog opens it.
 fn settings_window() {
     let (ww, wh) = (settings::W, settings::height());
@@ -992,6 +1021,7 @@ fn main() {
     badges();
     panel();
     layouts();
+    large();
     menubar();
     hero();
     message_gif();

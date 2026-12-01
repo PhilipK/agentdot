@@ -151,12 +151,17 @@ impl Core {
         });
         let ends = self.panel(&sessions.iter().collect::<Vec<_>>()).spots().into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
         let burrow = st.look == Look::Burrow;
+        let sky = self.limit_view(st.now).sky();
+        // As what is nearer has them.
+        let detail = self.detailed(e >= 0.5);
         let mut p = Painter { pix: &mut pix, scale, fonts: &mut self.fonts, pal: self.cfg.colors };
         // The pill and the panel were drawn without their edges: the outline has one.
         let edge = if burrow { BURROW_EDGE } else { p.pal.text.a(PILL_EDGE + (PANEL_EDGE - PILL_EDGE) * e) };
         let i = if burrow { 0.5 } else { 0.75 };
         p.rrect(shape.x + i, shape.y + i, shape.w - 2.0 * i, shape.h - 2.0 * i, radius - i, None, Some((edge, 1.0)));
-        let scene = Scene { news: None, pointer: None, hush: false, ..st.scene };
+        let mut light = burrow::light(sky, shape.w);
+        light.x += shape.x;
+        let scene = Scene { news: None, pointer: None, hush: false, detail, light: Some(light), ..st.scene };
         for (i, ((s, a), z)) in sessions.iter().zip(starts).zip(ends).enumerate() {
             let lerp = |a: f32, b: f32| a + (b - a) * e;
             let (x, y, r) = (lerp(a.0, z.0), lerp(a.1, z.1), lerp(a.2, z.2));

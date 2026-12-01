@@ -46,6 +46,14 @@ impl Core {
         if self.cfg.large.pill() && !open && !self.bar { LARGE } else { 1.0 }
     }
 
+    /// Animals in the panel when `open`, or the pill, are large enough for more to them.
+    pub(super) fn detailed(&self, open: bool) -> bool {
+        match open {
+            true => self.cfg.large.panel(),
+            false => self.cfg.large.pill() && !self.bar,
+        }
+    }
+
     /// Window size in logical px. While the pill grows into the panel or shrinks back, the window
     /// has room for both.
     pub fn desired_size(&self) -> (u32, u32) {
@@ -191,6 +199,7 @@ impl Core {
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
         let mut st = Style { ghost, ..self.style() };
+        st.scene.detail = self.detailed(open);
         let zoom = self.zoom_for(open);
         if !self.hover_strip {
             st.scene.pointer = self.hover.map(|(x, y)| (x as f32 / zoom, y as f32 / zoom));
@@ -210,7 +219,8 @@ impl Core {
         } else if let Some(text) = flash {
             draw_flash(&mut p, w, st.pill_h, text, opacity);
         } else if !hidden {
-            draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, st);
+            let garden = if self.cfg.garden { self.state.book.garden.flowers(now_ms) } else { &[] };
+            draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, garden, st);
         }
         Some(pix)
     }

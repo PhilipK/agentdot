@@ -16,7 +16,7 @@ impl Rgba {
     pub fn a(self, alpha: f32) -> Rgba {
         Rgba(self.0, self.1, self.2, (self.3 * alpha).clamp(0.0, 1.0))
     }
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         Color::from_rgba8(self.0, self.1, self.2, (self.3.clamp(0.0, 1.0) * 255.0) as u8)
     }
     /// `#rgb`, `#rrggbb` or `#rrggbbaa`, the `#` optional.

@@ -7,7 +7,7 @@ use super::super::style::{BURROW_EDGE, CRITTER_ROW_R, FOOT_H, PANEL_EDGE, PANEL_
 use super::super::usage::{LimitView, draw_limit_row};
 use super::{ASK_SIZE, BUBBLE_ROOM, COG_HIT, COG_X, FOLDED_H, Line, Panel, Row, answerable, title};
 use crate::art::burrow::{self, Sky};
-use crate::art::{self, Figure, Look, status_color};
+use crate::art::{self, Figure, Look, Scene, status_color};
 use crate::limits;
 use crate::render::{Painter, Rgba};
 use crate::session::{Agent, Denial, Session, Status, Subagent};
@@ -32,6 +32,7 @@ pub(in crate::overlay) fn draw_panel(
     let sessions: Vec<&Session> = panel.rows.iter().map(|r| r.s).collect();
     let news = art::news(sessions, panel.st.now);
     panel.st.scene.news = news.map(|i| (i, panel.st.row_x, panel.rows[i].top + panel.st.row_y()));
+    panel.st.scene.light = Some(burrow::light(lv.sky(), w));
     let (st, rows) = (&panel.st, &panel.rows);
     let burrow = st.look == Look::Burrow && !rows.is_empty();
     if burrow {
@@ -65,15 +66,16 @@ fn draw_row(p: &mut Painter, st: &Style, row: &Row, i: usize, hit: Option<&Targe
     }
     let (x, y, r) = row.spot(st);
     let f = Figure { s, i, x, y, r, now, t };
+    let scene = Scene { detail: st.scene.detail && !row.small, ..st.scene };
     // Beside a critter saying goodbye the row fades, then closes.
     let fade = art::fade(s, now);
     if s.left.is_none() && !st.ghost {
-        art::draw(p, &f, &st.scene);
+        art::draw(p, &f, &scene);
         // Animals ask with their arms.
         if st.look.animals() && !answerable(s) {
             // Beside the top of its head, however large that is.
             let out = (r - CRITTER_ROW_R) * 0.6;
-            art::draw_say(p, x + 2.0 + out, y - r - 9.0, s, now, t);
+            art::draw_say(p, (x + 2.0 + out, y - r - 9.0), 1.0, p.pal.subtle, s, now, t);
         }
     }
     if fade > 0.0 {
@@ -91,7 +93,7 @@ fn draw_row(p: &mut Painter, st: &Style, row: &Row, i: usize, hit: Option<&Targe
     }
     // One that leaves goes over its fading row.
     if s.left.is_some() && !st.ghost {
-        art::draw(p, &f, &st.scene);
+        art::draw(p, &f, &scene);
     }
 }
 
@@ -249,7 +251,7 @@ fn draw_subagent(p: &mut Painter, (x, cy): (f32, f32), a: &Subagent, parent: &Se
     let (now, right) = (st.now, st.panel_w - RIGHT);
     let dx = x - 8.0;
     if a.running() {
-        art::subagent(p, st.look, parent, dx, cy, t);
+        art::subagent(p, &st.scene, parent, dx, cy, t);
     } else {
         p.circle(dx, cy, 2.2, p.pal.done.a(0.7));
     }
@@ -352,7 +354,7 @@ fn draw_landscape(p: &mut Painter, w: f32, h: f32, panel: &Panel, t: f32, lv: &L
     let (st, foot) = (&panel.st, h - PANEL_PAD - FOOT_H);
     let r = st.row_r;
     let ground = foot + 1.0;
-    burrow::landscape(p, (0.0, 0.0), (w, h), w, lv.sky(), ground - r * burrow::GROUND + 0.5, r, None, t, 1.0, false);
+    burrow::landscape(p, (0.0, 0.0), (w, h), w, lv.sky(), ground - r * burrow::GROUND + 0.5, r, None, t, 1.0, false, None);
     // Behind the text, fading in after the critters.
     let (from, to) = (st.text_x - 10.0, st.text_x + 22.0);
     let c = burrow::CORNER;

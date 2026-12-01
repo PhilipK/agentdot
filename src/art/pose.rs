@@ -2,7 +2,7 @@
 
 use super::Scene;
 use crate::cast::Mood;
-use crate::session::{Exit, Session, Status};
+use crate::session::{Exit, Session, Status, Subagent};
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub enum Eyes {
     Grumpy,
     /// Mid blink, or staring into space.
     Flat,
+    /// Going round and round.
+    Dizzy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,12 +50,42 @@ pub struct Pose {
     pub gaze: (f32, f32),
     pub mouth: Mouth,
     pub say: Option<Say>,
+    /// Drawn large enough for what follows, and for shiny eyes.
+    pub fine: bool,
+    /// How far its ears hang out to the sides, left and right, in radians. Up straight when negative.
+    pub ears: (f32, f32),
+    /// Its head leans over, in radians.
+    pub tilt: f32,
+    /// How rosy its cheeks are, 0 to 1.
+    pub blush: f32,
+    /// How far dizzy eyes have turned, in radians.
+    pub spin: f32,
+    /// Got a plaster on its head.
+    pub hurt: bool,
+    /// Which side the sun is on, -1 to 1.
+    pub sun: f32,
 }
 
 impl Pose {
     /// Standing still, for one on its way out.
     pub(super) fn still(eyes: Eyes) -> Pose {
-        Pose { dx: 0.0, dy: 0.0, sx: 1.0, sy: 1.0, eyes, gaze: (0.0, 0.0), mouth: Mouth::Flat, say: None }
+        Pose {
+            dx: 0.0,
+            dy: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+            eyes,
+            gaze: (0.0, 0.0),
+            mouth: Mouth::Flat,
+            say: None,
+            fine: false,
+            ears: (0.0, 0.0),
+            tilt: 0.0,
+            blush: 0.0,
+            spin: 0.0,
+            hurt: false,
+            sun: 0.0,
+        }
     }
 }
 
@@ -67,29 +99,41 @@ pub(super) fn secs(since: u64, now: u64) -> f32 {
 
 /// True while something is moving fast enough to want a high frame rate.
 pub fn lively(s: &Session, now: u64) -> bool {
-    secs(s.since, now) < 2.2 || secs(s.started, now) < 2.2 || secs(s.pet.burped, now) < 1.6
+    secs(s.since, now) < 2.2 || secs(s.started, now) < 2.2 || secs(s.pet.burped, now) < 1.6 || s.subagents.iter().any(|a| brings(a, now).is_some())
+}
+
+/// How far a subagent that just finished is through showing what it found, 0 to 1.
+pub(super) fn brings(a: &Subagent, now: u64) -> Option<f32> {
+    let u = (secs(a.finished?, now) - LATE) / 1.4;
+    (0.0..1.0).contains(&u).then_some(u)
+}
+
+/// When, after `LATE`, a leaving critter's place starts closing, and until when it does.
+fn closing(exit: &Exit) -> (f32, f32) {
+    if exit.waves { (2.3, 2.7) } else { (0.65, 1.0) }
 }
 
 /// How long a critter takes to leave, until its place has closed up.
-pub(super) const LEAVE_SECS: f32 = LATE + 1.0;
-/// When, after `LATE`, a leaving critter's place starts closing.
-const CLOSE_AT: f32 = 0.65;
+pub(super) fn leave_secs(exit: &Exit) -> f32 {
+    LATE + closing(exit).1
+}
 
 /// Done leaving: nothing of it is left to draw.
 pub fn gone(s: &Session, now: u64) -> bool {
-    s.left.is_some_and(|x| secs(x.at, now) >= LEAVE_SECS)
+    s.left.is_some_and(|x| secs(x.at, now) >= leave_secs(&x))
 }
 
 /// How much of its place a session still takes up: 1, closing to 0 at the end of leaving.
 pub fn room(s: &Session, now: u64) -> f32 {
-    let Some(Exit { at, .. }) = s.left else { return 1.0 };
-    let u = ((secs(at, now) - LATE - CLOSE_AT) / (LEAVE_SECS - LATE - CLOSE_AT)).clamp(0.0, 1.0);
+    let Some(exit) = s.left else { return 1.0 };
+    let (from, to) = closing(&exit);
+    let u = ((secs(exit.at, now) - LATE - from) / (to - from)).clamp(0.0, 1.0);
     1.0 - u * u * (3.0 - 2.0 * u)
 }
 
 /// How visible the text beside a critter still is: one that leaves fades out before its row closes.
 pub fn fade(s: &Session, now: u64) -> f32 {
-    s.left.map_or(1.0, |x| 1.0 - ((secs(x.at, now) - LATE) / CLOSE_AT).clamp(0.0, 1.0))
+    s.left.map_or(1.0, |x| 1.0 - ((secs(x.at, now) - LATE) / closing(&x).0).clamp(0.0, 1.0))
 }
 
 /// The session to look at: one that is leaving, else the one something happened to most recently,
@@ -132,7 +176,7 @@ pub fn pose(s: &Session, now: u64, t: f32) -> Pose {
         Mood::Content => Mouth::Flat,
         Mood::Grumpy => Mouth::Frown,
     };
-    let mut p = Pose { dx: 0.0, dy: 0.0, sx: 1.0, sy: 1.0, eyes: Eyes::Open, gaze: (0.0, 0.0), mouth: rest, say: None };
+    let mut p = Pose { mouth: rest, ..Pose::still(Eyes::Open) };
     match s.status {
         Status::Working if s.compacting.is_some() => {
             let q = 0.5 + 0.5 * (t * 5.0).sin();
@@ -202,6 +246,39 @@ pub fn pose(s: &Session, now: u64, t: f32) -> Pose {
         p.eyes = Eyes::Flat;
     }
     p
+}
+
+/// What there is room for on one drawn large: ears that listen, rosy cheeks and, in a burrow, where
+/// its stance says less, what else it does with its head.
+pub(super) fn flesh_out(p: &mut Pose, s: &Session, now: u64, t: f32, burrow: bool) {
+    let ph = phase(&s.id);
+    p.fine = true;
+    let hurt = s.status == Status::Error && !s.limited;
+    let pleased = s.status == Status::Done && !s.seen;
+    p.blush = if pleased { 1.0 } else { ((s.pet.cheer(now) - 0.62) / 0.3).clamp(0.0, 0.85) };
+    // Now the one, now the other. Long enough to show at the pace of a pill at rest.
+    let u = (t * 0.17 + ph).fract();
+    let twitch = |at: f32| {
+        let x = (u - at) / 0.1;
+        if (0.0..1.0).contains(&x) { (x * PI * 3.0).sin() * 0.24 } else { 0.0 }
+    };
+    p.ears = match s.status {
+        Status::Idle => (0.2, 0.42),
+        Status::Error => (0.42, 0.42),
+        Status::Working if s.quiet_since.is_some() => (0.42, 0.42),
+        Status::NeedsInput => (-0.14, -0.14),
+        Status::Done if pleased => (-0.1, -0.1),
+        _ => (twitch(0.1), twitch(0.6)),
+    };
+    if !burrow {
+        return;
+    }
+    if hurt {
+        (p.eyes, p.hurt) = (Eyes::Dizzy, true);
+        (p.spin, p.tilt) = if s.seen { (0.0, 0.1) } else { (t * 3.0, 0.1 * (t * 2.0).sin()) };
+    } else if matches!(s.status, Status::Idle | Status::Error) {
+        p.tilt = 0.14;
+    }
 }
 
 /// Look at the pointer, else at whoever just had something happen.

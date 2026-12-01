@@ -1,4 +1,6 @@
 use super::*;
+use crate::cast::Bloom;
+use crate::session::Busy;
 
 #[test]
 fn every_accessory_shows_on_every_animal() {
@@ -7,26 +9,30 @@ fn every_accessory_shows_on_every_animal() {
         // Standing up, so that all of it is above ground.
         s.status = Status::Done;
         let fits = || Accessory::ALL.into_iter().filter(|a| !animal.banned().contains(a));
-        let looks: std::collections::HashSet<_> = fits()
+        let looks: Vec<_> = fits()
             .map(|accessory| {
                 s.critter = Some(Critter { repo: String::new(), animal, accessory, alone: false });
-                portrait(&s, look, &mut fonts)
+                let pix = |detail| portrait(&s, look, detail, &mut fonts);
+                [false, true].map(pix)
             })
             .collect();
-        assert_eq!(looks.len(), fits().count(), "{look:?} {animal:?}");
+        for k in [0, 1] {
+            let all: std::collections::HashSet<_> = looks.iter().map(|l| &l[k]).collect();
+            assert_eq!(all.len(), fits().count(), "{look:?} {animal:?} {k}");
+        }
     }
 }
 
 const LOOKS: [Look; 2] = [Look::Burrow, Look::Tiles];
 
 /// What is drawn of `s` in its share of the pill, as a map from pixel to color.
-fn portrait(s: &Session, look: Look, fonts: &mut Fonts) -> Vec<[u8; 4]> {
+fn portrait(s: &Session, look: Look, detail: bool, fonts: &mut Fonts) -> Vec<[u8; 4]> {
     let pal = Palette::default();
     let (w, h) = (CRITTER_DOT + CRITTER_GAP, CRITTER_PILL_H);
     let mut pix = Pixmap::new(w as u32, h as u32).unwrap();
     pix.fill(tiny_skia::Color::from_rgba8(17, 17, 27, 255));
     let mut p = Painter { pix: &mut pix, scale: 1.0, fonts, pal };
-    let scene = Scene { look, ..Scene::default() };
+    let scene = Scene { look, detail, ..Scene::default() };
     let f = Figure { s, i: 0, x: w / 2.0, y: h / 2.0 + CRITTER_LOW, r: CRITTER_DOT / 2.0, now: s.since + 60_000, t: 0.3 };
     art::draw(&mut p, &f, &scene);
     pix.data().as_chunks::<4>().0.to_vec()
@@ -43,12 +49,12 @@ fn animals_and_states_are_told_apart_at_a_glance() {
     let wear = |s: &mut Session, animal: Animal| {
         s.critter = Some(Critter { repo: String::new(), animal, accessory: Accessory::Plain, alone: false });
     };
-    for look in LOOKS {
+    for (look, detail) in LOOKS.into_iter().flat_map(|look| [(look, false), (look, true)]) {
         let cast: Vec<_> = Animal::ALL
             .into_iter()
             .map(|animal| {
                 wear(&mut s, animal);
-                portrait(&s, look, &mut fonts)
+                portrait(&s, look, detail, &mut fonts)
             })
             .collect();
         for i in 0..cast.len() {
@@ -62,7 +68,7 @@ fn animals_and_states_are_told_apart_at_a_glance() {
             let states = [(Status::Idle, true), (Status::Working, false), (Status::Done, false), (Status::NeedsInput, false), (Status::Error, false)];
             let looks = states.map(|(status, seen)| {
                 (s.status, s.seen) = (status, seen);
-                portrait(&s, look, &mut fonts)
+                portrait(&s, look, detail, &mut fonts)
             });
             (s.status, s.seen) = (Status::Working, false);
             for i in 0..looks.len() {
@@ -132,6 +138,84 @@ fn whoever_calls_stands_out_in_a_burrow() {
     assert!(seen[0] > called[0] && seen[2] > called[2]);
 }
 
+#[test]
+fn large_animals_hold_what_they_work_with_and_show_their_eyes() {
+    let mut fonts = Fonts::load();
+    let mut s = burrow_core(&[Animal::Fox], 20.0, 0).state.sessions.remove("s0").unwrap();
+    let mut paint = |s: &Session| portrait(s, Look::Burrow, true, &mut fonts);
+    let ink = |pix: &[[u8; 4]]| {
+        let dark = |c: &&[u8; 4]| c[..3].iter().map(|&v| v as u32).sum::<u32>() < 200 && c[0] != 17;
+        // Above the ground, where the eyes are.
+        pix[..(CRITTER_DOT + CRITTER_GAP) as usize * 26].iter().filter(dark).count()
+    };
+    let busy = [Busy::Read, Busy::Write, Busy::Search, Busy::Run, Busy::Web, Busy::Plan, Busy::Wait, Busy::Tool, Busy::Think];
+    for animal in Animal::ALL {
+        s.critter.as_mut().unwrap().animal = animal;
+        s.subagents = vec![crate::session::Subagent::default()];
+        let looks = busy.map(|b| {
+            s.busy = b;
+            paint(&s)
+        });
+        for i in 0..looks.len() {
+            assert!(ink(&looks[i]) >= 4, "{animal:?} {:?}", busy[i]);
+            for j in 0..i {
+                let n = pixels_apart(&looks[i], &looks[j]);
+                assert!(n >= 10, "{animal:?} {:?} {:?}: {n}", busy[i], busy[j]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_large_one_that_failed_still_shows_who_it_is() {
+    let mut fonts = Fonts::load();
+    let mut s = burrow_core(&[Animal::Fox], 20.0, 0).state.sessions.remove("s0").unwrap();
+    s.status = Status::Error;
+    let mut paint = |animal, detail| {
+        s.critter.as_mut().unwrap().animal = animal;
+        portrait(&s, Look::Burrow, detail, &mut fonts)
+    };
+    // Still under its sign.
+    let error = Palette::default().error;
+    let cross = paint(Animal::Cat, true).iter().filter(|c| c[..3] == [error.0, error.1, error.2]).count();
+    assert!(cross > 15, "{cross}");
+    // Two of about the same color.
+    let mut apart = |detail| pixels_apart(&paint(Animal::Mouse, detail), &paint(Animal::Cat, detail));
+    assert!(apart(true) > apart(false) * 3 / 2, "{} {}", apart(true), apart(false));
+}
+
+#[test]
+fn a_flower_grows_for_each_finished_turn_in_a_large_burrow() {
+    // The middles of flowers.
+    let yolk = |core: &mut Core| count(&shot(core, 4.0), Rgba::hex(0xffe07a));
+    let planted = |n: u64| {
+        let mut core = burrow_core(&FOUR, 20.0, 0);
+        core.cfg.large = Large::Pill;
+        let now = now_ms() - 60_000;
+        (0..n).for_each(|_| core.state.book.garden.plant(Bloom::Turn, now));
+        core
+    };
+    let bare = yolk(&mut planted(0));
+    let (few, many) = (yolk(&mut planted(2)), yolk(&mut planted(6)));
+    assert!(bare + 40 < few && few + 40 < many, "{bare} {few} {many}");
+    let mut off = planted(6);
+    off.cfg.garden = false;
+    assert_eq!(yolk(&mut off), bare);
+    // No room for it in a small one.
+    let mut small = planted(6);
+    small.cfg.large = Large::Off;
+    assert_eq!(yolk(&mut small), 0);
+    // Every other way of drawing it works too.
+    for (layout, expanded, used) in [(Layout::Vertical, false, 20.0), (Layout::Horizontal, true, 20.0), (Layout::Vertical, false, 100.0)] {
+        let mut core = planted(9);
+        (core.cfg.layout, core.cfg.large, core.expanded) = (layout, Large::Both, expanded);
+        if used >= 100.0 {
+            core.state.limits.hit = Some(Hit { until: now_ms() + 60_000, weekly: false, at: now_ms() });
+        }
+        assert!(shot(&mut core, 2.0).width() > 0);
+    }
+}
+
 fn shot(core: &mut Core, scale: f32) -> Pixmap {
     let (w, h) = core.desired_size();
     core.demo_pose(core.expanded, None, None, 0.4);
@@ -179,6 +263,28 @@ fn a_ring_marks_the_pace_in_the_sky() {
     core.state.limits.five_hour = Some(Window { used: 85.0, resets_at: 0 });
     // But for what an arm waving at another moment covers.
     assert!(count(&with, white).abs_diff(count(&shot(&mut core, 4.0), white)) < 50);
+}
+
+#[test]
+fn stars_twinkle_behind_a_night_that_stands_still() {
+    for (layout, large) in [(Layout::Horizontal, Large::Off), (Layout::Horizontal, Large::Pill), (Layout::Vertical, Large::Pill)] {
+        let mut core = burrow_core(&FOUR, 100.0, 0);
+        (core.cfg.layout, core.cfg.large) = (layout, large);
+        core.state.limits.hit = Some(Hit { until: now_ms() + 60_000, weekly: false, at: now_ms() });
+        let (w, h) = core.desired_size();
+        let mut sky = |t: f32| {
+            core.demo_pose(false, None, None, t);
+            core.render(w, h, 1.0).unwrap()
+        };
+        let (a, b) = (sky(0.4), sky(1.9));
+        // Above the animals and the label, stars change. The corners stay round.
+        let row = |pix: &Pixmap, y: u32| (0..w).map(|x| pix.pixel(x, y).unwrap()).collect::<Vec<_>>();
+        assert!((0..h / 4).any(|y| row(&a, y) != row(&b, y)), "{layout:?} {large:?}");
+        for pix in [&a, &b] {
+            assert_eq!([(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| pix.pixel(x, y).unwrap().alpha()), [0; 4]);
+            assert_eq!(pix.pixel(w / 2, h - 3).unwrap().alpha(), 255);
+        }
+    }
 }
 
 #[test]

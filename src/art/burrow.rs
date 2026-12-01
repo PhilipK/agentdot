@@ -3,15 +3,16 @@
 //! done stands up, asking climbs out and waves, failed is feet in the air. The sky above shows the
 //! 5 hour usage as one day.
 
-use super::head::{Coat, Pen, WHITE, cub, head, lower_half};
-use super::pose::{EGG_SECS, Eyes, LATE, LEAVE_SECS, Mouth, Pose, pose, secs, spring, watch};
-use super::{Den, Figure, Scene, over, tiles};
+use super::head::{Coat, Pen, WHITE, cub, head, lower_half, young};
+use super::meadow::{self, Meadow};
+use super::pose::{EGG_SECS, Eyes, LATE, Mouth, Pose, brings, flesh_out, leave_secs, phase, pose, secs, spring, watch};
+use super::{Den, Figure, Light, Scene, over, prop, tiles};
 use crate::cast::{Accessory, Animal};
 use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::session::{Busy, Session, Status};
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
-use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{BlendMode, FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, SpreadMode, Transform};
 
 const PIT: Rgba = Rgba::hex(0x0a0706);
 const RIM: Rgba = Rgba::hex(0x6e8a5c);
@@ -19,6 +20,8 @@ const SOIL: Rgba = Rgba::hex(0x6b4a33);
 /// Rim of a hole whose animal edits the same files as another.
 pub(crate) const TOGETHER: Rgba = Rgba::hex(0xf9e2af);
 const EARTH: Rgba = Rgba::hex(0x1f2d1c);
+/// Earth in a landscape with more to it.
+const LOAM: Rgba = Rgba::hex(0x2a3f22);
 const GRASS: Rgba = Rgba::hex(0x4d6b3e);
 const STICK: Rgba = Rgba::hex(0xe8dcc6);
 
@@ -36,6 +39,13 @@ const SEEN: f32 = 0.8;
 const UP: f32 = 1.12;
 const OUT: f32 = 1.62;
 const GONE: f32 = -2.2;
+/// Drawn large, one asleep has its chin on the rim, one at work is up far enough to hold things, and
+/// one that failed hangs over the edge.
+const DOZE: f32 = 0.0;
+const HOLD: f32 = 0.6;
+const HANG: f32 = 0.5;
+/// Up to wave goodbye.
+const WAVE: f32 = 1.4;
 /// Highest point an animal may reach.
 const CEILING: f32 = 3.3;
 
@@ -44,16 +54,17 @@ const HEAD: f32 = 8.0 / 9.0;
 pub(crate) const GROUND: f32 = 0.95;
 
 /// Where an animal of this session stands, and where it came from.
-fn lifts(s: &Session) -> (f32, f32) {
+fn lifts(s: &Session, fine: bool) -> (f32, f32) {
+    let (rest, work) = if fine { (DOZE, HOLD) } else { (ASLEEP, PEEK) };
     match s.status {
-        Status::Idle => (SEEN, ASLEEP),
-        Status::Working if s.quiet_since.is_some() => (PEEK, STUCK),
-        Status::Working => (ASLEEP, PEEK),
-        Status::Done if s.seen => (PEEK, SEEN),
-        Status::Done => (PEEK, UP),
-        Status::NeedsInput => (PEEK, OUT),
-        Status::Error if s.limited => (PEEK, ASLEEP),
-        Status::Error => (PEEK, PEEK),
+        Status::Idle => (SEEN, rest),
+        Status::Working if s.quiet_since.is_some() => (work, STUCK),
+        Status::Working => (rest, work),
+        Status::Done if s.seen => (work, SEEN),
+        Status::Done => (work, UP),
+        Status::NeedsInput => (work, OUT),
+        Status::Error if s.limited => (work, rest),
+        Status::Error => (work, if fine { HANG } else { PEEK }),
     }
 }
 
@@ -64,7 +75,7 @@ struct Who {
     status: Status,
     seen: bool,
     quiet: bool,
-    /// Feet in the air.
+    /// Failed: feet in the air, or dizzy where there is room for a face.
     feet: bool,
     belly: f32,
     /// Young in front of it.
@@ -76,7 +87,19 @@ struct Who {
     den: Option<Den>,
     /// How much of its task list is done.
     done: f32,
+    /// Large enough for all of the following.
+    fine: bool,
+    /// What it works with, in its paws.
+    held: Option<Busy>,
+    light: Option<Light>,
+    /// Waving goodbye.
+    waving: bool,
+    /// How far the snail has come while it is stuck, 0 to 1.
+    snail: f32,
 }
+
+/// The snail is past the hole after this many secs.
+const SNAIL_SECS: f32 = 40.0 * 60.0;
 
 impl Who {
     fn of(s: &Session) -> Who {
@@ -93,6 +116,11 @@ impl Who {
             shares: s.shares.is_some(),
             den: None,
             done: s.task_progress().map_or(0.0, |(done, total)| done as f32 / total as f32),
+            fine: false,
+            held: None,
+            light: None,
+            waving: false,
+            snail: 0.0,
         }
     }
 
@@ -117,6 +145,8 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     let &Figure { s, i, x: cx, y: cy, r, now, t } = f;
     let mut who = Who::of(s);
     let (head_r, gy) = (r * HEAD, cy + r * GROUND);
+    let fine = scene.detail;
+    (who.fine, who.light) = (fine, scene.light);
     if let Some(exit) = s.left {
         let e = (secs(exit.at, now) - LATE).max(0.0);
         let mut pose = Pose::still(if exit.dismissed { Eyes::Shut } else { Eyes::Happy });
@@ -125,10 +155,26 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
         }
         // A last hop for one that is done for good, then down it goes and the hole closes.
         let hop = if exit.dismissed { 0.0 } else { 0.6 * ((e / 0.3).min(1.0) * PI).sin() };
+        let from = lifts(s, fine).1;
+        let secs_left = leave_secs(&exit) - LATE;
+        if exit.waves && fine {
+            // Up for a wave first, and a flower where it lived.
+            let up = spring(e * 1.2) * (1.0 - ((e - 1.2) / 0.4).clamp(0.0, 1.0).powi(2));
+            let down = ((e - 1.2) / 0.4).clamp(0.0, 1.0);
+            let lift = from + (WAVE.max(from) - from) * up + (GONE - from) * down * down;
+            let hole = 1.0 - ((e - 1.6) / 0.3).clamp(0.0, 1.0);
+            who.waving = e < 1.4;
+            (pose.fine, pose.blush, pose.ears) = (true, 1.0, (-0.1, -0.1));
+            stand(p, cx, gy, head_r, &who, lift, hole, &pose, false, t);
+            let up = ((e - 1.7) / 0.5).clamp(0.0, 1.0) * ((secs_left - e) / 0.35).clamp(0.0, 1.0);
+            if up > 0.0 {
+                meadow::keepsake(p, (cx, gy + 0.6), who.animal, up);
+            }
+            return;
+        }
         let down = ((e - if exit.dismissed { 0.0 } else { 0.25 }) / 0.4).clamp(0.0, 1.0);
-        let from = lifts(s).1;
         let lift = from + hop + (GONE - from) * down * down;
-        let hole = 1.0 - ((e - 0.6) / (LEAVE_SECS - LATE - 0.6)).clamp(0.0, 1.0);
+        let hole = 1.0 - ((e - 0.6) / (secs_left - 0.6)).clamp(0.0, 1.0);
         stand(p, cx, gy, head_r, &who, lift, hole, &pose, false, t);
         return;
     }
@@ -140,8 +186,15 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     who.hush = scene.hush && !who.calls() && (s.status != Status::Done || s.seen);
     who.den = scene.den;
     let mut pose = pose(s, now, t);
+    if fine {
+        flesh_out(&mut pose, s, now, t, true);
+        pose.sun = scene.light.map_or(0.0, |l| ((l.x - cx) / 30.0).clamp(-1.0, 1.0));
+        let works = s.status == Status::Working && age >= EGG_SECS + 1.0;
+        who.held = works.then(|| s.busy()).filter(|&b| prop::can_hold(b) || b == Busy::Think);
+        who.snail = s.quiet_since.map_or(0.0, |q| secs(q, now) / SNAIL_SECS);
+    }
     let e = secs(s.since, now) - LATE;
-    let (from, to) = lifts(s);
+    let (from, to) = lifts(s, fine);
     let mut lift = from + (to - from) * spring(e * 1.2);
     if age < EGG_SECS + 1.0 {
         lift = GONE + (lift - GONE) * spring(age - EGG_SECS);
@@ -151,7 +204,11 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     if matches!(pose.eyes, Eyes::Open | Eyes::Big) && s.quiet_since.is_none() {
         watch(&mut pose, i, cx, gy - lift * head_r, scene, s.status == Status::NeedsInput);
     }
-    stand(p, cx + pose.dx * r, gy, head_r, &who, lift, 1.0, &pose, true, t);
+    stand(p, cx + pose.dx * r, gy, head_r, &who, lift, 1.0, &pose, true, if fine { t + phase(&s.id) * 4.0 } else { t });
+    if fine {
+        litter(p, f, &who, head_r, gy);
+        return;
+    }
     for k in 0..who.cubs {
         let n = who.cubs as f32;
         let x = cx + (k as f32 - (n - 1.0) / 2.0) * head_r * 0.72;
@@ -163,11 +220,32 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     }
 }
 
+/// Its young on either side of it, and those that come running with what they found.
+fn litter(p: &mut Painter, f: &Figure, who: &Who, r: f32, gy: f32) {
+    let &Figure { s, x, now, t, .. } = f;
+    let back = s.subagents.iter().filter_map(|a| brings(a, now));
+    let all = std::iter::repeat_n(None, who.cubs).chain(back.map(Some)).take(3);
+    for (k, found) in all.enumerate() {
+        let (dx, dy) = [(-1.12, 0.3), (1.12, 0.3), (0.0, 0.5)][k];
+        let hop = match found {
+            None => ((t * 1.6 + k as f32 * 0.3).fract() * PI).sin() * 0.14,
+            Some(u) => (u * PI).sin() * 0.55,
+        };
+        let (cx, cy) = (x + dx * r, gy + (dy - hop) * r);
+        p.circle(cx, cy, r * 0.44, EARTH);
+        young(p, who.animal, cx, cy, r * 0.37, (t * 0.3 + k as f32 * 0.31).fract() < 0.05);
+        if found.is_some() {
+            let mut pen = Pen { p, x: cx, y: cy, r, sx: 1.0, sy: 1.0, dim: 0.0, turn: Transform::identity() };
+            prop::acorn(&mut pen, 0.0, -0.36 - who.animal.top() * 0.2);
+        }
+    }
+}
+
 /// Soil being pushed up where a session is about to appear.
 fn mound(p: &mut Painter, cx: f32, gy: f32, r: f32, age: f32) {
     let u = age / EGG_SECS;
     let shake = (age * 22.0).sin() * 0.06 * u;
-    let mut pen = Pen { p, x: cx + shake * r, y: gy, r, sx: 1.0, sy: 1.0, dim: 0.0 };
+    let mut pen = Pen { p, x: cx + shake * r, y: gy, r, sx: 1.0, sy: 1.0, dim: 0.0, turn: Transform::identity() };
     let high = 0.15 + 0.5 * u;
     let hill: Vec<(f32, f32)> =
         (0..=20).map(|i| i as f32 / 20.0 * PI).map(|a| (-a.cos() * (0.5 + 0.5 * u), 0.1 - a.sin() * high)).collect();
@@ -199,17 +277,17 @@ fn stand(
     let Coat { main, dark, light, .. } = animal.coat();
     let dim = if s.quiet { 0.4 } else if s.hush { 0.36 } else { 0.0 };
     let asking = here && s.status == Status::NeedsInput;
-    let feet = here && s.feet;
+    let (feet, dizzy) = (here && s.feet && !s.fine, here && s.feet && s.fine);
     let light_c = match s.status {
         Status::NeedsInput if here => Some(pal.attention),
-        Status::Error if feet => Some(pal.error),
+        Status::Error if feet || dizzy => Some(pal.error),
         _ => None,
     };
     let lift = lift.min(CEILING - animal.top());
     if let Some(c) = light_c.filter(|_| s.calls()) {
         beam(p, gx, gy, r, c, t);
     }
-    let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim: 0.0 };
+    let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim: 0.0, turn: Transform::identity() };
     match s.den {
         // The first one digs it.
         Some(d) if d.from < d.left => {
@@ -228,7 +306,7 @@ fn stand(
         let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal };
         // A full belly shows in the cheeks.
         let sx = pose.sx * (1.0 + 0.14 * s.belly);
-        let mut pen = Pen { p: &mut q, x: left, y: up, r, sx, sy: 1.0, dim };
+        let mut pen = Pen { p: &mut q, x: left, y: up, r, sx, sy: 1.0, dim, turn: Transform::identity() };
         if feet {
             pen.oval(0.0, 0.35, 0.95, 0.8, main);
             pen.oval(0.0, 0.5, 0.6, 0.5, light);
@@ -243,15 +321,23 @@ fn stand(
                 pen.rounded(-0.82, -lift + 0.5, 1.64, 2.6, 0.6, main);
                 pen.oval(0.0, -lift + 1.35, 0.52, 0.6, light);
             }
-            if asking {
-                let wave = if s.seen { 0.0 } else { (t * 9.0).sin() * 0.16 * (0.4 - pose.dy * 1.8) };
+            if asking || s.waving {
+                let wave = if s.seen && asking { 0.0 } else { (t * 9.0).sin() * 0.16 * (if s.waving { 1.0 } else { 0.4 - pose.dy * 1.8 }) };
                 pen.line(&[(0.72, -lift + 1.05), (1.34 + wave, -lift + 0.12)], 0.38, main);
                 pen.oval(1.38 + wave, -lift - 0.02, 0.27, 0.27, light);
                 pen.line(&[(-0.72, -lift + 1.05), (-1.05, -lift + 1.55)], 0.36, main);
             }
-            let mut at = Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim };
+            let mut at = Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim, turn: Transform::identity() };
             head(&mut at, animal, pose, s.worn);
+            if let Some(what) = s.held {
+                let mut pen = Pen { p: &mut q, x: left, y: up, r, sx: 1.0, sy: 1.0, dim, turn: Transform::identity() };
+                prop::draw(&mut pen, animal, what, lift, pose, pal.working.a(1.0), t);
+            }
         }
+    }
+    if let Some(light) = s.light.filter(|_| s.fine && !feet) {
+        let way = ((light.x - gx) / 30.0).clamp(-1.0, 1.0);
+        sunlight(&mut pix, (left * scale, (up - lift * r) * scale), r * scale, way, light.strength * (1.0 - dim));
     }
     let rim = 0.06 * r;
     let mut pb = PathBuilder::new();
@@ -267,9 +353,12 @@ fn stand(
     }
     let (x, y) = (((gx - left) * scale).round() as i32, ((gy - up) * scale).round() as i32);
     p.pix.draw_pixmap(x, y, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim };
-    if here && !feet && s.cubs == 0 && (0.2..1.4).contains(&lift) {
-        let paw = if animal == Animal::Owl { Rgba::hex(0xf2a33a) } else { light };
+    let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim, turn: Transform::identity() };
+    let paw = if animal == Animal::Owl { Rgba::hex(0xf2a33a) } else { light };
+    if here && s.fine && pose.eyes == Eyes::Shut {
+        // Its chin on them.
+        [-0.5, 0.5].into_iter().for_each(|x| pen.oval(x, 0.14, 0.3, 0.2, paw));
+    } else if here && !feet && (s.fine || s.cubs == 0) && s.held.is_none() && (0.2..1.4).contains(&lift) {
         [-0.82, 0.82].into_iter().for_each(|x| pen.oval(x, 0.06, 0.3, 0.2, paw));
     }
     pen.dim = 0.0;
@@ -280,11 +369,18 @@ fn stand(
                 let wave = if s.seen { 0.0 } else { (t * 9.0).sin() * 0.16 * (0.4 - pose.dy * 1.8) };
                 (1.3 + wave, -(lift + 0.5).min(CEILING - 0.65))
             }
-            Status::Error => (1.22, -1.5),
+            Status::Error => (if dizzy { 1.5 } else { 1.22 }, -1.5),
             _ => (1.28, -(lift * 0.55 + 0.3)),
         };
         pen.line(&[(1.3, if asking { -lift } else { 0.05 }), (x, y)], 0.16, STICK);
         tiles::sign(pen.p, gx + x * r, gy + y * r, r * 0.52, s.status, c);
+    }
+    if dizzy {
+        // Stars going round its head.
+        let top = -lift - animal.top() * 0.8;
+        for a in (0..3).map(|k| pose.spin * 0.8 + k as f32 / 3.0 * TAU) {
+            pen.star(a.cos() * 0.85, top + a.sin() * 0.22, 0.2, 5, Rgba::hex(0xffe07a));
+        }
     }
     let rim = light_c.unwrap_or(if s.shares { TOGETHER } else { RIM });
     if let Some(d) = s.den {
@@ -299,6 +395,38 @@ fn stand(
             pen.line(&front(s.done), 0.22, pal.done);
         }
     }
+    if here && s.fine && pose.eyes == Eyes::Shut && !s.hush {
+        // A bubble on its nose that comes and goes with its breath.
+        let q = 0.15 + 0.11 * (0.5 + 0.5 * (t * 1.5).sin());
+        pen.blot(0.34, 0.2 - lift, q, q, Rgba(200, 232, 255, 0.6));
+        pen.blot(0.34 - q * 0.3, 0.2 - lift - q * 0.35, q * 0.24, q * 0.24, WHITE);
+    }
+    if here && s.fine && s.quiet {
+        prop::snail(&mut pen, s.snail);
+    }
+}
+
+/// Light on the side of what is in `pix` that faces the sun, `way` to the right of it, and shade on the
+/// other, around a head at `mid` and `r` in radius. All in device px.
+fn sunlight(pix: &mut Pixmap, mid: (f32, f32), r: f32, way: f32, strength: f32) {
+    let stop = |at: f32, c: Rgba, a: f32| GradientStop::new(at, c.a(a * strength).color());
+    let (sun, shade) = (Rgba(255, 244, 205, 1.0), Rgba(20, 14, 50, 1.0));
+    let stops = vec![stop(0.0, sun, 0.4), stop(0.36, sun, 0.0), stop(0.6, shade, 0.0), stop(1.0, shade, 0.32)];
+    let from = Point::from_xy(mid.0 + way * r, mid.1 - 0.85 * r);
+    let to = Point::from_xy(mid.0 - way * 0.95 * r, mid.1 + 0.95 * r);
+    let Some(shader) = LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity()) else { return };
+    let paint = Paint { shader, blend_mode: BlendMode::SourceAtop, ..Paint::default() };
+    let (w, h) = (pix.width() as f32, pix.height() as f32);
+    if let Some(all) = tiny_skia::Rect::from_xywh(0.0, 0.0, w, h) {
+        pix.fill_rect(all, &paint, Transform::identity(), None);
+    }
+}
+
+/// Where a bubble over the head of one drawn large starts.
+pub(crate) fn over_head(f: &Figure) -> (f32, f32) {
+    let r = f.r * HEAD;
+    let lift = lifts(f.s, true).1 + f.s.animal().top() * 0.7;
+    (f.x, f.y + f.r * GROUND - lift * r)
 }
 
 /// How deep a hole for several looks, and how far it reaches from its middle, in head radii.
@@ -315,11 +443,13 @@ fn arc(x: f32, rx: f32, ry: f32, part: f32) -> impl Iterator<Item = (f32, f32)> 
 }
 
 /// What one at work is busy with, on a stick beside it like the other signs, or in a thought.
-pub(super) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy) {
+pub(super) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy, fine: bool) {
     let k = r / 9.0 * TOOL;
-    let x = cx + r * TOOL_X;
     let thought = matches!(what, Busy::Think | Busy::Quiet);
-    let y = cy + r * if thought { THOUGHT_Y } else { TOOL_Y };
+    // Clear of a head that is up further.
+    let x = cx + r * if fine { TOOL_X + 0.12 } else { TOOL_X };
+    let high = if fine && what == Busy::Think { 0.4 } else { 0.0 };
+    let y = cy + r * (if thought { THOUGHT_Y } else { TOOL_Y } - high);
     if !thought {
         let foot = cy + r * GROUND;
         p.rrect(x - r * 0.07, y, r * 0.14, foot - y, r * 0.07, Some(STICK), None);
@@ -331,7 +461,7 @@ pub(super) fn tool(p: &mut Painter, cx: f32, cy: f32, r: f32, t: f32, what: Busy
 fn beam(p: &mut Painter, gx: f32, gy: f32, r: f32, c: Rgba, t: f32) {
     let glow = 0.3 + 0.1 * (t * 3.4).sin();
     for (wide, a) in [(1.0, 0.7), (0.72, 1.0)] {
-        let mut pen = Pen { p, x: gx, y: gy, r, sx: wide, sy: 1.0, dim: 0.0 };
+        let mut pen = Pen { p, x: gx, y: gy, r, sx: wide, sy: 1.0, dim: 0.0, turn: Transform::identity() };
         pen.shade(&[(-0.9, -CEILING - 0.1), (0.9, -CEILING - 0.1), (1.62, 0.1), (-1.62, 0.1)], c.a(glow * a));
     }
 }
@@ -356,15 +486,29 @@ const DAY: [(f32, u32, u32); 5] = [
     (1.0, 0x0d1024, 0x171a33),
 ];
 
+/// The same in a landscape with more to it: from blue to dusk by way of lilac rather than of gray.
+const FINE_DAY: [(f32, u32, u32); 6] = [
+    DAY[0],
+    (0.45, 0x2a6190, 0x55a0b4),
+    (0.6, 0x4560a6, 0x9a80cc),
+    (0.75, 0x54387a, 0xb0687e),
+    DAY[3],
+    DAY[4],
+];
+
 impl Sky {
     fn colors(self) -> (Rgba, Rgba) {
+        self.among(&DAY)
+    }
+
+    fn among(self, day: &[(f32, u32, u32)]) -> (Rgba, Rgba) {
         let u = match self {
             Sky::Plain | Sky::Day { levels: false, .. } => 0.2,
             Sky::Day { used, .. } => used.clamp(0.0, 0.98),
             Sky::Night => 1.0,
         };
-        let i = DAY.iter().rposition(|d| d.0 <= u).unwrap_or(0).min(DAY.len() - 2);
-        let (a, b) = (DAY[i], DAY[i + 1]);
+        let i = day.iter().rposition(|d| d.0 <= u).unwrap_or(0).min(day.len() - 2);
+        let (a, b) = (day[i], day[i + 1]);
         let k = (u - a.0) / (b.0 - a.0);
         (over(Rgba::hex(a.1), Rgba::hex(b.1), k), over(Rgba::hex(a.2), Rgba::hex(b.2), k))
     }
@@ -383,6 +527,7 @@ struct View {
     r: f32,
     rows: Option<Vec<f32>>,
     hush: bool,
+    grown: Option<meadow::Grown>,
 }
 
 /// The pill's and the panel's, which are both drawn while one turns into the other.
@@ -390,68 +535,112 @@ const VIEWS: usize = 2;
 
 thread_local! {
     /// Landscapes as last drawn, the latest first: they stand still while the animals move.
-    static DRAWN: RefCell<Vec<(View, Pixmap)>> = const { RefCell::new(Vec::new()) };
+    static DRAWN: RefCell<Vec<(View, Scenery)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A landscape without the stars.
+struct Scenery {
+    /// All of it by day, the sky at night.
+    back: Pixmap,
+    /// What is in front of the stars at night.
+    front: Option<Pixmap>,
+}
+
+impl Scenery {
+    /// All of it at night, the stars twinkling. They and what is in front of them keep to the shape of
+    /// the sky.
+    fn at_night(&self, front: &Pixmap, view: &View, t: f32) -> Pixmap {
+        let (mut pix, scale, w, sky_h) = (self.back.clone(), view.scale, view.size.0, view.sky_h());
+        let mut paint = Paint { blend_mode: BlendMode::SourceAtop, anti_alias: true, ..Paint::default() };
+        for i in 0..(w.max(sky_h) / 8.0) as usize {
+            let (x, y) = (i as f32 * 37.0 % w, (i as f32 * 13.0) % (sky_h - 14.0).max(1.0) + 3.0);
+            paint.set_color(Rgba(255, 255, 255, 0.4 + 0.35 * (t * 2.0 + i as f32).sin()).color());
+            if let Some(star) = tiny_skia::Rect::from_xywh(x.floor(), y.floor(), 1.0, 1.0) {
+                pix.fill_rect(star, &paint, Transform::from_scale(scale, scale), None);
+            }
+        }
+        let atop = PixmapPaint { blend_mode: BlendMode::SourceAtop, ..PixmapPaint::default() };
+        pix.draw_pixmap(0, 0, front.as_ref(), &atop, Transform::identity(), None);
+        pix
+    }
+}
+
+impl View {
+    /// Where the ground is under a place whose middle is at `mid`.
+    fn floor(&self, mid: f32) -> f32 {
+        mid + self.r * GROUND - 0.5
+    }
+
+    /// A column's sky ends at the ground under its last animal.
+    fn sky_h(&self) -> f32 {
+        self.rows.as_ref().and_then(|rows| rows.last()).map_or(self.size.1, |&mid| self.floor(mid))
+    }
 }
 
 /// The pill as a landscape, `w` x `h`, its animals taking up the first `long` along it: sky, sun or
 /// moon, hills, and the ground the holes are in, or with `rows` (the middles of the places down a
 /// column, `r` in radius) a ledge for each but the last, which stands on the ground. `at` is its
-/// top left corner in `p`.
+/// top left corner in `p`. With a `meadow` there is more to it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), size: (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool) {
+pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), size: (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool, meadow: Option<&Meadow>) {
     let scale = p.scale;
-    let view = View { scale, size, long, sky, middle, r, rows: rows.map(<[f32]>::to_vec), hush };
+    let view = View { scale, size, long, sky, middle, r, rows: rows.map(<[f32]>::to_vec), hush, grown: meadow.map(Meadow::grown) };
     let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
     let (x, y) = ((at.0 * scale).round() as i32, (at.1 * scale).round() as i32);
     let mut show = |pix: &Pixmap| p.pix.draw_pixmap(x, y, pix.as_ref(), &paint, Transform::identity(), None);
-    if sky == Sky::Night {
-        if let Some(pix) = scenery(&view, p.fonts, p.pal, t) {
-            show(&pix);
-        }
-        return;
-    }
     DRAWN.with_borrow_mut(|drawn| {
         match drawn.iter().position(|(v, _)| *v == view) {
             Some(i) => drawn[..=i].rotate_right(1),
             None => {
-                let Some(pix) = scenery(&view, p.fonts, p.pal, t) else { return };
+                let Some(pix) = scenery(&view, p.fonts, p.pal) else { return };
                 drawn.insert(0, (view, pix));
                 drawn.truncate(VIEWS);
             }
         }
-        show(&drawn[0].1);
+        let (view, scenery) = &drawn[0];
+        match &scenery.front {
+            Some(front) => show(&scenery.at_night(front, view, t)),
+            None => show(&scenery.back),
+        }
     });
 }
 
-fn scenery(view: &View, fonts: &mut Fonts, pal: Palette, t: f32) -> Option<Pixmap> {
-    let &View { scale, size: (w, h), long, sky, middle, r, hush, .. } = view;
+fn scenery(view: &View, fonts: &mut Fonts, pal: Palette) -> Option<Scenery> {
+    let &View { scale, size: (w, h), long, sky, middle, hush, .. } = view;
     let rows = view.rows.as_deref();
     let (pw, ph) = ((w * scale).ceil() as u32 + 1, (h * scale).ceil() as u32 + 1);
     let (mut pix, mut mask) = (Pixmap::new(pw, ph)?, Mask::new(pw, ph)?);
+    let mut front = if sky == Sky::Night { Some(Pixmap::new(pw, ph)?) } else { None };
     {
         let mut q = Painter { pix: &mut pix, scale, fonts, pal };
-        let (top, bottom) = sky.colors();
-        // A column's sky ends at the ground under its last animal.
-        let floor = |mid: f32| mid + r * GROUND - 0.5;
-        let sky_h = rows.and_then(|rows| rows.last()).map_or(h, |&mid| floor(mid));
-        let bands = sky_h.ceil() as usize;
+        let (top, bottom) = if view.grown.is_some() { sky.among(&FINE_DAY) } else { sky.colors() };
+        let floor = |mid: f32| view.floor(mid);
+        let sky_h = view.sky_h();
+        // Thin enough not to show.
+        let band = if view.grown.is_some() { 0.5 } else { 1.0 };
+        let bands = (sky_h / band).ceil() as usize;
         for i in 0..bands {
             let c = over(top, bottom, i as f32 / bands as f32);
-            q.rrect(0.0, i as f32, w, 1.0 + 0.5 / scale, 0.0, Some(c), None);
+            q.rrect(0.0, i as f32 * band, w, band + 0.5 / scale, 0.0, Some(c), None);
         }
-        match sky {
-            Sky::Night => {
-                for i in 0..(w.max(sky_h) / 8.0) as usize {
-                    let (x, y) = (i as f32 * 37.0 % w, (i as f32 * 13.0) % (sky_h - 14.0).max(1.0) + 3.0);
-                    q.rrect(x.floor(), y.floor(), 1.0, 1.0, 0.0, Some(Rgba(255, 255, 255, 0.4 + 0.35 * (t * 2.0 + i as f32).sin())), None);
-                }
-                orb(&mut q, sky, sky_h, long);
-            }
-            Sky::Day { .. } => orb(&mut q, sky, sky_h, long),
-            Sky::Plain => {}
+        if let (Some(_), Sky::Day { used, .. }) = (&view.grown, sky) {
+            let (x, y) = on_course(used, long);
+            meadow::glow(&mut q, x, y, (w, sky_h), bottom);
         }
+        if let Some(front) = &mut front {
+            // The whole shape, for what goes in front to keep to.
+            q.rrect(0.0, sky_h, w, h - sky_h, 0.0, Some(EARTH), None);
+            q.pix = front;
+        }
+        orb(&mut q, sky, sky_h, long);
         let ground = floor(middle);
         match rows {
+            None if view.grown.is_some() => {
+                meadow::hills(&mut q, w, h, ground, bottom);
+                q.rrect(0.0, ground, w, h - ground, 0.0, Some(LOAM), None);
+                q.rrect(0.0, ground, w, 1.1, 0.0, Some(GRASS), None);
+                meadow::stones(&mut q, 0.0, w, ground);
+            }
             None => {
                 let mut pb = PathBuilder::new();
                 pb.move_to(0.0, ground - 2.5);
@@ -480,6 +669,9 @@ fn scenery(view: &View, fonts: &mut Fonts, pal: Palette, t: f32) -> Option<Pixma
                 }
             }
         }
+        if let Some(grown) = &view.grown {
+            meadow::flowers(&mut q, grown);
+        }
         if hush {
             q.rrect(0.0, 0.0, w, h, 0.0, Some(Rgba(8, 8, 18, 0.45)), None);
         }
@@ -498,7 +690,7 @@ fn scenery(view: &View, fonts: &mut Fonts, pal: Palette, t: f32) -> Option<Pixma
         mask.fill_path(&path, FillRule::Winding, true, Transform::from_scale(scale, scale));
         pix.apply_mask(&mask);
     }
-    Some(pix)
+    Some(Scenery { back: pix, front })
 }
 
 const SUN: f32 = 3.4;
@@ -511,6 +703,18 @@ fn sun_color(used: f32) -> Rgba {
 fn on_course(u: f32, long: f32) -> (f32, f32) {
     let u = u.clamp(0.0, 1.0);
     (7.0 + (long - 14.0) * u, 6.5 + (u - 0.45).abs() * 9.0)
+}
+
+/// Where the light on animals under the sky comes from, the sun crossing the first `long` of it.
+pub(crate) fn light(sky: Sky, long: f32) -> Light {
+    match sky {
+        Sky::Day { used, .. } => {
+            let (x, y) = on_course(used, long);
+            Light { x, y, strength: 1.0 }
+        }
+        Sky::Night => Light { x: long - 12.0, y: 8.0, strength: 0.5 },
+        Sky::Plain => Light { x: long / 2.0, y: 0.0, strength: 0.7 },
+    }
 }
 
 /// The sun over what stands in front of the sky, and a ring where it would be had it kept `pace`
@@ -574,6 +778,11 @@ pub(super) fn icon(p: &mut Painter) {
         shares: false,
         den: None,
         done: 0.0,
+        fine: false,
+        held: None,
+        light: None,
+        waving: false,
+        snail: 0.0,
     };
     stand(p, 32.0, 47.0, 20.0, &who, 0.5, 1.0, &Pose::still(Eyes::Open), true, 0.0);
 }
@@ -581,6 +790,17 @@ pub(super) fn icon(p: &mut Painter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sky_of_a_large_landscape_is_never_gray() {
+        for used in 0..=98 {
+            let sky = Sky::Day { used: used as f32 / 100.0, levels: true };
+            for c in <[Rgba; 2]>::from(sky.among(&FINE_DAY)) {
+                let (hi, lo) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+                assert!((hi - lo) as f32 > 0.25 * hi as f32, "{used}%: {c:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_sky_darkens_over_the_day() {

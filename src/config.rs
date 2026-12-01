@@ -197,6 +197,8 @@ pub struct Config {
     pub style: Art,
     /// Let critters of a kind wear something to tell them apart.
     pub accessories: bool,
+    /// Plant a flower in a large burrow for each finished turn.
+    pub garden: bool,
     /// Put the animal's face in front of the status line, as plain text.
     pub status_face: bool,
     /// Animals picked for repositories, by folder name, origin name or full path. The rest get
@@ -239,6 +241,7 @@ impl Default for Config {
             critters: true,
             style: Art::Burrow,
             accessories: true,
+            garden: true,
             status_face: false,
             repo_critters: Default::default(),
             show_branch: true,

@@ -2,9 +2,9 @@
 
 use super::Core;
 use super::panel::title;
-use crate::art::{self, status_color};
+use crate::art::{self, Look, status_color};
 use crate::autohide;
-use crate::cast::Accessory;
+use crate::cast::{Accessory, Bloom};
 use crate::focus;
 use crate::render::{Palette, Rgba};
 use crate::session::{Exit, Origin, Session, Status};
@@ -91,9 +91,18 @@ impl Core {
         let now = self.clock.now_ms();
         let live: std::collections::HashSet<String> = self.view().sessions.iter().map(|s| s.id.clone()).collect();
         self.leaving.retain(|s| !live.contains(&s.id));
+        let mut planted = false;
         for s in before.into_iter().filter(|s| !live.contains(&s.id)) {
             let dismissed = self.state.sessions.contains_key(&s.id);
-            self.leaving.push(Session { left: Some(Exit { at: now, dismissed }), ..s });
+            if let Some(c) = s.critter.as_ref().filter(|_| !dismissed) {
+                self.state.book.garden.plant(Bloom::Farewell(c.animal), now);
+                planted = true;
+            }
+            let waves = !dismissed && Look::of(&self.cfg) == Look::Burrow && self.detailed(self.expanded);
+            self.leaving.push(Session { left: Some(Exit { at: now, dismissed, waves }), ..s });
+        }
+        if planted && self.live {
+            self.state.book.save();
         }
         out
     }

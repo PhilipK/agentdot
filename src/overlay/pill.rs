@@ -4,7 +4,9 @@ use super::icons::draw_clock;
 use super::lineup::urgent_color;
 use super::style::{BURROW_EDGE, CLOCK, GAP, LABEL_SIZE, PAD, PILL_EDGE, Style};
 use super::usage::{LimitView, stable_width};
+use crate::art::meadow::{self, Meadow};
 use crate::art::{self, Den, Figure, Look, burrow, dots};
+use crate::cast::Flower;
 use crate::render::{Painter, Rgba};
 use crate::session::{Session, Status};
 
@@ -24,7 +26,21 @@ pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Sessi
             dots::extras(p, &f);
         }
     }
+    if !st.scene.detail || !st.look.animals() {
+        return;
+    }
+    // Over the neighbours too.
+    for (i, (s, &(x, y))) in sessions.iter().zip(&spots).enumerate().filter(|(_, (s, _))| s.left.is_none()) {
+        let f = Figure { s, i, x, y, r: st.dot / 2.0, now: st.now, t };
+        // Clear of the badge of a tile.
+        let (x, y) = if st.look == Look::Burrow { burrow::over_head(&f) } else { (x - 14.0, y - f.r) };
+        art::draw_say(p, (x, y - SAY_UP), SAY, p.pal.text, s, st.now, t);
+    }
 }
+
+/// How large what animals say is in a large pill, and how far up it starts.
+const SAY: f32 = 0.62;
+const SAY_UP: f32 = 5.5;
 
 /// The dots in the pill or strip, starting at `start` along it, whose middle is at `mid` across it.
 /// The hole session `i` of a row shares with neighbours that edit the same checkout.
@@ -68,6 +84,7 @@ pub(super) fn draw_pill(
     t: f32,
     opacity: f32,
     lv: &LimitView,
+    garden: &[Flower],
     mut st: Style,
 ) {
     // Along the pill, and across it.
@@ -86,7 +103,13 @@ pub(super) fn draw_pill(
         let rows = st.vertical.then(|| st.dots_at(sessions, st.start));
         // The sun keeps clear of the label and the countdown, and crosses the top of a column.
         let long = if st.vertical { w } else { st.start + st.dots_len(sessions) + st.end };
-        burrow::landscape(p, (0.0, 0.0), (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent);
+        let meadow = st.scene.detail.then(|| meadow_of(sessions, &st, (w, h), long, mid, garden));
+        burrow::landscape(p, (0.0, 0.0), (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent, meadow.as_ref());
+        if let Some(m) = &meadow {
+            let sky_h = m.ground.first().map_or(h, |g| g.2);
+            meadow::alive(p, m, (w, sky_h), lv.sky() == burrow::Sky::Night, t, opacity, urgent);
+        }
+        st.scene.light = Some(burrow::light(lv.sky(), long));
         st.scene.hush = urgent;
         match urgent {
             true => burrow::border(p, w, h, call.a(pulse), 1.5),
@@ -126,26 +149,70 @@ pub(super) fn draw_pill(
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
         let long = p.fonts.measure(&text, LABEL_SIZE, true);
         if burrow {
-            draw_sign(p, at, mid, long, st.vertical);
+            draw_sign(p, at, mid, long, &st);
         }
-        at += draw_label(p, at, mid, &text, st.vertical, call) + GAP + st.sign;
+        at += draw_label(p, at, mid, &text, st.vertical, painted(call, &st, burrow)) + GAP + st.sign;
     }
     if let Some(c) = &countdown {
         if burrow {
-            draw_sign(p, at, mid, CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE), st.vertical);
+            draw_sign(p, at, mid, CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE), &st);
         }
-        draw_countdown(p, at, mid, c, st.vertical, p.pal.error);
+        draw_countdown(p, at, mid, c, st.vertical, painted(p.pal.error, &st, burrow));
     }
 }
 
+/// `c` as it is on a board of wood.
+fn painted(c: Rgba, st: &Style, burrow: bool) -> Rgba {
+    if burrow && st.scene.detail { art::over(c, Rgba(255, 255, 255, 1.0), 0.3) } else { c }
+}
+
 /// A dark board behind a text `long` in front of the landscape.
-pub(super) fn draw_sign(p: &mut Painter, at: f32, mid: f32, long: f32, vertical: bool) {
+pub(super) fn draw_sign(p: &mut Painter, at: f32, mid: f32, long: f32, st: &Style) {
     let (a, b) = (at - 3.5, long + 7.0);
+    let vertical = st.vertical;
+    if st.scene.detail {
+        // Of wood, on posts in the ground.
+        let (frame, wood) = (Rgba::hex(0x43290f), Rgba::hex(0x5a3a1c));
+        let (x, y, w, h) = if vertical { (mid - 8.5, a, 17.0, b) } else { (a, mid - 8.5, b, 17.0) };
+        if !vertical {
+            for post in [x + 5.0, x + w - 7.0] {
+                p.rrect(post, y + h - 1.0, 2.0, mid + st.low + 11.0 - (y + h), 0.8, Some(Rgba::hex(0x7d5730)), None);
+            }
+        }
+        p.rrect(x, y, w, h, 3.5, Some(frame), None);
+        p.rrect(x + 0.9, y + 0.9, w - 1.8, h - 1.8, 2.7, Some(wood), None);
+        for k in [1.0, 2.0] {
+            match vertical {
+                true => p.rrect(x + w * k / 3.0, y + 3.0, 0.4, h - 6.0, 0.2, Some(frame), None),
+                false => p.rrect(x + 3.0, y + h * k / 3.0, w - 6.0, 0.4, 0.2, Some(frame), None),
+            }
+        }
+        return;
+    }
     let c = Some(p.pal.background.a(0.92));
     match vertical {
         true => p.rrect(mid - 8.5, a, 17.0, b, 5.0, c, None),
         false => p.rrect(a, mid - 8.5, b, 17.0, 5.0, c, None),
     }
+}
+
+/// What grows on the ground and the ledges of a pill `w` x `h`, its animals taking up the first `long`.
+fn meadow_of(sessions: &[Session], st: &Style, (w, h): (f32, f32), long: f32, mid: f32, garden: &[Flower]) -> Meadow {
+    let at = st.dots_at(sessions, st.start);
+    let floor = |middle: f32| middle + st.dot / 2.0 * burrow::GROUND - 0.5;
+    let (ground, spots) = match st.vertical {
+        true => {
+            let heights: Vec<f32> = at.iter().map(|&y| floor(y)).filter(|&y| y < h).collect();
+            (heights.iter().map(|&y| (2.0, w - 2.0, y)).collect(), meadow::column_spots(&heights, w))
+        }
+        false => {
+            let y = floor(mid + st.low);
+            let mut spots = meadow::row_spots(&at, st.dot + st.gap, y);
+            spots.retain(|s| (4.0..long - 2.0).contains(&s.0));
+            (vec![(0.0, w, y)], spots)
+        }
+    };
+    Meadow { ground, spots, flowers: garden.to_vec(), now: st.now }
 }
 
 pub(super) fn draw_flash(p: &mut Painter, w: f32, h: f32, text: &str, opacity: f32) {

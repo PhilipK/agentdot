@@ -97,6 +97,8 @@ pub struct Exit {
     pub at: u64,
     /// Only hidden by the user, the agent is still running.
     pub dismissed: bool,
+    /// Takes the time to wave.
+    pub waves: bool,
 }
 
 /// A tool call the auto mode classifier refused; Claude carries on without it.

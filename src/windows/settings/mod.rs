@@ -77,6 +77,7 @@ pub enum Item {
     Critters,
     Style,
     Accessories,
+    Garden,
     Branch,
     Messages,
     Limit,
@@ -209,6 +210,7 @@ impl Item {
             Item::Accessories => {
                 under("Accessories", "Hats, scarves and such tell two of a kind apart", toggle!(accessories))
             }
+            Item::Garden => under("Garden", "A flower per finished turn, in a large burrow", toggle!(garden)),
             Item::Branch => row("Git branch", "Name the git branch a session is on, in the panel", toggle!(show_branch)),
             Item::Messages => {
                 row("Message bubble", "Write to a working Claude session from its panel row", toggle!(messages))
@@ -231,7 +233,7 @@ impl Item {
 fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     let sounds = vec![Item::Mute, Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume];
     let show = vec![Item::HideWhenEmpty, Item::AutoHide, Item::Linger];
-    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style, Item::Accessories];
+    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style, Item::Accessories, Item::Garden];
     // Only macOS has the menu bar mode.
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
@@ -429,7 +431,9 @@ impl Model {
             Item::CritterSounds if !c.critters => Some("Agentimals are off"),
             // The system's sounds have no volume there.
             Item::Volume if cfg!(windows) && !voices => Some("agentimal voices are off"),
-            Item::Style | Item::Accessories if !c.critters => Some("Agentimals are off"),
+            Item::Style | Item::Accessories | Item::Garden if !c.critters => Some("Agentimals are off"),
+            Item::Garden if c.style != Art::Burrow => Some("the style is not burrow"),
+            Item::Garden if !c.large.pill() => Some("the pill is not large"),
             // Plain dots in the panel keep their size.
             Item::Large if c.large == Large::Panel && !c.critters => Some("Agentimals are off"),
             Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),

@@ -14,7 +14,7 @@ pub use tasks::{Task, TaskChange, TaskState};
 
 use crate::clock::now_ms;
 use crate::limits::{Hit, Limits};
-use crate::cast::{Book, Moment, Pet};
+use crate::cast::{Bloom, Book, Moment, Pet};
 use crate::text::one_line;
 use crate::transcript;
 use event::{Action, Asking, Event, Tool, ToolResult, What};
@@ -78,7 +78,9 @@ impl State {
 
         match sess.status {
             Status::Done if finished && before != Status::Done => {
-                sess.pet.feel(if sess.tasks_done() { Moment::Treat } else { Moment::Meal }, now);
+                let all = sess.tasks_done();
+                sess.pet.feel(if all { Moment::Treat } else { Moment::Meal }, now);
+                self.book.garden.plant(if all { Bloom::Tasks } else { Bloom::Turn }, now);
             }
             _ if denied => sess.pet.feel(Moment::Denied, now),
             Status::Error if before != Status::Error && !sess.limited && !sess.limit_pending => {

@@ -88,6 +88,13 @@ stay hidden until something needs you ([auto hide](docs/guide.md#auto-hide)).
   <img src="docs/layouts.png" alt="the pill as a row and as a column, each at normal and at large size" width="500">
 </p>
 
+At large size there is room for more: they hold what they work with, sleep on their paws, and a flower
+grows for each turn they finish ([more](docs/guide.md#large)).
+
+<p align="center">
+  <img src="docs/large.png" alt="the pill at large size: a fox writing with its young beside it, an owl reading, a cat looking through a magnifying glass, a frog done, a bear asleep, a dizzy rabbit that failed, flowers between them" width="500">
+</p>
+
 Rather not have faces at work? Turn them into plain dots:
 
 <p align="center">

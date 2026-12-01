@@ -4,8 +4,10 @@
 pub mod badge;
 pub(crate) mod burrow;
 pub(crate) mod dots;
+pub(crate) mod meadow;
 mod head;
 mod pose;
+mod prop;
 pub(crate) mod tiles;
 mod wear;
 
@@ -18,7 +20,7 @@ use crate::render::{Painter, Palette, Rgba};
 use crate::session::{Session, Status};
 use pose::{EGG_SECS, Eyes, LATE, Pose, Say, phase, pose, secs};
 use std::f32::consts::{PI, TAU};
-use tiny_skia::{Path, PathBuilder, Rect};
+use tiny_skia::{Path, PathBuilder, Rect, Transform};
 
 /// What sessions are drawn as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,6 +86,19 @@ pub struct Scene {
     pub news: Option<(usize, f32, f32)>,
     /// The hole the next one drawn shares with its neighbours.
     pub den: Option<Den>,
+    /// Animals are large enough for more to them.
+    pub detail: bool,
+    /// Where light comes from.
+    pub light: Option<Light>,
+}
+
+/// The sun or moon, in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    pub x: f32,
+    pub y: f32,
+    /// How strong it is, 0 to 1.
+    pub strength: f32,
 }
 
 /// What a status is colored in.
@@ -107,18 +122,23 @@ pub fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     let &Figure { s, x, y, r, now, t, .. } = f;
     if scene.look.animals() && s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
         match scene.look {
-            Look::Burrow => burrow::tool(p, x, y, r, t, s.busy()),
+            Look::Burrow if scene.detail && prop::can_hold(s.busy()) => {}
+            Look::Burrow => burrow::tool(p, x, y, r, t, s.busy(), scene.detail),
             _ => tiles::tool(p, x, y, r, t, s),
         }
     }
 }
 
 /// A running subagent of `parent` in its panel row, around (`x`, `y`).
-pub(crate) fn subagent(p: &mut Painter, look: Look, parent: &Session, x: f32, y: f32, t: f32) {
-    if look.animals() {
+pub(crate) fn subagent(p: &mut Painter, scene: &Scene, parent: &Session, x: f32, y: f32, t: f32) {
+    if scene.look.animals() {
         // Neighbors hop one after the other.
         let hop = ((t * 1.6 - y * 0.02).fract() * PI).sin() * 2.0;
-        cub(p, parent.animal(), x - 1.0, y + 1.0 - hop, 4.0);
+        if scene.detail {
+            head::young(p, parent.animal(), x - 1.5, y + 1.5 - hop, 4.6, (t * 0.3 + y).fract() < 0.05);
+        } else {
+            cub(p, parent.animal(), x - 1.0, y + 1.0 - hop, 4.0);
+        }
     } else {
         p.ring(x, y, 3.0, 1.2, p.pal.working.a(0.22));
         p.arc(x, y, 3.0, t * TAU * 0.8, 2.0, 1.2, p.pal.working);
@@ -167,6 +187,7 @@ struct Place {
     r: f32,
     sx: f32,
     sy: f32,
+    turn: Transform,
 }
 
 const GROUND: f32 = 0.92;
@@ -185,13 +206,13 @@ impl Place {
         if close {
             pb.close();
         }
-        pb.finish()
+        head::turned(pb.finish(), self.turn)
     }
 
     fn oval(&self, x: f32, y: f32, rx: f32, ry: f32) -> Option<Path> {
         let (cx, cy) = self.at(x, y);
         let (rx, ry) = (rx * self.r * self.sx, ry * self.r * self.sy);
-        PathBuilder::from_oval(Rect::from_xywh(cx - rx, cy - ry, rx * 2.0, ry * 2.0)?)
+        head::turned(PathBuilder::from_oval(Rect::from_xywh(cx - rx, cy - ry, rx * 2.0, ry * 2.0)?), self.turn)
     }
 }
 
@@ -220,8 +241,9 @@ fn around(at: impl Fn(f32) -> (f32, f32)) -> Vec<(f32, f32)> {
     (0..N).map(|i| at(i as f32 / N as f32 * TAU)).collect()
 }
 
-/// The bubble over a panel critter's head, top center at (`x`, `y`).
-pub fn draw_say(p: &mut Painter, x: f32, y: f32, s: &Session, now: u64, t: f32) {
+/// The bubble over a critter's head, top center at (`x`, `y`), `size` times as large as in the panel
+/// and in `ink`, but for hearts.
+pub fn draw_say(p: &mut Painter, (x, y): (f32, f32), size: f32, ink: Rgba, s: &Session, now: u64, t: f32) {
     if secs(s.started, now) < EGG_SECS {
         return;
     }
@@ -231,19 +253,28 @@ pub fn draw_say(p: &mut Painter, x: f32, y: f32, s: &Session, now: u64, t: f32) 
             for k in 0..2 {
                 let u = (t * 0.35 + k as f32 * 0.5 + phase(&s.id)).fract();
                 let a = (u * PI).sin() * 0.8;
-                p.text("z", x + 6.0 + u * 5.0, y + 10.0 - u * 9.0, 7.0 + u * 3.0, true, pal.subtle.a(a));
+                let (zx, zy) = (x + (6.0 + u * 5.0) * size, y + (10.0 - u * 9.0) * size);
+                p.text("z", zx, zy, (7.0 + u * 3.0) * size, true, ink.a(a));
             }
         }
         Some(Say::Heart) => {
             let u = (secs(s.since, now) - LATE).clamp(0.0, 4.0) / 4.0;
-            let pl = Place { cx: x + 10.0, cy: y + 8.0 - u * 7.0, r: 3.6, sx: 1.0, sy: 1.0 };
+            let pl = Place {
+                cx: x + 10.0 * size,
+                cy: y + (8.0 - u * 7.0) * size,
+                r: 3.6 * size,
+                sx: 1.0,
+                sy: 1.0,
+                turn: Transform::identity(),
+            };
             fill(p, pl.poly(&heart(), true), pal.error.a((u * PI).sin()));
         }
         Some(Say::Burp) => {
             let u = (secs(s.pet.burped, now) - LATE).clamp(0.0, 1.2) / 1.2;
             for k in 0..3 {
                 let k = k as f32;
-                p.ring(x + 8.0 + k * 4.0, y + 10.0 - u * (6.0 + k * 3.0), 1.2 + k * 0.6, 0.9, pal.subtle.a(1.0 - u));
+                let (bx, by) = (x + (8.0 + k * 4.0) * size, y + (10.0 - u * (6.0 + k * 3.0)) * size);
+                p.ring(bx, by, (1.2 + k * 0.6) * size, 0.9 * size, ink.a(1.0 - u));
             }
         }
         None => {}

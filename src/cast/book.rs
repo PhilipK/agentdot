@@ -1,6 +1,6 @@
 //! What outlives a session: its mood for when it is resumed, and which animal each repository is.
 
-use super::{Animal, Pet, seed};
+use super::{Animal, Garden, Pet, seed};
 use crate::repo::Repo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -43,6 +43,7 @@ impl From<SavedHome> for Home {
 pub struct Book {
     sessions: BTreeMap<String, Kept>,
     repos: BTreeMap<String, Home>,
+    pub garden: Garden,
 }
 
 /// Critters and repositories kept; the longest untouched ones go first.
