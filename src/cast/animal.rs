@@ -124,6 +124,7 @@ impl Animal {
     pub fn banned(self) -> &'static [Accessory] {
         match self {
             Frog => &[Accessory::Bow],
+            Fox => &[Accessory::Scarf],
             _ => &[],
         }
     }

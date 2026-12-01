@@ -88,5 +88,6 @@ mod tests {
         let n = Accessory::ALL.len() as u64;
         assert!((0..n).all(|seed| Accessory::pick(&[], seed, &[Accessory::Bow]) != Accessory::Bow));
         assert!(crate::cast::Animal::Frog.banned().contains(&Accessory::Bow));
+        assert!(crate::cast::Animal::Fox.banned().contains(&Accessory::Scarf));
     }
 }
