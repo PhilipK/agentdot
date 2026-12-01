@@ -90,18 +90,30 @@ fn uninstall_copilot() {
 }
 
 fn settings_path() -> PathBuf {
-    crate::config::home().join(".claude").join("settings.json")
+    settings_in(std::env::var_os("CLAUDE_CONFIG_DIR"), &crate::config::home())
+}
+
+/// `env` is `$CLAUDE_CONFIG_DIR`.
+fn settings_in(env: Option<std::ffi::OsString>, home: &Path) -> PathBuf {
+    env.filter(|v| !v.is_empty()).map_or_else(|| home.join(".claude"), PathBuf::from).join("settings.json")
 }
 
 /// An `agentimals <sub>` command line. Claude Code on Windows runs hooks through Git Bash, which eats
-/// backslashes, so use forward slashes there; quote paths with spaces.
+/// backslashes, so use forward slashes there; quote paths the shell would read something into.
 fn command(exe: &Path, sub: &str) -> String {
     let mut path = exe.to_string_lossy().into_owned();
     if cfg!(windows) {
         path = path.trim_start_matches(r"\\?\").replace('\\', "/");
     }
-    if path.contains(' ') {
-        path = format!("\"{path}\"");
+    if !path.chars().all(|c| c.is_alphanumeric() || "/:._-+@%,=".contains(c)) {
+        let mut quoted = String::new();
+        for c in path.chars() {
+            if matches!(c, '"' | '$' | '`' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        path = format!("\"{quoted}\"");
     }
     format!("{path} {sub}")
 }
@@ -114,7 +126,7 @@ fn runs_us(v: &Value, sub: &str) -> bool {
         return true;
     }
     let Some(exe) = line.strip_suffix(sub).and_then(|l| l.strip_suffix(' ')) else { return false };
-    // As `command` writes it: quoted when the path has spaces.
+    // As `command` writes it: quoted unless the path is plain.
     let exe = match exe.strip_prefix('"').and_then(|e| e.strip_suffix('"')) {
         Some(quoted) if !quoted.contains('"') => quoted,
         None if !exe.contains(char::is_whitespace) => exe,
@@ -215,11 +227,7 @@ fn uninstall_claude(path: &Path) -> Result<(), String> {
 /// has the settings as they were before agentimals.
 fn write_settings(path: &Path, v: &Value) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
-    // Settings may be a link into someone's dotfiles, which stays one.
-    let target = match std::fs::canonicalize(path) {
-        Ok(real) => real,
-        Err(_) => std::fs::read_link(path).map_or(path.to_path_buf(), |to| path.with_file_name(to)),
-    };
+    let target = crate::private::behind_links(path);
     create_parent(&target).map_err(|e| format!("{}: {e}", path.display()))?;
     let old = std::fs::metadata(&target).ok();
     let backup = path.with_extension("json.agentimals-backup");
@@ -297,6 +305,11 @@ mod autostart {
         crate::config::home().join(".config/systemd/user").join(unit)
     }
 
+    /// The program as a word of a unit file, which takes no path with quotes or backslashes in it.
+    pub fn exec_word(exe: &Path) -> String {
+        format!("\"{}\"", exe.display().to_string().replace('%', "%%"))
+    }
+
     pub fn install(exe: &Path) -> Result<(), String> {
         let unit = format!(
             "[Unit]
@@ -312,7 +325,7 @@ RestartSec=2
 [Install]
 WantedBy=graphical-session.target
 ",
-            exe.display()
+            exec_word(exe)
         );
         let path = unit_path("agentimals.service");
         create_parent(&path)?;
@@ -532,6 +545,36 @@ mod tests {
         assert!(!ours("\"/src/my agentimals/guard\" hook"));
         assert!(!ours("/bin/not-agentimals hook"));
         assert!(!ours("/bin/agentimals hook && /bin/agentimals hook"));
+    }
+
+    #[test]
+    fn settings_are_where_claude_code_keeps_them() {
+        let at = |env: Option<&str>| super::settings_in(env.map(Into::into), std::path::Path::new("/home/me"));
+        assert_eq!(at(Some("/etc/claude")), PathBuf::from("/etc/claude/settings.json"));
+        assert_eq!(at(Some("")), PathBuf::from("/home/me/.claude/settings.json"));
+        assert_eq!(at(None), at(Some("")));
+    }
+
+    #[test]
+    fn commands_run_from_any_path() {
+        let dir = std::env::temp_dir().join(format!("agentimals-quote-{}", std::process::id()));
+        for name in ["plain", "a b", "it's", "$HOME", "q\"q", "`id`", "a\\b", "x;y&z(1)", "ü"] {
+            let exe = dir.join(name).join("agentimals");
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, "#!/bin/sh\necho \"ran $1\"\n").unwrap();
+            std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("sh").arg("-c").arg(super::command(&exe, "hook")).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "ran hook\n", "{name}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn units_start_from_any_path() {
+        let word = |p: &str| super::autostart::exec_word(std::path::Path::new(p));
+        assert_eq!(word("/home/me/.local/bin/agentimals"), "\"/home/me/.local/bin/agentimals\"");
+        assert_eq!(word("/a b/100%/agentimals"), "\"/a b/100%%/agentimals\"");
     }
 
     #[test]

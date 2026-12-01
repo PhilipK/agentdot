@@ -47,6 +47,10 @@ pub struct State {
 impl State {
     /// Apply an event. Returns an alert when a session newly needs the user.
     pub fn apply(&mut self, mut event: Event) -> Option<Alert> {
+        // Late word from a subagent whose session is over.
+        if self.children.get(&event.session).is_some_and(|parent| !self.sessions.contains_key(parent)) {
+            return None;
+        }
         if let Some(start) = self.adopt(&mut event) {
             self.apply(start);
         }
@@ -124,6 +128,12 @@ impl State {
         };
         let starts = matches!(event.what, What::SubagentStarted { .. });
         (new && !starts).then(|| Event { what: What::SubagentStarted { kind: String::new() }, ..event.clone() })
+    }
+
+    /// The session that an event of `id` is shown as: its own, or that of the Copilot CLI session
+    /// it is a subagent of.
+    pub fn shown_as<'a>(&'a self, id: &'a str) -> &'a str {
+        self.children.get(id).map_or(id, String::as_str)
     }
 
     /// Make sure the session an event is about is known, and note what every event says about it.
@@ -386,6 +396,12 @@ impl Session {
         }
     }
 
+    /// Something from `at` is from before the session got to where it is: hooks run side by side,
+    /// and one may overtake another.
+    fn is_late(&self, at: u64) -> bool {
+        self.status != Status::Working && at < self.since
+    }
+
     /// A request of this session went through. Only Claude's say anything about its limits.
     fn clear_limit(&self, limits: &mut Limits, now: u64) {
         if self.origin.agent == Agent::Claude {
@@ -403,7 +419,7 @@ impl Session {
         if subagent.is_none() {
             self.clear_limit(limits, now);
         }
-        if self.still_asked(subagent) {
+        if self.is_late(now) || self.still_asked(subagent) {
             return;
         }
         if subagent.is_none() {
@@ -422,7 +438,8 @@ impl Session {
                     self.upsert_task(result.task_id.as_deref(), subject.map(String::as_str), active_form.as_deref());
                 }
                 Action::ChangeTask(change) => self.change_task(change),
-                Action::SetTasks(tasks) => self.tasks = tasks.clone(),
+                // A subagent has a list of its own.
+                Action::SetTasks(tasks) if subagent.is_none() => self.tasks = tasks.clone(),
                 _ => {}
             }
             self.track_writes(&tool.action, cwd);
@@ -434,7 +451,7 @@ impl Session {
         if let Action::Spawn { description, .. } = &tool.action {
             self.spawned(tool.use_id.as_deref(), result.subagent.as_deref(), description.as_deref());
         }
-        if self.status != Status::Working && !self.still_asked(subagent) {
+        if self.status != Status::Working && !self.is_late(now) && !self.still_asked(subagent) {
             // A permission prompt was answered.
             self.think(now);
         }

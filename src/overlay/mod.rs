@@ -206,7 +206,7 @@ impl Core {
         // Critters first: the alert is in the session's voice.
         self.adopt(false);
         if let Some(alert) = alert {
-            self.on_alert(alert, id.as_deref());
+            self.on_alert(alert, id.as_deref().map(|id| self.state.shown_as(id)));
         }
         self.changed();
         msgs

@@ -8,7 +8,7 @@ mod pet;
 
 pub use accessory::Accessory;
 pub use animal::Animal;
-pub use book::{Book, Home, Kept, Pins};
+pub use book::{Book, Home, Kept, Pins, pinned};
 pub use pet::{Moment, Mood, Pet};
 
 use serde::{Deserialize, Serialize};

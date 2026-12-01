@@ -29,7 +29,7 @@ impl Core {
             // Where it started counts, not where it went since.
             let dir = sess.critter.as_ref().map_or(&sess.cwd, |c| &c.repo);
             let repo = Repo::of(std::path::Path::new(dir));
-            let picked = self.cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name)).map(|(_, &a)| a);
+            let picked = cast::pinned(&self.cfg.repo_critters, &repo).map(|(_, a)| a);
             let running: Vec<Animal> = others.iter().map(|o| o.animal).collect();
             let animal =
                 picked.unwrap_or_else(|| book.animal_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));

@@ -90,6 +90,9 @@ fn pick_runtime_dir(env: Option<PathBuf>, run_user: PathBuf, home: &std::path::P
     }
 }
 
+/// Longest hook payload read.
+const PAYLOAD_MAX: u64 = 128 * 1024 * 1024;
+
 /// Longest list kept of a hook payload, and of one's task list, which is counted.
 const LIST_MAX: usize = 8;
 const TODOS_MAX: usize = 200;
@@ -186,9 +189,7 @@ pub fn allow_foreground() {
 /// `agentimals hook`: forward the hook JSON on stdin to the daemon. Never fails loudly:
 /// a missing daemon must not disturb the agent.
 pub fn run_hook() {
-    let mut input = String::new();
-    let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_string(&mut input);
-    let Ok(mut payload) = serde_json::from_str::<Value>(&input) else { return };
+    let Some(mut payload) = read_payload(std::io::stdin()) else { return };
     trim(&mut payload, 0);
     let origin = origin();
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
@@ -200,6 +201,13 @@ pub fn run_hook() {
     if takes_messages && let Some(out) = read_messages(conn).and_then(|msgs| stop_reply(&msgs)) {
         println!("{out}");
     }
+}
+
+/// A hook payload. What tools return can be large, such as a PDF Claude reads.
+fn read_payload(from: impl Read) -> Option<Value> {
+    let mut input = String::new();
+    let _ = from.take(PAYLOAD_MAX).read_to_string(&mut input);
+    serde_json::from_str(&input).ok()
 }
 
 /// Whether a hook event is the end of a session's own turn, not of a subagent's.
@@ -765,6 +773,13 @@ mod tests {
             trim(&mut v, 0);
             assert_eq!(v, json!({}));
         }
+    }
+
+    #[test]
+    fn tool_output_may_be_large() {
+        // A PDF, as Read returns it.
+        let p = json!({"hook_event_name": "PostToolUse", "tool_response": {"base64": "x".repeat(40 * 1024 * 1024)}});
+        assert!(super::read_payload(p.to_string().as_bytes()).is_some());
     }
 
     #[test]

@@ -932,3 +932,64 @@ fn compacting_does_not_lift_the_limit() {
     let s1 = &st.sessions["s1"];
     assert_eq!((s1.status, s1.limited), (Status::Error, true));
 }
+
+/// Apply a Copilot CLI event of `session`, all in one process.
+fn copilot_ev(st: &mut State, session: &str, event: &str, ts: u64) -> Option<Alert> {
+    let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
+    let payload = json!({"hook_event_name": event, "session_id": session, "cwd": "/x", "prompt": "go"});
+    st.apply(parse(&HookMsg { origin, payload, ts, takes_messages: false })?)
+}
+
+#[test]
+fn a_late_child_does_not_bring_its_parent_back() {
+    let mut st = State::default();
+    copilot_ev(&mut st, "s1", "UserPromptSubmit", 1);
+    copilot_ev(&mut st, "sub", "SessionStart", 2);
+    copilot_ev(&mut st, "s1", "SessionEnd", 3);
+    copilot_ev(&mut st, "sub", "Stop", 4);
+    copilot_ev(&mut st, "sub", "SessionEnd", 5);
+    assert!(st.sessions.is_empty(), "{:?}", st.sessions.keys());
+}
+
+#[test]
+fn a_childs_events_are_shown_as_its_parents() {
+    let mut st = State::default();
+    copilot_ev(&mut st, "s1", "UserPromptSubmit", 1);
+    copilot_ev(&mut st, "sub", "SessionStart", 2);
+    assert_eq!((st.shown_as("sub"), st.shown_as("s1"), st.shown_as("other")), ("s1", "s1", "other"));
+}
+
+#[test]
+fn a_subagents_todo_list_is_its_own() {
+    let mut st = State::default();
+    let todos = |names: &[&str]| json!({"todos": names.iter().map(|n| json!({"content": n, "status": "pending"})).collect::<Vec<_>>()});
+    ev(&mut st, "PostToolUse", post("TodoWrite", todos(&["a", "b"]), json!({})), 1);
+    let mut theirs = post("TodoWrite", todos(&["z"]), json!({}));
+    theirs["agent_id"] = "x".into();
+    ev(&mut st, "PostToolUse", theirs, 2);
+    assert_eq!(st.sessions["s1"].task_progress(), Some((0, 2)));
+}
+
+#[test]
+fn a_title_from_a_hook_outlives_the_first_look_at_the_transcript() {
+    let path = transcript("hook-title.jsonl", &[json!({"type": "ai-title", "aiTitle": "Generated"})]);
+    let mut st = State::default();
+    ev(&mut st, "SessionStart", json!({"source": "startup", "session_title": "Mine", "transcript_path": path}), 1);
+    st.check_titles();
+    assert_eq!(st.sessions["s1"].title.as_deref(), Some("Mine"));
+}
+
+#[test]
+fn events_that_arrive_late_change_no_status() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "Stop", json!({}), 5);
+    ev(&mut st, "PreToolUse", json!({"tool_name": "Bash"}), 3);
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 4);
+    assert_eq!(st.sessions["s1"].status, Status::Done);
+    ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash"}), 8);
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Read"}), 7);
+    assert_eq!(st.sessions["s1"].status, Status::NeedsInput);
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 9);
+    assert_eq!(st.sessions["s1"].status, Status::Working);
+}

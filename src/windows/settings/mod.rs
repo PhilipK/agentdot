@@ -8,7 +8,7 @@ mod window;
 pub use window::run;
 
 use crate::art;
-use crate::cast::{Animal, Book};
+use crate::cast::{self, Animal, Book};
 use crate::autohide;
 use crate::config::{self, Art, Config, Corner, Large, Layout};
 use crate::ipc::{self, Request};
@@ -376,23 +376,20 @@ pub struct Home {
 }
 
 /// The most recent repositories with the animals the config or the book gives them.
-fn homes(cfg: &Config) -> Vec<Home> {
-    let book = Book::load();
-    let mut out: Vec<Home> = Vec::new();
-    for (key, animal) in book.repos() {
-        let path = std::path::Path::new(key);
-        // Deleted ones and scratch folders of old are not worth a place.
-        if out.len() >= REPOS_MAX || !path.is_dir() {
-            continue;
-        }
-        let repo = Repo::of(path);
-        let pinned = cfg.repo_critters.iter().find(|(name, _)| repo.is_called(name));
-        let name = path.file_name().map_or(key.to_string(), |n| n.to_string_lossy().into_owned());
-        let twin = out.iter().any(|h| h.name == name);
-        let pin = pinned.map_or(if twin { key.to_string() } else { name.clone() }, |(name, _)| name.clone());
-        out.push(Home { name, pin, animal: pinned.map_or(animal, |(_, &p)| p) });
-    }
-    out
+fn homes(cfg: &Config, repos: &[(&str, Animal)]) -> Vec<Home> {
+    // Deleted ones and scratch folders of old are not worth a place.
+    let there = repos.iter().filter(|(key, _)| std::path::Path::new(key).is_dir());
+    let known: Vec<(&str, Animal, Repo)> = there.map(|&(key, a)| (key, a, Repo::of(std::path::Path::new(key)))).collect();
+    let home = |(key, animal, repo): &(&str, Animal, Repo)| {
+        let name = std::path::Path::new(key).file_name().map_or(key.to_string(), |n| n.to_string_lossy().into_owned());
+        let pinned = cast::pinned(&cfg.repo_critters, repo);
+        // A name that others go by too would give them the animal as well.
+        let pin = pinned.map_or(&name, |(called, _)| called);
+        let shared = known.iter().any(|(_, _, other)| other.key != repo.key && other.is_called(pin));
+        let pin = if shared { key.to_string() } else { pin.clone() };
+        Home { name, pin, animal: pinned.map_or(*animal, |(_, a)| a) }
+    };
+    known.iter().take(REPOS_MAX).map(home).collect()
 }
 
 impl Model {
@@ -404,7 +401,7 @@ impl Model {
         Model {
             auto_hide: autohide::load(&crate::store::autohide_path()).unwrap_or(cfg.auto_hide),
             muted: sound::load_muted(&crate::store::mute_path()),
-            repos: homes(&cfg),
+            repos: homes(&cfg, &Book::load().repos()),
             picked: None,
             cfg,
             error,
@@ -861,6 +858,23 @@ mod tests {
         assert_eq!(m.picked, None);
         // The card does not run into the footer.
         assert!(guide_top() + GUIDE_H < h - FOOT_H);
+    }
+
+    #[test]
+    fn giving_an_animal_to_one_repository_leaves_its_namesake() {
+        let t = std::env::temp_dir().join(format!("agentimals-twins-{}", std::process::id()));
+        let dirs = ["a/web", "b/web", "a/api"].map(|d| t.join(d));
+        dirs.iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+        let dirs = dirs.map(|d| std::fs::canonicalize(d).unwrap().to_string_lossy().into_owned());
+        let repos: Vec<(&str, Animal)> = dirs.iter().map(|d| (d.as_str(), Animal::Fox)).collect();
+        let pins = |cfg: &Config| homes(cfg, &repos).into_iter().map(|h| h.pin).collect::<Vec<_>>();
+        let mut cfg = Config::default();
+        assert_eq!(pins(&cfg), [dirs[0].as_str(), dirs[1].as_str(), "api"]);
+        // Also when the config calls both by one name already.
+        cfg.repo_critters.insert("web".into(), Animal::Owl);
+        cfg.repo_critters.insert("API".into(), Animal::Pig);
+        assert_eq!(pins(&cfg), [dirs[0].as_str(), dirs[1].as_str(), "API"]);
+        let _ = std::fs::remove_dir_all(t);
     }
 
     #[test]

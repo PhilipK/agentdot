@@ -266,6 +266,12 @@ mod tmux {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn quick_jumps_do_not_share_a_script() {
+        assert_ne!(super::imp::script_name(), super::imp::script_name());
+    }
+
     #[test]
     fn iterm_uuid_from_env() {
         assert_eq!(super::iterm_uuid("w0t1p0:9C0D-AB"), Some("9C0D-AB"));
@@ -278,6 +284,13 @@ mod tests {
 mod imp {
     use crate::session::Origin;
     use std::process::{Command, Stdio};
+
+    /// What to call the next script: jumps in quick succession each have their own.
+    pub fn script_name() -> String {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        format!("agentimals-focus-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 
     pub fn activate(origin: &Origin) -> Result<(), String> {
         let pids = &origin.ancestors;
@@ -301,10 +314,17 @@ if (best) {{
 }}
 "#
         );
-        let name = format!("agentimals-focus-{}", std::process::id());
+        let name = script_name();
         // KWin runs what is in there, so it must not be where others can write.
         let path = crate::ipc::runtime_dir().join(format!("{name}.js"));
         crate::private::replace(&path, script.as_bytes()).map_err(|e| e.to_string())?;
+        let done = run(&path.to_string_lossy(), &name);
+        let _ = std::fs::remove_file(&path);
+        done
+    }
+
+    /// Have KWin run the script at `path` as `name`.
+    fn run(path: &str, name: &str) -> Result<(), String> {
         let qdbus = |args: &[&str]| {
             Command::new("qdbus6")
                 .args(["org.kde.KWin"])
@@ -314,16 +334,15 @@ if (best) {{
                 .map_err(|e| e.to_string())
         };
         // A stale script under the same name would block loading.
-        let _ = qdbus(&["/Scripting", "org.kde.kwin.Scripting.unloadScript", &name]);
-        let out = qdbus(&["/Scripting", "org.kde.kwin.Scripting.loadScript", path.to_str().unwrap(), &name])?;
+        let _ = qdbus(&["/Scripting", "org.kde.kwin.Scripting.unloadScript", name]);
+        let out = qdbus(&["/Scripting", "org.kde.kwin.Scripting.loadScript", path, name])?;
         let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if id.is_empty() || id.starts_with('-') {
             return Err(format!("loadScript returned {id:?}"));
         }
         qdbus(&[&format!("/Scripting/Script{id}"), "org.kde.kwin.Script.run"])?;
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let _ = qdbus(&["/Scripting", "org.kde.kwin.Scripting.unloadScript", &name]);
-        let _ = std::fs::remove_file(&path);
+        let _ = qdbus(&["/Scripting", "org.kde.kwin.Scripting.unloadScript", name]);
         Ok(())
     }
 }

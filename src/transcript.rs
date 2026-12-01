@@ -78,7 +78,10 @@ impl Titles {
     pub fn read(&mut self, path: &str) -> Option<()> {
         let len = std::fs::metadata(path).ok()?.len();
         if self.path != path || len < self.pos {
-            *self = Titles { path: path.to_string(), pos: len.saturating_sub(TITLE_BACKLOG), ..Titles::default() };
+            // A hook may have told before there was a transcript to read.
+            let custom = self.custom.take().filter(|_| self.path.is_empty());
+            let pos = len.saturating_sub(TITLE_BACKLOG);
+            *self = Titles { path: path.to_string(), pos, custom, ..Titles::default() };
         }
         if len == self.pos {
             return None;

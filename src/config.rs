@@ -277,12 +277,13 @@ pub fn home() -> PathBuf {
 
 /// `$XDG_CONFIG_HOME/agentimals/config.json` (default `~/.config`), `%APPDATA%\agentimals\config.json` on Windows.
 pub fn path() -> PathBuf {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
-    };
-    base.unwrap_or_else(|| home().join(".config")).join("agentimals").join("config.json")
+    let base = std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" });
+    path_in(base.map(PathBuf::from), &home())
+}
+
+fn path_in(base: Option<PathBuf>, home: &Path) -> PathBuf {
+    // Set to nothing means unset, and the working directory is no place for a config.
+    base.filter(|b| b.is_absolute()).unwrap_or_else(|| home.join(".config")).join("agentimals").join("config.json")
 }
 
 /// When config.json was last written.
@@ -340,6 +341,7 @@ fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
     } else {
         obj.insert(key.to_string(), value);
     }
+    let path = crate::private::behind_links(path);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -380,6 +382,31 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v, serde_json::json!({"margin": 3, "repo_critters": {"web": "star", "api": "crab"}}));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_config_is_never_below_the_working_directory() {
+        let home = std::env::temp_dir();
+        for base in [None, Some(""), Some("relative")] {
+            let path = path_in(base.map(PathBuf::from), &home);
+            assert_eq!(path, home.join(".config/agentimals/config.json"), "{base:?}");
+        }
+        assert_eq!(path_in(Some(home.join("x")), &home), home.join("x/agentimals/config.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_a_link() {
+        let dir = std::env::temp_dir().join(format!("agentimals-cfg-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, path) = (dir.join("dotfiles.json"), dir.join("config.json"));
+        std::fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink("dotfiles.json", &path).unwrap();
+        set_in(&path, "margin", Value::from(3)).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\n  \"margin\": 3\n}\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

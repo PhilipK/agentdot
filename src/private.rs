@@ -1,7 +1,15 @@
 //! Files and folders only their owner can read or write.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The file to replace for `path`, which may be a link into someone's dotfiles and stays one.
+pub fn behind_links(path: &Path) -> PathBuf {
+    match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(_) => std::fs::read_link(path).map_or(path.to_path_buf(), |to| path.with_file_name(to)),
+    }
+}
 
 /// Write a new file only this user can read. Fails when `path` exists, even as a link, so nobody
 /// can have put something there for us to write into.

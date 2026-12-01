@@ -52,6 +52,12 @@ const REPOS_MAX: usize = 500;
 /// Animals picked in the config, by what their repository is called.
 pub type Pins = BTreeMap<String, Animal>;
 
+/// The pin a repository goes by, and its animal. Its path is its alone, names may be shared.
+pub fn pinned<'a>(pins: &'a Pins, repo: &Repo) -> Option<(&'a String, Animal)> {
+    let named = || pins.iter().find(|(name, _)| repo.is_called(name));
+    pins.get_key_value(&repo.key).or_else(named).map(|(name, &a)| (name, a))
+}
+
 impl Book {
     pub fn path() -> PathBuf {
         crate::config::path().with_file_name("critters.json")
@@ -175,6 +181,13 @@ mod tests {
             (1..n).map(|i| b.animal_for(&format!("/src/{i}"), &pins, &[], 2)).collect();
         assert_eq!(got.len(), n - 1);
         assert!(!got.contains(&pin) && got.contains(&own));
+    }
+
+    #[test]
+    fn a_full_path_says_more_than_a_name() {
+        let repo = Repo { key: "/src/.files".into(), names: vec![".files".into()] };
+        let pins = Pins::from([(".files".to_string(), Animal::Owl), ("/src/.files".to_string(), Animal::Crab)]);
+        assert_eq!(pinned(&pins, &repo), Some((&"/src/.files".to_string(), Animal::Crab)));
     }
 
     #[test]

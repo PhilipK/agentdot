@@ -277,15 +277,43 @@ impl ttf_parser::OutlineBuilder for Outline {
 /// (path, index in a font collection)
 type FontFile = (&'static str, u32);
 
-fn load_font(candidates: &[FontFile]) -> Face {
+fn load_font(candidates: &[FontFile], bold: bool) -> Face {
+    find_font(candidates, || system_font(bold)).unwrap_or_else(|| panic!("agentimals: no usable font found in {candidates:?}"))
+}
+
+/// The font fontconfig has for plain text.
+#[cfg(target_os = "linux")]
+fn system_font(bold: bool) -> Option<(String, u32)> {
+    let pattern = if bold { "sans:bold" } else { "sans" };
+    let out = std::process::Command::new("fc-match").args(["-f", "%{file}\n%{index}\n", pattern]).output().ok()?;
+    parse_match(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_font(_bold: bool) -> Option<(String, u32)> {
+    None
+}
+
+/// The first of `candidates` there is, else the `system`'s.
+fn find_font(candidates: &[FontFile], system: impl FnOnce() -> Option<(String, u32)>) -> Option<Face> {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
     for &(path, index) in candidates {
         let path = path.replace("%WINDIR%", &windir);
         if let Some(face) = std::fs::read(&path).ok().and_then(|bytes| Face::new(bytes, index)) {
-            return face;
+            return Some(face);
         }
     }
-    panic!("agentimals: no usable font found in {candidates:?}");
+    let (path, index) = system()?;
+    Face::new(std::fs::read(path).ok()?, index)
+}
+
+/// `fc-match` output: the file, and its index in a collection with the named instance above it.
+#[cfg(any(target_os = "linux", test))]
+fn parse_match(out: &str) -> Option<(String, u32)> {
+    let mut lines = out.lines();
+    let path = lines.next().filter(|p| !p.is_empty())?;
+    let index: u32 = lines.next().and_then(|i| i.parse().ok()).unwrap_or(0);
+    Some((path.to_string(), index & 0xffff))
 }
 
 #[cfg(target_os = "linux")]
@@ -330,7 +358,7 @@ const BOLD: &[FontFile] = &[
 
 impl Fonts {
     pub fn load() -> Fonts {
-        Fonts { regular: load_font(REGULAR), bold: load_font(BOLD), cache: HashMap::new() }
+        Fonts { regular: load_font(REGULAR, false), bold: load_font(BOLD, true), cache: HashMap::new() }
     }
 
     fn font(&self, bold: bool) -> &Face {
@@ -676,6 +704,16 @@ mod tests {
         assert_ne!(glyph('a'), 0);
         // Not in the font at all.
         assert_eq!(glyph('á'), 0);
+    }
+
+    #[test]
+    fn fonts_elsewhere_are_found() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testdata/mac-roman.ttf");
+        let face = |system: Option<(String, u32)>| find_font(&[("/nowhere/at-all.ttf", 0)], || system);
+        assert!(face(Some((file.to_string(), 0))).is_some());
+        assert!(face(None).is_none() && face(Some(("/nowhere/either.ttf".into(), 0))).is_none());
+        assert_eq!(parse_match("/f/Noto Sans[wght].ttf\n262146\n"), Some(("/f/Noto Sans[wght].ttf".into(), 2)));
+        assert_eq!(parse_match("\n"), None);
     }
 
     #[test]
