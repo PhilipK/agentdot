@@ -39,11 +39,17 @@ pub struct State {
     /// Critters of earlier sessions, to give a resumed one its own back.
     #[serde(skip)]
     pub book: Book,
+    /// Copilot CLI runs a subagent as a session of its own: those ids, by the session that spawned it.
+    #[serde(skip)]
+    pub children: BTreeMap<String, String>,
 }
 
 impl State {
     /// Apply an event. Returns an alert when a session newly needs the user.
-    pub fn apply(&mut self, event: Event) -> Option<Alert> {
+    pub fn apply(&mut self, mut event: Event) -> Option<Alert> {
+        if let Some(start) = self.adopt(&mut event) {
+            self.apply(start);
+        }
         if let What::Closed = event.what {
             self.sessions.remove(&event.session);
             return None;
@@ -76,6 +82,48 @@ impl State {
         Alert::of(sess.status).filter(|_| sess.status != before)
     }
 
+    /// Copilot CLI gives a subagent a session of its own in the same process, so its events would
+    /// bring a critter of its own that jumps to the same terminal. Make them events of a subagent
+    /// of the session mid turn in that process. Returns the start to apply first for a newly
+    /// adopted one that did not open with one.
+    fn adopt(&mut self, event: &mut Event) -> Option<Event> {
+        let (parent, new) = match self.children.get(&event.session) {
+            Some(parent) => (parent.clone(), false),
+            None => {
+                let pid = event.origin.agent_pid.filter(|_| event.origin.agent == Agent::Copilot)?;
+                if self.sessions.contains_key(&event.session) {
+                    return None;
+                }
+                let parent = self
+                    .sessions
+                    .values()
+                    .filter(|s| s.origin.agent == Agent::Copilot && s.origin.agent_pid == Some(pid))
+                    .filter(|s| matches!(s.status, Status::Working | Status::NeedsInput))
+                    .max_by_key(|s| s.last_event)?
+                    .id
+                    .clone();
+                self.children.insert(event.session.clone(), parent.clone());
+                (parent, true)
+            }
+        };
+        let child = std::mem::replace(&mut event.session, parent);
+        event.subagent = Some(child.clone());
+        event.what = match std::mem::replace(&mut event.what, What::Other) {
+            What::Opened { .. } => What::SubagentStarted { kind: String::new() },
+            What::Finished { answer } => What::SubagentStopped { answer },
+            What::Failed { error, .. } => What::SubagentStopped { answer: Some(format!("Failed · {error}")) },
+            What::Closed => {
+                self.children.remove(&child);
+                What::SubagentStopped { answer: None }
+            }
+            // Its own prompt is the task the parent gave it, its own idle the end of it.
+            What::Prompted(_) | What::AtPrompt => What::Other,
+            what => what,
+        };
+        let starts = matches!(event.what, What::SubagentStarted { .. });
+        (new && !starts).then(|| Event { what: What::SubagentStarted { kind: String::new() }, ..event.clone() })
+    }
+
     /// Make sure the session an event is about is known, and note what every event says about it.
     fn greet(&mut self, event: &Event) {
         let now = event.at;
@@ -105,7 +153,7 @@ impl State {
         if let Some(path) = event.transcript.as_ref().filter(|_| main) {
             sess.transcript = Some(path.clone());
         }
-        if let Some(title) = &event.title {
+        if let Some(title) = event.title.as_ref().filter(|_| main) {
             sess.titles.custom = Some(title.clone());
             sess.title = Some(title.clone());
         }
@@ -136,6 +184,8 @@ impl State {
             Some(pid) => crate::proc::alive(pid),
             None => true,
         });
+        let sessions = &self.sessions;
+        self.children.retain(|_, parent| sessions.contains_key(parent));
         let pruned = self.prune_subagents(now_ms());
         before != self.sessions.len() || pruned
     }
