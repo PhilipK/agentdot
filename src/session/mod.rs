@@ -1,6 +1,7 @@
 //! Session model: turns events from coding agents into a status per session.
 
 pub mod event;
+mod hands;
 mod model;
 mod subagents;
 mod tasks;
@@ -8,7 +9,8 @@ mod tasks;
 mod tests;
 mod work;
 
-pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Session, Status};
+pub use hands::Hands;
+pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Session, Status, Stood};
 pub use subagents::{SUBAGENT_LINGER_MS, Spawn, Subagent};
 pub use tasks::{Task, TaskChange, TaskState};
 
@@ -72,6 +74,10 @@ impl State {
         let (finished, denied) = (matches!(event.what, What::Finished { .. }), matches!(event.what, What::Denied { .. }));
         let now = event.at;
         sess.take(event.what, event.subagent.as_deref(), event.cwd.as_deref(), &mut self.limits, now);
+        if sess.status != before {
+            sess.hands = Hands::default();
+        }
+        sess.hands.turn_to(sess.busy(), now);
         if quietly || (finished && in_subagent) {
             return None;
         }
@@ -269,6 +275,7 @@ impl State {
             }
             let Some(path) = &sess.transcript else { continue };
             if transcript::ends_interrupted(path) {
+                sess.was = Some(sess.stands());
                 sess.status = Status::Idle;
                 sess.activity = "Interrupted".into();
                 sess.since = now;

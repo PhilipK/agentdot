@@ -208,6 +208,28 @@ fn resumed_session_gets_its_critter_back() {
 }
 
 #[test]
+fn a_session_knows_how_it_stood_and_what_is_in_its_hands() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1_000);
+    ev(&mut st, "Stop", json!({}), 2_000);
+    st.sessions.get_mut("s1").unwrap().mark_seen();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "more"}), 3_000);
+    let s = &st.sessions["s1"];
+    assert_eq!(s.was, Some(Stood { status: Status::Done, seen: true, limited: false }));
+    assert_eq!(s.seen_at(3_000).0, Busy::Think);
+    let start = |st: &mut State, tool: &str, at| ev(st, "PreToolUse", json!({"tool_name": tool, "tool_input": {}}), at);
+    start(&mut st, "Bash", 4_000);
+    start(&mut st, "Read", 4_050);
+    let s = &st.sessions["s1"];
+    assert_eq!((s.busy(), s.seen_at(4_600)), (Busy::Read, (Busy::Run, 1.0)));
+    assert_eq!(s.seen_at(5_500), (Busy::Read, 1.0));
+    // A new turn starts with empty hands.
+    ev(&mut st, "Stop", json!({}), 6_000);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 6_100);
+    assert_eq!(st.sessions["s1"].seen_at(6_100).0, Busy::Think);
+}
+
+#[test]
 fn finished_turns_plant_flowers() {
     let mut st = State::default();
     let blooms = |st: &State| st.book.garden.flowers(9_000).iter().map(|f| f.bloom).collect::<Vec<_>>();

@@ -151,11 +151,7 @@ pub(super) fn draw(pen: &mut Pen, animal: Animal, what: Busy, lift: f32, pose: &
             paw(pen, animal, hand.0, hand.1);
             paw(pen, animal, -0.82, 0.04);
         }
-        Busy::Think => {
-            paw(pen, animal, 0.36, 0.0);
-            paw(pen, animal, -0.82, 0.04);
-        }
-        Busy::Compact | Busy::Quiet => {}
+        Busy::Think | Busy::Compact | Busy::Quiet => {}
     }
 }
 

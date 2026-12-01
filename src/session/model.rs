@@ -1,5 +1,6 @@
 //! What is known about one session.
 
+use super::hands::Hands;
 use super::subagents::{self, Spawn, Subagent};
 use super::tasks::Task;
 use crate::cast::{Animal, Critter, Pet, seed};
@@ -89,6 +90,14 @@ pub struct Origin {
     /// tmux's `TMUX_PANE` (`%3`), the pane the session runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmux_pane: Option<String>,
+}
+
+/// What a status shows as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stood {
+    pub status: Status,
+    pub seen: bool,
+    pub limited: bool,
 }
 
 /// How and when (millis) a session left the overlay.
@@ -220,6 +229,12 @@ pub struct Session {
     /// Set on the copy that plays its goodbye once it left the overlay.
     #[serde(skip)]
     pub left: Option<Exit>,
+    /// How it stood before `status` last changed, when known.
+    #[serde(skip)]
+    pub was: Option<Stood>,
+    /// What it is seen to be at, see `Session::seen_at`.
+    #[serde(skip)]
+    pub hands: Hands,
     /// Where `title` comes from, see `State::check_titles`.
     #[serde(skip)]
     pub titles: Titles,
@@ -258,6 +273,8 @@ impl Session {
             branch: None,
             shares: None,
             left: None,
+            was: None,
+            hands: Hands::default(),
             titles: Titles::default(),
         }
     }
@@ -290,6 +307,15 @@ impl Session {
         }
     }
 
+    /// What it is seen to be at while working, and how far up that is in its hands, 0 to 1.
+    pub fn seen_at(&self, now: u64) -> (Busy, f32) {
+        self.hands.seen(self.busy(), now)
+    }
+
+    pub fn stands(&self) -> Stood {
+        Stood { status: self.status, seen: self.seen, limited: self.limited }
+    }
+
     /// The main turn ended and only background agents are left working.
     pub fn awaiting_background(&self) -> bool {
         self.status == Status::Working && self.running_subagents() > 0 && self.busy == Busy::Wait
@@ -306,6 +332,7 @@ impl Session {
     /// Take on a status and what there is to say about it.
     pub(super) fn enter(&mut self, status: Status, activity: impl Into<String>, busy: Busy, now: u64) {
         if self.status != status {
+            self.was = Some(self.stands());
             self.since = now;
             self.seen = false;
         }
@@ -376,6 +403,7 @@ impl Session {
         match c.before {
             Some((status, activity, seen)) => {
                 if self.status != status {
+                    self.was = Some(self.stands());
                     self.since = now;
                 }
                 self.status = status;

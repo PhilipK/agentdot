@@ -122,8 +122,13 @@ pub fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     let &Figure { s, x, y, r, now, t, .. } = f;
     if scene.look.animals() && s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
         match scene.look {
-            Look::Burrow if scene.detail && prop::can_hold(s.busy()) => {}
-            Look::Burrow => burrow::tool(p, x, y, r, t, s.busy(), scene.detail),
+            Look::Burrow if scene.detail => {
+                let (what, _) = s.seen_at(now);
+                if !prop::can_hold(what) {
+                    burrow::tool(p, x, y, r, t, what, true);
+                }
+            }
+            Look::Burrow => burrow::tool(p, x, y, r, t, s.busy(), false),
             _ => tiles::tool(p, x, y, r, t, s),
         }
     }

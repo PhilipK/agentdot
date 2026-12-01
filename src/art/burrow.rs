@@ -9,7 +9,7 @@ use super::pose::{EGG_SECS, Eyes, LATE, Mouth, Pose, brings, flesh_out, leave_se
 use super::{Den, Figure, Light, Scene, over, prop, tiles};
 use crate::cast::{Accessory, Animal};
 use crate::render::{Fonts, Painter, Palette, Rgba};
-use crate::session::{Busy, Session, Status};
+use crate::session::{Busy, Session, Status, Stood};
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::{BlendMode, FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, SpreadMode, Transform};
@@ -53,19 +53,32 @@ const CEILING: f32 = 3.3;
 const HEAD: f32 = 8.0 / 9.0;
 pub(crate) const GROUND: f32 = 0.95;
 
-/// Where an animal of this session stands, and where it came from.
-fn lifts(s: &Session, fine: bool) -> (f32, f32) {
+/// How far up an animal stands.
+fn lift_of(s: Stood, fine: bool) -> f32 {
     let (rest, work) = if fine { (DOZE, HOLD) } else { (ASLEEP, PEEK) };
     match s.status {
-        Status::Idle => (SEEN, rest),
-        Status::Working if s.quiet_since.is_some() => (work, STUCK),
-        Status::Working => (rest, work),
-        Status::Done if s.seen => (work, SEEN),
-        Status::Done => (work, UP),
-        Status::NeedsInput => (work, OUT),
-        Status::Error if s.limited => (work, rest),
-        Status::Error => (work, if fine { HANG } else { PEEK }),
+        Status::Idle => rest,
+        Status::Working => work,
+        Status::Done if s.seen => SEEN,
+        Status::Done => UP,
+        Status::NeedsInput => OUT,
+        Status::Error if s.limited => rest,
+        Status::Error if fine => HANG,
+        Status::Error => PEEK,
     }
+}
+
+/// Where an animal of this session stands, and where it came from.
+fn lifts(s: &Session, fine: bool) -> (f32, f32) {
+    let before = |status| Stood { status, seen: true, limited: false };
+    // What it did last is not known after a restart: most likely this.
+    let was = s.was.unwrap_or(before(match s.status {
+        Status::Idle => Status::Done,
+        Status::Working => Status::Idle,
+        _ => Status::Working,
+    }));
+    let stuck = s.status == Status::Working && s.quiet_since.is_some();
+    (lift_of(was, fine), if stuck { STUCK } else { lift_of(s.stands(), fine) })
 }
 
 /// What of a session shows in how its animal is drawn.
@@ -89,8 +102,8 @@ struct Who {
     done: f32,
     /// Large enough for all of the following.
     fine: bool,
-    /// What it works with, in its paws.
-    held: Option<Busy>,
+    /// What it works with, in its paws, and how far up that is.
+    held: Option<(Busy, f32)>,
     light: Option<Light>,
     /// Waving goodbye.
     waving: bool,
@@ -190,7 +203,7 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
         flesh_out(&mut pose, s, now, t, true);
         pose.sun = scene.light.map_or(0.0, |l| ((l.x - cx) / 30.0).clamp(-1.0, 1.0));
         let works = s.status == Status::Working && age >= EGG_SECS + 1.0;
-        who.held = works.then(|| s.busy()).filter(|&b| prop::can_hold(b) || b == Busy::Think);
+        who.held = works.then(|| s.seen_at(now)).filter(|h| prop::can_hold(h.0));
         who.snail = s.quiet_since.map_or(0.0, |q| secs(q, now) / SNAIL_SECS);
     }
     let e = secs(s.since, now) - LATE;
@@ -329,8 +342,10 @@ fn stand(
             }
             let mut at = Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim, turn: Transform::identity() };
             head(&mut at, animal, pose, s.worn);
-            if let Some(what) = s.held {
-                let mut pen = Pen { p: &mut q, x: left, y: up, r, sx: 1.0, sy: 1.0, dim, turn: Transform::identity() };
+            if let Some((what, part)) = s.held {
+                // Up out of the hole with its head, and down into it.
+                let below = (1.0 - part * (2.0 - part)) * 0.9 + (HOLD - lift).max(0.0);
+                let mut pen = Pen { p: &mut q, x: left, y: up + below * r, r, sx: 1.0, sy: 1.0, dim, turn: Transform::identity() };
                 prop::draw(&mut pen, animal, what, lift, pose, pal.working.a(1.0), t);
             }
         }
@@ -355,11 +370,15 @@ fn stand(
     p.pix.draw_pixmap(x, y, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     let mut pen = Pen { p, x: gx, y: gy, r, sx: hole, sy: hole, dim, turn: Transform::identity() };
     let paw = if animal == Animal::Owl { Rgba::hex(0xf2a33a) } else { light };
+    // Not let go of the rim on the way up.
+    let low = if s.fine && !s.quiet { -0.2 } else { 0.2 };
     if here && s.fine && pose.eyes == Eyes::Shut {
         // Its chin on them.
         [-0.5, 0.5].into_iter().for_each(|x| pen.oval(x, 0.14, 0.3, 0.2, paw));
-    } else if here && !feet && (s.fine || s.cubs == 0) && s.held.is_none() && (0.2..1.4).contains(&lift) {
-        [-0.82, 0.82].into_iter().for_each(|x| pen.oval(x, 0.06, 0.3, 0.2, paw));
+    } else if here && !feet && (s.fine || s.cubs == 0) && s.held.is_none() && (low..1.4).contains(&lift) {
+        // Further out on one that is low, clear of its eyes.
+        let x = 0.82 + if s.fine { (0.3 - lift).clamp(0.0, 0.3) * 0.7 } else { 0.0 };
+        [-x, x].into_iter().for_each(|x| pen.oval(x, 0.06, 0.3, 0.2, paw));
     }
     pen.dim = 0.0;
     if let Some(c) = s.sign(&pal).filter(|_| here) {
@@ -790,6 +809,18 @@ pub(super) fn icon(p: &mut Painter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animals_move_from_where_they_stood() {
+        let mut s = Session { status: Status::Working, ..Session::new("s", "/src", 0) };
+        // Most likely asleep, when nobody knows.
+        assert_eq!(lifts(&s, true), (DOZE, HOLD));
+        assert_eq!(lifts(&s, false), (ASLEEP, PEEK));
+        s.was = Some(Stood { status: Status::Done, seen: true, limited: false });
+        assert_eq!(lifts(&s, true), (SEEN, HOLD));
+        s.was = Some(Stood { status: Status::NeedsInput, seen: false, limited: false });
+        assert_eq!(lifts(&s, false), (OUT, PEEK));
+    }
 
     #[test]
     fn the_sky_of_a_large_landscape_is_never_gray() {
