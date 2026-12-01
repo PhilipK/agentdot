@@ -70,16 +70,6 @@ impl Animal {
             Whale => (0.0, 0.56),
         }
     }
-
-    /// Where its scarf goes: its height, half its width, and how far out along it the tail hangs.
-    /// Scarves go over the nose, as what is below it is mostly underground; the fox's long snout
-    /// takes a wider one, tied off at the side so its tail does not hang from the mouth.
-    fn scarf(self) -> (f32, f32, f32) {
-        match self {
-            Fox => (0.54, 0.94, 0.85),
-            _ => (0.38, 0.68, 0.55),
-        }
-    }
 }
 
 /// An animal's colors; `ground` is what it is shown on in a tile.
@@ -388,8 +378,10 @@ pub(super) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
         }
     }
     eyes(pen, animal, pose, worn == Accessory::Eyepatch);
+    // Scarves go over the nose: what is below it is mostly underground.
+    let muffler = Place { cy: pen.y - 0.22 * pen.r, ..place };
     match worn {
-        Accessory::Scarf => wear::scarf(pen.p, &place, animal.scarf(), cloth),
+        Accessory::Scarf => wear::scarf(pen.p, &muffler, cloth),
         Accessory::Headband => wear::headband(pen.p, &place, 0.0, cloth),
         Accessory::Bow => wear::bow(pen.p, &place, cloth),
         Accessory::Glasses => {

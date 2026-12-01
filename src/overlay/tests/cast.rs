@@ -41,7 +41,9 @@ fn sessions_of_a_repo_share_an_animal() {
     core.adopt(true);
     assert_eq!(of(&core, "s0"), was);
     // The config wins, and dropping it again brings back the repository's own animal.
-    let other = Animal::ALL.into_iter().find(|&a| a != was.animal && a != of(&core, "s2").animal).unwrap();
+    // One that may wear anything, so that its sessions dress as before.
+    let free = |a: Animal| a != was.animal && a != of(&core, "s2").animal && a.banned().is_empty();
+    let other = Animal::ALL.into_iter().find(|&a| free(a)).unwrap();
     core.cfg.repo_critters.insert("App".into(), other);
     core.adopt(true);
     assert_eq!(["s0", "s1", "s3"].map(|id| of(&core, id).animal), [other; 3]);
