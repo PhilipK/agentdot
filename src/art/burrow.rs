@@ -330,7 +330,8 @@ fn stand(
                 pen.oval(0.62 * d + kick, -1.16, 0.36, 0.24, sole);
             }
         } else {
-            if lift > 0.6 {
+            // Large ones work right at that height, where it must not come and go.
+            if s.fine || lift > 0.6 {
                 pen.rounded(-0.82, -lift + 0.5, 1.64, 2.6, 0.6, main);
                 pen.oval(0.0, -lift + 1.35, 0.52, 0.6, light);
             }
@@ -809,6 +810,29 @@ pub(super) fn icon(p: &mut Painter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_part_of_a_large_animal_flickers_as_it_starts_working() {
+        let (mut fonts, pal) = (Fonts::load(), Palette::default());
+        let mut at = |animal, lift: f32| {
+            let s = Session { status: Status::Working, ..Session::new("s", "/src", 0) };
+            let who = Who { animal, fine: true, ..Who::of(&s) };
+            let mut pix = Pixmap::new(120, 120).unwrap();
+            let mut p = Painter { pix: &mut pix, scale: 2.0, fonts: &mut fonts, pal };
+            let pose = Pose { fine: true, ..Pose::still(Eyes::Open) };
+            stand(&mut p, 30.0, 45.0, 8.0, &who, lift, 1.0, &pose, true, 0.0);
+            pix
+        };
+        for animal in Animal::ALL {
+            // It swings around this height for a while when it starts working.
+            let (a, b) = (at(animal, HOLD - 0.001), at(animal, HOLD + 0.001));
+            let far = |a: &tiny_skia::PremultipliedColorU8, b: &tiny_skia::PremultipliedColorU8| {
+                a.red().abs_diff(b.red()).max(a.green().abs_diff(b.green())).max(a.blue().abs_diff(b.blue())) > 30
+            };
+            let n = a.pixels().iter().zip(b.pixels()).filter(|(a, b)| far(a, b)).count();
+            assert!(n < 12, "{animal:?}: {n}");
+        }
+    }
 
     #[test]
     fn animals_move_from_where_they_stood() {
