@@ -9,12 +9,12 @@ fn round() -> Vec<(f32, f32)> {
     around(|a| (a.sin() * 0.93, -a.cos() * 0.93))
 }
 
-pub(super) fn scarf(p: &mut Painter, pl: &Place, c: Rgba) {
-    // Height on the body, and half the body's width there.
-    let (y, w) = (0.6, 0.68);
+/// A scarf `w` wide on either side of the middle, whose ends are at height `y`, with its tail hanging
+/// from `tail` of the way out.
+pub(super) fn scarf(p: &mut Painter, pl: &Place, (y, w, tail): (f32, f32, f32), c: Rgba) {
     let band: Vec<(f32, f32)> = (-4..=4).map(|i| i as f32 / 4.0).map(|u| (u * w, y + 0.08 * (1.0 - u * u))).collect();
     stroke(p, pl.poly(&band, false), pl.r * 0.2, c);
-    stroke(p, pl.poly(&[(w * 0.55, y + 0.05), (w * 0.72, y + 0.36)], false), pl.r * 0.2, c);
+    stroke(p, pl.poly(&[(w * tail, y + 0.05), (w * (tail + 0.17), y + 0.36)], false), pl.r * 0.2, c);
 }
 
 pub(super) fn bow(p: &mut Painter, pl: &Place, c: Rgba) {
