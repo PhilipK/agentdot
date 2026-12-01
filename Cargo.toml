@@ -1,6 +1,6 @@
 [package]
 name = "agentimals"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Every Claude Code and Copilot CLI session as a little animal in your screen corner"
