@@ -441,7 +441,9 @@ directory exists; run it again after installing Copilot CLI. Copilot sessions sh
 pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event names
 (`PreToolUse`, `Stop`, ...), which make it send Claude shaped payloads. Differences from Claude Code:
 
-* No subagent dots: Copilot documents no Claude style alias for its subagent start event.
+* Copilot runs a subagent as a session of its own. A new session in the same `copilot` process
+  while another there is mid turn counts as that one's subagent, so it shows as a dot rather than a
+  critter of its own.
 * Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
 * Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
   hooked since Copilot fires it before deciding whether a prompt is needed.

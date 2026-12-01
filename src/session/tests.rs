@@ -559,6 +559,47 @@ fn copilot_notification_camel_case() {
 }
 
 #[test]
+fn copilot_subagents_join_their_parent() {
+    // Copilot CLI runs a subagent as a session of its own in the same process.
+    fn copilot(st: &mut State, session: &str, event: &str, extra: Value, ts: u64) -> (Option<Alert>, usize) {
+        let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
+        let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": "/home/x/proj"});
+        if let Value::Object(m) = extra {
+            for (k, v) in m {
+                p[k] = v;
+            }
+        }
+        let a = st.apply(parse(&HookMsg { origin, payload: p, ts, takes_messages: false }).unwrap());
+        (a, st.sessions.len())
+    }
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "SessionStart", json!({"source": "new"}), 1);
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "look around"}), 2);
+    let task = json!({"tool_name": "Task", "tool_input": {"agent_type": "explore", "description": "Find the hooks"}});
+    copilot(st, "s1", "PreToolUse", task, 3);
+    assert_eq!(copilot(st, "sub", "SessionStart", json!({"source": "new"}), 4).1, 1);
+    assert_eq!(copilot(st, "sub", "UserPromptSubmit", json!({"prompt": "find the hooks"}), 5).1, 1);
+    copilot(st, "sub", "PreToolUse", json!({"tool_name": "Read", "tool_input": {"path": "/x/hooks.rs"}}), 6);
+    let s1 = &st.sessions["s1"];
+    assert_eq!((s1.running_subagents(), s1.subagents[0].label()), (1, "Find the hooks"));
+    assert_eq!((s1.subagents[0].activity.as_str(), s1.status), ("Read · hooks.rs", Status::Working));
+    assert_eq!(copilot(st, "sub", "Stop", json!({}), 7), (None, 1));
+    assert_eq!((st.sessions["s1"].running_subagents(), st.sessions["s1"].status), (0, Status::Working));
+    copilot(st, "sub", "SessionEnd", json!({}), 8);
+    assert_eq!(copilot(st, "s1", "Stop", json!({}), 9), (Some(Alert::Done), 1));
+    // One that starts without opening, after the other ended.
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "again"}), 10);
+    copilot(st, "s1", "PreToolUse", json!({"tool_name": "Task", "tool_input": {"agent_type": "explore"}}), 11);
+    assert_eq!(copilot(st, "sub2", "PreToolUse", json!({"tool_name": "Grep", "tool_input": {"pattern": "x"}}), 12).1, 1);
+    assert_eq!(st.sessions["s1"].subagents[0].agent_type, "explore");
+    copilot(st, "sub2", "Stop", json!({}), 13);
+    copilot(st, "s1", "Stop", json!({}), 13);
+    // At its prompt, a new session in the same process (/clear) is one of its own.
+    assert_eq!(copilot(st, "s2", "SessionStart", json!({"source": "clear"}), 14).1, 2);
+}
+
+#[test]
 fn origins_of_earlier_versions_load() {
     let old = json!({"ancestors": [3, 2], "claude_pid": 2});
     let o: Origin = serde_json::from_value(old).unwrap();

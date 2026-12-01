@@ -69,11 +69,19 @@ impl Session {
             a.activity = "Starting".into();
         } else {
             // No id links the parent's Agent call to this start: take the oldest pending call of
-            // the same type.
-            let spawn = self.spawns.iter().position(|sp| sp.agent_type == kind).map(|i| self.spawns.remove(i));
+            // the same type, or of any when the start does not say.
+            let spawn = self
+                .spawns
+                .iter()
+                .position(|sp| kind.is_empty() || sp.agent_type == kind)
+                .map(|i| self.spawns.remove(i));
+            let kind = match &spawn {
+                Some(sp) if kind.is_empty() => sp.agent_type.clone(),
+                _ => kind.to_string(),
+            };
             self.subagents.push(Subagent {
                 id: id.to_string(),
-                agent_type: kind.to_string(),
+                agent_type: kind,
                 description: spawn.and_then(|sp| sp.description),
                 activity: "Starting".into(),
                 started: now,
