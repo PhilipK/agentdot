@@ -15,6 +15,7 @@ pub use tasks::{Task, TaskChange, TaskState};
 use crate::clock::now_ms;
 use crate::limits::{Hit, Limits};
 use crate::cast::{Book, Moment, Pet};
+use crate::text::one_line;
 use crate::transcript;
 use event::{Action, Asking, Event, Tool, ToolResult, What};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,9 @@ const COMPACT_STALE_MS: u64 = 10 * 60_000;
 
 /// PostCompact and SessionStart both report the same compaction; burp once.
 const BURP_MS: u64 = 10_000;
+
+/// How long to wait after an event for a transcript to have caught up with it.
+const SETTLE_MS: u64 = 2500;
 
 /// How long after a rate limit failure to keep looking for its reset time.
 const LIMIT_CHECK_MS: u64 = 30_000;
@@ -253,7 +257,7 @@ impl State {
                 Status::NeedsInput => !sess.asked_from_background(),
                 _ => false,
             };
-            if !interruptible || now.saturating_sub(sess.last_event) < 2500 {
+            if !interruptible || now.saturating_sub(sess.last_event) < SETTLE_MS {
                 continue;
             }
             if sess.compacting.is_some() && now.saturating_sub(sess.last_event) > COMPACT_STALE_MS {
@@ -273,6 +277,25 @@ impl State {
             }
         }
         changed
+    }
+
+    /// Detect turns of Copilot CLI that an error ended (its hooks call that recoverable) by peeking
+    /// at the transcript. Returns the sessions.
+    pub fn check_failures(&mut self, now: u64) -> Vec<String> {
+        let mut failed = Vec::new();
+        for sess in self.sessions.values_mut() {
+            let background = sess.subagents.iter().any(|a| a.running() && a.background);
+            let may = sess.origin.agent == Agent::Copilot && sess.status == Status::Working && !background;
+            if !may || now.saturating_sub(sess.last_event) < SETTLE_MS {
+                continue;
+            }
+            let Some(error) = sess.transcript.as_deref().and_then(transcript::copilot_error) else { continue };
+            sess.clear_subagents();
+            sess.enter(Status::Error, format!("Failed · {}", one_line(&error, 70)), Busy::Think, now);
+            sess.pet.feel(Moment::Failed, now);
+            failed.push(sess.id.clone());
+        }
+        failed
     }
 
     /// Mark working sessions that showed no sign of life (hook event or transcript write) for

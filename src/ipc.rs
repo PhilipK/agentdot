@@ -192,6 +192,9 @@ pub fn run_hook() {
     let Some(mut payload) = read_payload(std::io::stdin()) else { return };
     trim(&mut payload, 0);
     let origin = origin();
+    if origin.agent == Agent::Copilot && let Some(home) = crate::install::copilot_home() {
+        agents::add_copilot_transcript(&mut payload, &home);
+    }
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
     // reason not to stop yet: Claude reads them and carries on.
     let takes_messages = ends_turn(&payload)

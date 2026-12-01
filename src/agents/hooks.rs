@@ -47,7 +47,11 @@ fn what(event: &str, p: &Value, in_subagent: bool) -> What {
             source => What::Opened { fresh: matches!(source, Some("startup" | "clear")) },
         },
         "SessionEnd" => What::Closed,
-        "UserPromptSubmit" => What::Prompted(line("prompt", 80).unwrap_or_default()),
+        // Copilot CLI wakes the main agent with notifications, as prompts in tags.
+        "UserPromptSubmit" => {
+            let prompt = s(p, "prompt").unwrap_or_default();
+            What::Prompted(one_line(prompt.trim_start().trim_start_matches("<system_notification>"), 80))
+        }
         "PreToolUse" => What::ToolStarted(tool(p)),
         "PostToolUse" => What::ToolFinished(tool(p), result(p, false)),
         "PostToolUseFailure" => What::ToolFinished(tool(p), result(p, true)),

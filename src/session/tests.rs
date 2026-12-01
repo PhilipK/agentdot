@@ -876,6 +876,100 @@ fn esc_at_a_permission_prompt_ends_the_question() {
     assert_eq!(st.sessions["s1"].status, Status::NeedsInput);
 }
 
+/// Entries of a Copilot CLI transcript, as 1.0.118 writes them.
+fn events(of: &[(&str, Value)]) -> Vec<Value> {
+    of.iter().map(|(kind, data)| json!({"type": kind, "data": data, "id": "x", "parentId": null})).collect()
+}
+
+/// A Copilot CLI session mid turn whose transcript says `entries`.
+fn copilot_mid_turn(name: &str, entries: &[Value]) -> State {
+    let mut st = State::default();
+    let path = transcript(name, entries);
+    copilot(&mut st, "s1", "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+    st
+}
+
+#[test]
+fn a_copilot_interrupt_ends_the_turn() {
+    let none = || json!({});
+    let prompt = [("hook.start", json!({"hookType": "userPromptSubmitted"})), ("user.message", json!({"content": "go"})), ("assistant.turn_start", none())];
+    let abort = ("abort", json!({"reason": "user_initiated"}));
+    let ends = [
+        ("mid-tool", vec![("assistant.message", none()), ("tool.execution_start", none()), abort.clone(), ("assistant.turn_end", none())]),
+        ("at-prompt", vec![("tool.execution_start", none()), ("permission.requested", none()), abort.clone(), ("permission.completed", none()), ("assistant.turn_end", none())]),
+        ("with-a-turn-left", vec![abort.clone(), ("assistant.turn_start", none()), ("assistant.turn_end", none())]),
+    ];
+    for (name, end) in ends {
+        let mut st = copilot_mid_turn(&format!("copilot-{name}.jsonl"), &events(&[&prompt[..], &end].concat()));
+        assert!(st.check_interrupts(10_000), "{name}");
+        assert_eq!(st.sessions["s1"].status, Status::Idle, "{name}");
+    }
+}
+
+#[test]
+fn a_copilot_interrupt_of_an_earlier_turn_ends_no_later_one() {
+    let abort = ("abort", json!({"reason": "user_initiated"}));
+    // The prompt's hooks may take a while before it is written.
+    for next in [("hook.start", json!({"hookType": "userPromptSubmitted"})), ("user.message", json!({"content": "go"})), ("system.notification", json!({}))] {
+        let mut st = copilot_mid_turn("copilot-later.jsonl", &events(&[abort.clone(), ("assistant.turn_end", json!({})), next]));
+        assert!(!st.check_interrupts(10_000));
+    }
+}
+
+#[test]
+fn a_copilot_subagents_abort_is_not_its_sessions() {
+    let mut entries = events(&[("user.message", json!({"content": "go"})), ("abort", json!({"reason": "user_initiated"}))]);
+    entries[1]["agentId"] = "sub".into();
+    assert!(!copilot_mid_turn("copilot-sub-abort.jsonl", &entries).check_interrupts(10_000));
+}
+
+#[test]
+fn a_copilot_error_that_ends_the_turn_fails_it() {
+    let mut st = copilot_mid_turn("copilot-error.jsonl", &events(&[
+        ("user.message", json!({"content": "go"})),
+        ("assistant.turn_start", json!({})),
+        ("assistant.turn_end", json!({})),
+        ("session.error", json!({"errorType": "query", "message": "400 fake err400\nmore", "statusCode": 400})),
+    ]));
+    assert!(st.check_failures(3_000).is_empty(), "too soon to tell");
+    assert_eq!(st.check_failures(10_000), ["s1"]);
+    assert_eq!((st.sessions["s1"].status, st.sessions["s1"].activity.as_str()), (Status::Error, "Failed · 400 fake err400"));
+    assert!(st.check_failures(20_000).is_empty(), "known by now");
+}
+
+#[test]
+fn a_copilot_error_the_turn_goes_on_from_is_none() {
+    let error = ("session.error", json!({"message": "hiccup"}));
+    let goes_on = [
+        vec![("user.message", json!({})), ("assistant.turn_start", json!({})), error.clone()],
+        vec![("assistant.turn_end", json!({})), error.clone(), ("assistant.message", json!({}))],
+        vec![("assistant.turn_end", json!({})), error.clone(), ("user.message", json!({}))],
+    ];
+    for entries in goes_on {
+        assert!(copilot_mid_turn("copilot-hiccup.jsonl", &events(&entries)).check_failures(10_000).is_empty(), "{entries:?}");
+    }
+}
+
+#[test]
+fn a_failed_copilot_turn_with_agents_in_the_background_goes_on() {
+    let mut st = copilot_mid_turn("copilot-error-bg.jsonl", &events(&[
+        ("user.message", json!({})),
+        ("assistant.turn_end", json!({})),
+        ("session.error", json!({"message": "x"})),
+    ]));
+    copilot_sub(&mut st, "sub", "s1", "PreToolUse", json!({"tool_name": "Glob"}), 1_500);
+    copilot(&mut st, "s1", "Stop", json!({}), 2_000);
+    assert!(st.check_failures(10_000).is_empty());
+}
+
+#[test]
+fn a_copilot_notification_is_no_prompt_to_read_in_tags() {
+    let mut st = State::default();
+    let prompt = "<system_notification>\nAgent \"slow\" (explore) has finished processing and is now idle.\n</system_notification>";
+    copilot(&mut st, "s1", "UserPromptSubmit", json!({"prompt": prompt}), 1);
+    assert_eq!(st.sessions["s1"].activity, "Thinking · Agent \"slow\" (explore) has finished processing and is now idle.");
+}
+
 #[test]
 fn a_question_waits_for_the_agent_that_asked() {
     let mut st = State::default();

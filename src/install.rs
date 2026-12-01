@@ -42,7 +42,7 @@ const COPILOT_EVENTS: &[&str] = &[
 ];
 
 /// `~/.copilot` (or `$COPILOT_HOME`), when Copilot CLI has been used on this machine.
-fn copilot_home() -> Option<PathBuf> {
+pub(crate) fn copilot_home() -> Option<PathBuf> {
     let dir = std::env::var_os("COPILOT_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

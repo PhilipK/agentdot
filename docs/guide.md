@@ -169,7 +169,7 @@ hands it over and Claude carries on with it, as if you had sent it right after t
 Nothing is ever typed into a window, so a message cannot land in the wrong tab, shell, editor or
 chat, and cannot answer a permission prompt. That has limits:
 
-- **Claude Code only.** Copilot's Stop hook cannot carry a turn on, so its rows have no bubble.
+- **Claude Code only.** Copilot rows have no bubble.
 - **Only while it works.** A session already waiting for you has no turn left to end, so it has no
   bubble either; write to it where it runs.
 - **Only from the box.** The daemon hands each box it opens a one time key, and takes a message
@@ -244,7 +244,7 @@ pill. That choice overrides `auto_hide` in the config and survives daemon restar
 A session that is working but shows no sign of life for `stuck_after_mins` minutes (default 10:
 no hook event, and no write to its transcript) goes dim and stares at the wall, and its panel row
 says how long it has been quiet (`quiet 12m`). That catches a turn that hangs, a command waiting
-for input, or a Copilot interrupt agentimals could not see. It is only a hint: no sound, and auto
+for input, or an interrupt agentimals could not see. It is only a hint: no sound, and auto
 hide stays hidden. A long build legitimately shows up too; the row's tool line says which. Any
 new event clears it. Set `stuck_after_mins` to `0` to turn it off.
 
@@ -448,10 +448,10 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
 * Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
 * Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
   hooked since Copilot fires it before deciding whether a prompt is needed.
-* Esc interrupts are not detected (agentimals only knows Claude's transcript format), so an
-  interrupted session stays "working" until its next event.
-* Only errors Copilot cannot retry past (`recoverable: false`) turn a session red. Copilot 1.0.118
-  says `recoverable: true` of errors that end the turn as well, so a session stays "working" after those.
+* Interrupts and errors that end a turn come from Copilot's transcript
+  (`~/.copilot/session-state/<session>/events.jsonl`), as no hook tells: its error hook calls those
+  errors `recoverable: true` as well. They show a few seconds late. An error the hook calls
+  `recoverable: false` turns a session red at once.
 * Copilot denies every tool call whose `PreToolUse` hook fails, so its hook commands always succeed,
   even when the binary is gone.
 
@@ -465,7 +465,7 @@ pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event 
   takes about 2 ms and exits silently when the daemon is down.
 * The daemon draws in software with tiny-skia. On Linux it is a wlr layer shell
   surface on the overlay layer, so it draws above fullscreen windows.
-* Sessions vanish when their `claude` or `copilot` process exits. Interrupts (Esc) fire no hook, so the daemon
+* Sessions vanish when their `claude` or `copilot` process exits. Interrupts fire no hook, so the daemon
   peeks at the transcript tail to notice them.
 * Jumping to a session raises the terminal window through a one shot KWin script. First it
   selects the session's tab where it can: the right kitty tab if kitty remote control is on

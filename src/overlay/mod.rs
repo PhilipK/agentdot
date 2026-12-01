@@ -361,7 +361,12 @@ impl Core {
             }
             let ms = self.clock.now_ms();
             let quiet_after = self.cfg.stuck_after_mins.saturating_mul(60_000);
-            let news = self.state.check_interrupts(ms)
+            let failed = self.state.check_failures(ms);
+            for id in &failed {
+                self.on_alert(Alert::Failed, Some(id));
+            }
+            let news = !failed.is_empty()
+                | self.state.check_interrupts(ms)
                 | self.state.check_limits(ms)
                 | self.state.check_quiet(ms, quiet_after)
                 | self.state.check_titles();

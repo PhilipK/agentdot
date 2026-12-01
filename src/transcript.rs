@@ -1,4 +1,5 @@
-//! Claude Code's transcripts: JSON lines appended as a session goes, read for what no hook tells.
+//! Transcripts: JSON lines appended as a session goes, read for what no hook tells. Claude Code's
+//! and, as far as the end of a turn goes, Copilot CLI's.
 
 use crate::text::one_line;
 use serde_json::Value;
@@ -38,10 +39,14 @@ pub fn last_answer(path: &str) -> Option<Value> {
 /// What Claude Code writes as the user when they interrupt it, up to what that was for.
 const INTERRUPTED: &str = "[Request interrupted by user";
 
-/// True when the last user/assistant entry is an interrupt marker, rather than a tool's output or
-/// an answer that quotes one.
+/// True when the user interrupted the last turn. That is when the last user/assistant entry is an
+/// interrupt marker, rather than a tool's output or an answer that quotes one.
 pub fn ends_interrupted(path: &str) -> bool {
-    let last = last_entries(path).unwrap_or_default().into_iter().find(|v| matches!(kind(v), "user" | "assistant"));
+    let entries = last_entries(path).unwrap_or_default();
+    if copilot_end(&entries).is_some_and(|end| kind(end) == "abort") {
+        return true;
+    }
+    let last = entries.into_iter().find(|v| matches!(kind(v), "user" | "assistant"));
     let Some(last) = last.filter(|v| kind(v) == "user") else { return false };
     let marks = |text: Option<&str>| text.is_some_and(|t| t.starts_with(INTERRUPTED));
     match last.pointer("/message/content") {
@@ -49,6 +54,29 @@ pub fn ends_interrupted(path: &str) -> bool {
         Some(content) => marks(content.as_str()),
         None => false,
     }
+}
+
+/// The error that ended the last turn of a Copilot CLI session.
+pub fn copilot_error(path: &str) -> Option<String> {
+    let entries = last_entries(path)?;
+    // An error the turn goes on from comes while it is open.
+    let over = entries.iter().filter(|v| v.get("agentId").is_none()).find(|v| kind(v).starts_with("assistant.turn_"));
+    let end = copilot_end(&entries).filter(|end| kind(end) == "session.error")?;
+    let message = end.pointer("/data/message").and_then(Value::as_str).unwrap_or("error");
+    over.is_some_and(|v| kind(v) == "assistant.turn_end").then(|| message.to_string())
+}
+
+/// What cut the last turn of a Copilot CLI session short, unless it went on after that or another
+/// began. A turn may still open and close without doing anything. Entries with an agent id are of
+/// subagents.
+fn copilot_end(entries: &[Value]) -> Option<&Value> {
+    let goes_on = |v: &Value| match kind(v) {
+        "user.message" | "assistant.message" | "tool.execution_start" | "system.notification" => true,
+        "hook.start" => v.pointer("/data/hookType").and_then(Value::as_str) == Some("userPromptSubmitted"),
+        _ => false,
+    };
+    let mut main = entries.iter().filter(|v| v.get("agentId").is_none());
+    main.find(|v| goes_on(v) || matches!(kind(v), "abort" | "session.error")).filter(|v| !goes_on(v))
 }
 
 /// When a file was last written, in unix millis.

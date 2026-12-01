@@ -9,6 +9,7 @@ pub use hooks::{parse, session_id};
 use crate::session::{Agent, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 /// One message from `agentimals hook` to the daemon.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,9 +50,38 @@ fn id_str(v: &Value) -> Option<String> {
     }
 }
 
+/// Copilot CLI tells where its transcript is only at the end of a turn. Add it to the payloads of
+/// its other hooks, `home` being where it keeps its files.
+pub fn add_copilot_transcript(payload: &mut Value, home: &Path) {
+    if s(payload, "transcript_path").is_some() {
+        return;
+    }
+    let plain = |id: &&str| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let Some(id) = session_id(payload).filter(plain) else { return };
+    let path = home.join("session-state").join(id).join("events.jsonl");
+    payload["transcript_path"] = path.to_string_lossy().into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn copilot_hooks_get_their_transcript() {
+        let home = Path::new("copilot-home");
+        let with = |mut p: Value| {
+            add_copilot_transcript(&mut p, home);
+            p["transcript_path"].as_str().map(str::to_string)
+        };
+        // It may not have been written yet.
+        let path = home.join("session-state").join("ab-1").join("events.jsonl").to_string_lossy().into_owned();
+        assert_eq!(with(json!({"session_id": "ab-1"})), Some(path.clone()));
+        assert_eq!(with(json!({"sessionId": "ab-1"})), Some(path));
+        assert_eq!(with(json!({"session_id": "ab-1", "transcript_path": "/x"})), Some("/x".into()));
+        // An id is no path.
+        assert_eq!(with(json!({"session_id": ".."})), None);
+    }
 
     #[test]
     fn agents_go_by_process_name() {
