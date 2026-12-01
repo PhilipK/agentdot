@@ -8,7 +8,7 @@ mod tasks;
 mod tests;
 mod work;
 
-pub use model::{Agent, Alert, Busy, Compaction, Denial, Exit, Origin, Session, Status};
+pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Session, Status};
 pub use subagents::{SUBAGENT_LINGER_MS, Spawn, Subagent};
 pub use tasks::{Task, TaskChange, TaskState};
 
@@ -16,7 +16,7 @@ use crate::clock::now_ms;
 use crate::limits::{Hit, Limits};
 use crate::cast::{Book, Moment, Pet};
 use crate::transcript;
-use event::{Action, Event, Tool, ToolResult, What};
+use event::{Action, Asking, Event, Tool, ToolResult, What};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use subagents::background_line;
@@ -79,7 +79,9 @@ impl State {
             Status::Working if answered => sess.pet.feel(Moment::Answered(now.saturating_sub(since)), now),
             _ => {}
         }
-        Alert::of(sess.status).filter(|_| sess.status != before)
+        // Another question while one waits is news too.
+        let another = sess.status == Status::NeedsInput && sess.since != since;
+        Alert::of(sess.status).filter(|_| sess.status != before || another)
     }
 
     /// Copilot CLI gives a subagent a session of its own in the same process, so its events would
@@ -186,6 +188,7 @@ impl State {
         });
         let sessions = &self.sessions;
         self.children.retain(|_, parent| sessions.contains_key(parent));
+        self.limits.reported.retain(|id, _| sessions.contains_key(id));
         let pruned = self.prune_subagents(now_ms());
         before != self.sessions.len() || pruned
     }
@@ -218,7 +221,13 @@ impl State {
     pub fn check_interrupts(&mut self, now: u64) -> bool {
         let mut changed = false;
         for sess in self.sessions.values_mut() {
-            if sess.status != Status::Working || now.saturating_sub(sess.last_event) < 2500 {
+            let interruptible = match sess.status {
+                Status::Working => true,
+                // Esc at a prompt of the turn; one in the background is not part of that.
+                Status::NeedsInput => !sess.asked_from_background(),
+                _ => false,
+            };
+            if !interruptible || now.saturating_sub(sess.last_event) < 2500 {
                 continue;
             }
             if sess.compacting.is_some() && now.saturating_sub(sess.last_event) > COMPACT_STALE_MS {
@@ -232,6 +241,7 @@ impl State {
                 sess.activity = "Interrupted".into();
                 sess.since = now;
                 sess.compacting = None;
+                sess.asks.clear();
                 sess.clear_subagents();
                 changed = true;
             }
@@ -281,6 +291,9 @@ impl Session {
     /// Take in what happened, in the main agent or in `subagent`, which is in `cwd`.
     fn take(&mut self, what: What, subagent: Option<&str>, cwd: Option<&str>, limits: &mut Limits, now: u64) {
         let main = subagent.is_none();
+        if let Some(a) = subagent.and_then(|id| self.running_subagent(id)) {
+            a.heard = now;
+        }
         match what {
             What::Opened { .. } => {
                 self.clear_subagents();
@@ -290,7 +303,7 @@ impl Session {
                 self.enter(Status::Idle, "Ready", Busy::Think, now);
             }
             What::Prompted(prompt) => {
-                self.clear_subagents();
+                self.keep_background(now);
                 self.denials.clear();
                 self.wrote.clear();
                 if self.tasks_done() {
@@ -299,13 +312,10 @@ impl Session {
                 self.enter(Status::Working, format!("Thinking · {prompt}"), Busy::Think, now);
             }
             What::ToolStarted(tool) => self.tool_started(tool, subagent, limits, now),
-            What::ToolFinished(tool, result) => self.tool_finished(&tool, &result, main, cwd, now),
-            What::Asked { line, again } => {
-                // One that only says so again knows less than the first.
-                if !again || self.status != Status::NeedsInput {
-                    self.enter(Status::NeedsInput, line, Busy::Think, now);
-                }
-            }
+            What::ToolFinished(tool, result) => self.tool_finished(&tool, &result, subagent, cwd, now),
+            What::Asked { how: Asking::Again, .. } if self.status == Status::NeedsInput => {}
+            What::Asked { line, how: Asking::Itself } => self.ask(subagent, line, now),
+            What::Asked { line, .. } => self.enter(Status::NeedsInput, line, Busy::Think, now),
             // Auto mode refused a call; Claude goes on without it, so the status stays.
             What::Denied { what, reason } => self.deny(Denial { what, reason, at: now }),
             What::CompactionStarted { manual } if main => self.start_compaction(manual, now),
@@ -331,21 +341,24 @@ impl Session {
                     self.subagent_started(id, &kind, now);
                 }
             }
-            What::SubagentStopped { answer } => {
-                if let Some(id) = subagent.filter(|id| !id.is_empty()) {
-                    self.subagent_stopped(id, answer.as_deref(), now);
-                }
+            What::SubagentStopped { answer } => self.subagent_ended(subagent, answer.as_deref(), now),
+            // The main agent hears of it and carries on.
+            What::Failed { error, .. } if !main => {
+                self.subagent_ended(subagent, Some(&format!("Failed · {error}")), now);
             }
             What::Finished { answer } if main => {
-                limits.clear_if_older(now);
+                self.clear_limit(limits, now);
+                self.leave_background();
                 match self.running_subagents() {
+                    // One in the background still asks.
+                    1.. if self.still_asked(None) => {}
                     0 => self.enter(Status::Done, answer.unwrap_or_else(|| "Done".into()), Busy::Think, now),
                     n => self.enter(Status::Working, background_line(n), Busy::Wait, now),
                 }
             }
             What::Failed { error, limit } => {
                 self.enter(Status::Error, format!("Failed · {error}"), Busy::Think, now);
-                if let Some(message) = limit.filter(|_| main) {
+                if let Some(message) = limit {
                     match limits.hit_from_failure(self.transcript.as_deref(), &message, now) {
                         Some(hit) => {
                             limits.hit = Some(hit);
@@ -364,6 +377,22 @@ impl Session {
         }
     }
 
+    fn subagent_ended(&mut self, subagent: Option<&str>, answer: Option<&str>, now: u64) {
+        let Some(id) = subagent.filter(|id| !id.is_empty()) else { return };
+        self.subagent_stopped(id, answer, now);
+        let asked = self.asks.iter().any(|a| a.by.as_deref() == Some(id));
+        if asked && !self.still_asked(Some(id)) {
+            self.think(now);
+        }
+    }
+
+    /// A request of this session went through. Only Claude's say anything about its limits.
+    fn clear_limit(&self, limits: &mut Limits, now: u64) {
+        if self.origin.agent == Agent::Claude {
+            limits.clear_if_older(now);
+        }
+    }
+
     fn tool_started(&mut self, tool: Tool, subagent: Option<&str>, limits: &mut Limits, now: u64) {
         if let Some(a) = subagent.and_then(|id| self.running_subagent(id)) {
             a.activity = tool.line.clone();
@@ -372,7 +401,12 @@ impl Session {
             self.spawns.push(Spawn { tool_use_id: tool.use_id, agent_type: kind, description });
         }
         if subagent.is_none() {
-            limits.clear_if_older(now);
+            self.clear_limit(limits, now);
+        }
+        if self.still_asked(subagent) {
+            return;
+        }
+        if subagent.is_none() {
             self.enter(Status::Working, tool.line, tool.busy, now);
         } else if self.status != Status::Working {
             // Subagent rows show their own tools; only wake the main row.
@@ -380,7 +414,7 @@ impl Session {
         }
     }
 
-    fn tool_finished(&mut self, tool: &Tool, result: &ToolResult, main: bool, cwd: Option<&str>, now: u64) {
+    fn tool_finished(&mut self, tool: &Tool, result: &ToolResult, subagent: Option<&str>, cwd: Option<&str>, now: u64) {
         if !result.failed {
             match &tool.action {
                 Action::CreateTask { subject, active_form } => {
@@ -394,13 +428,13 @@ impl Session {
             self.track_writes(&tool.action, cwd);
         }
         // A failed edit changed nothing, a failed command still says where.
-        if main && (!result.failed || matches!(tool.action, Action::Shell(_))) {
+        if subagent.is_none() && (!result.failed || matches!(tool.action, Action::Shell(_))) {
             self.track_work(&tool.action);
         }
         if let Action::Spawn { description, .. } = &tool.action {
             self.spawned(tool.use_id.as_deref(), result.subagent.as_deref(), description.as_deref());
         }
-        if self.status != Status::Working {
+        if self.status != Status::Working && !self.still_asked(subagent) {
             // A permission prompt was answered.
             self.think(now);
         }

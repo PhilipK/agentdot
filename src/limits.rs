@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// Length of the 5 hour window.
 pub const SESSION_MS: u64 = 5 * 60 * 60_000;
@@ -51,17 +52,29 @@ pub struct Limits {
     /// Unix millis of the last status line update.
     pub updated: u64,
     pub hit: Option<Hit>,
+    /// What each session's status line last said.
+    #[serde(skip)]
+    pub reported: HashMap<String, Update>,
 }
 
 impl Limits {
+    /// Take what a session's status line says. Returns true when anything visible changed. A
+    /// session that draws it again without a new answer repeats old numbers, which others have
+    /// moved on from.
+    pub fn report(&mut self, session: &str, u: Update, now: u64) -> bool {
+        self.reported.insert(session.to_string(), u) != Some(u) && self.update(u, now)
+    }
+
     /// Take a status line update. Returns true when anything visible changed.
     pub fn update(&mut self, u: Update, now: u64) -> bool {
-        let changed = self.five_hour != u.five_hour || self.seven_day != u.seven_day;
+        // One that is over is from a session that has been idle since.
+        let current = |w: &Window| w.resets_at == 0 || w.resets_at > now;
+        let before = (self.five_hour, self.seven_day);
         // A missing window (e.g. API key users) keeps the last known one.
-        self.five_hour = u.five_hour.or(self.five_hour);
-        self.seven_day = u.seven_day.or(self.seven_day);
+        self.five_hour = u.five_hour.filter(current).or(self.five_hour);
+        self.seven_day = u.seven_day.filter(current).or(self.seven_day);
         self.updated = now;
-        changed
+        before != (self.five_hour, self.seven_day)
     }
 
     /// 5 hour usage in percent, None until a status line reported it.
@@ -180,6 +193,37 @@ mod tests {
         // A later update without the window keeps the known one.
         l.update(Update::default(), 3);
         assert_eq!(l.five_hour, Some(w));
+    }
+
+    #[test]
+    fn a_session_that_only_repeats_itself_has_no_news() {
+        let mut l = Limits::default();
+        let at = |used| Update { five_hour: Some(Window { used, resets_at: 10_000 }), seven_day: None };
+        assert!(l.report("idle", at(30.0), 1));
+        assert!(l.report("busy", at(80.0), 2));
+        // Redrawn, say for a permission mode.
+        assert!(!l.report("idle", at(30.0), 3));
+        assert_eq!(l.session_used(4), Some(80.0));
+        // Its next answer is news, also when it says less: another account, or a reset.
+        assert!(l.report("idle", at(10.0), 5));
+        assert_eq!(l.session_used(6), Some(10.0));
+    }
+
+    #[test]
+    fn a_window_that_is_over_says_nothing_about_this_one() {
+        let mut l = Limits::default();
+        let at = |used, resets_at| Update { five_hour: Some(Window { used, resets_at }), seven_day: None };
+        l.report("busy", at(80.0, 10_000), 5_000);
+        assert!(!l.report("idle", at(30.0, 4_000), 6_000));
+        assert_eq!(l.session_used(7_000), Some(80.0));
+    }
+
+    #[test]
+    fn a_missing_window_changes_nothing() {
+        let mut l = Limits::default();
+        let w = Some(Window { used: 80.0, resets_at: 9_000 });
+        assert!(l.report("a", Update { five_hour: w, seven_day: w }, 1));
+        assert!(!l.report("b", Update { five_hour: w, seven_day: None }, 2));
     }
 
     #[test]

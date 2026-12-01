@@ -29,7 +29,7 @@ pub enum What {
     ToolStarted(Tool),
     ToolFinished(Tool, ToolResult),
     /// Waits for the user, with a permission prompt or a question. `line` is what it asks.
-    Asked { line: String, again: bool },
+    Asked { line: String, how: Asking },
     /// Auto mode refused a tool call and carries on without it.
     Denied { what: String, reason: Option<String> },
     CompactionStarted { manual: bool },
@@ -47,6 +47,17 @@ pub enum What {
     Failed { error: String, limit: Option<String> },
     /// Nothing more than a sign of life.
     Other,
+}
+
+/// How a question was reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// By the agent that asks.
+    Itself,
+    /// Without saying which agent asks.
+    Someone,
+    /// As a reminder of one that may be known already, and knows less of it.
+    Again,
 }
 
 /// A tool call.

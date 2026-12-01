@@ -24,7 +24,12 @@ pub enum Request {
     /// Mute or unmute all sounds (for a global shortcut).
     Mute,
     /// Plan usage from `agentimals statusline`.
-    Limits(crate::limits::Update),
+    Limits {
+        #[serde(default)]
+        session: String,
+        #[serde(flatten)]
+        update: crate::limits::Update,
+    },
     /// Context window use of a session, in percent, from `agentimals statusline`.
     Context { session: String, used: u8 },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
@@ -724,8 +729,20 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{stop_reply, trim};
+    use super::{Request, stop_reply, trim};
+    use crate::limits::{Update, Window};
     use serde_json::{Value, json};
+
+    #[test]
+    fn usage_goes_over_the_wire() {
+        let sent = Update { five_hour: Some(Window { used: 23.7, resets_at: 5_000 }), seven_day: None };
+        let line = serde_json::to_string(&Request::Limits { session: "s1".into(), update: sent }).unwrap();
+        // With and without a session, which a status line from before an upgrade leaves out.
+        for (line, from) in [(line.as_str(), "s1"), (r#"{"kind":"limits","five_hour":{"used":23.7,"resets_at":5000},"seven_day":null}"#, "")] {
+            let Ok(Request::Limits { session, update }) = serde_json::from_str(line) else { panic!("{line}") };
+            assert_eq!((session.as_str(), update), (from, sent));
+        }
+    }
 
     #[test]
     fn trimming_keeps_what_the_daemon_reads() {

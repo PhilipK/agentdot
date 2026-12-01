@@ -121,6 +121,17 @@ pub struct Compaction {
     pub manual: bool,
     /// Status, activity and seen flag to go back to, when compaction started outside a turn.
     pub before: Option<(Status, String, bool)>,
+    /// It was stopped by the usage limit before that.
+    pub limited: bool,
+}
+
+/// A question that waits for the user.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ask {
+    /// The subagent that asks, by id; none for the main agent.
+    pub by: Option<String>,
+    pub line: String,
 }
 
 /// A status change worth alerting on.
@@ -151,7 +162,8 @@ pub struct Session {
     pub since: u64,
     /// Unix millis of the last hook event.
     pub last_event: u64,
-    /// Subagents of the current turn, running or recently finished, in start order.
+    /// Subagents of the current turn and those still in the background from earlier ones, running
+    /// or recently finished, in start order.
     #[serde(default, deserialize_with = "subagents::subagents_compat")]
     pub subagents: Vec<Subagent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -170,6 +182,10 @@ pub struct Session {
     /// Tool calls auto mode refused this turn, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub denials: Vec<Denial>,
+    /// Questions open by who asks them, latest last. Those nobody is known to have asked are not
+    /// in here: anything that happens answers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Ask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting: Option<Compaction>,
     /// Working, but nothing happened for a while (no hook event, no transcript write): unix
@@ -229,6 +245,7 @@ impl Session {
             limit_pending: false,
             tasks: Vec::new(),
             denials: Vec::new(),
+            asks: Vec::new(),
             compacting: None,
             quiet_since: None,
             pet: Pet::default(),
@@ -296,6 +313,32 @@ impl Session {
         self.limited = false;
         self.limit_pending = false;
         self.compacting = None;
+        if status != Status::NeedsInput {
+            self.asks.clear();
+        }
+    }
+
+    /// An agent asks the user something: `by` a subagent, the main agent if none.
+    pub(super) fn ask(&mut self, by: Option<&str>, line: String, now: u64) {
+        let known = self.asks.iter().any(|a| a.by.as_deref() == by && a.line == line);
+        self.asks.retain(|a| a.by.as_deref() != by);
+        self.asks.push(Ask { by: by.map(str::to_string), line: line.clone() });
+        if self.status == Status::NeedsInput && !known {
+            // Having looked at the one before says nothing about this one.
+            self.since = now;
+            self.seen = false;
+        }
+        self.enter(Status::NeedsInput, line, Busy::Think, now);
+    }
+
+    /// The agent `by` went on, so what it asked is answered. Returns whether another still asks.
+    pub(super) fn still_asked(&mut self, by: Option<&str>) -> bool {
+        self.asks.retain(|a| a.by.as_deref() != by);
+        let open = self.asks.last().filter(|_| self.status == Status::NeedsInput);
+        if let Some(ask) = open {
+            self.activity = ask.line.clone();
+        }
+        open.is_some()
     }
 
     /// Working, on nothing in particular.
@@ -319,9 +362,10 @@ impl Session {
 
     pub(super) fn start_compaction(&mut self, manual: bool, now: u64) {
         let before = (self.status != Status::Working).then(|| (self.status, self.activity.clone(), self.seen));
+        let limited = self.limited;
         let what = if manual { "Compacting context" } else { "Compacting context · auto" };
         self.enter(Status::Working, what, Busy::Compact, now);
-        self.compacting = Some(Compaction { manual, before });
+        self.compacting = Some(Compaction { manual, before, limited });
     }
 
     /// Leave compaction: back to how things were if it ran outside a turn.
@@ -335,6 +379,7 @@ impl Session {
                 self.status = status;
                 self.activity = if c.manual { "Context compacted".into() } else { activity };
                 self.seen = seen || c.manual;
+                self.limited = c.limited;
             }
             None => (self.activity, self.busy) = ("Thinking".into(), Busy::Think),
         }

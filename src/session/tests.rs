@@ -758,3 +758,177 @@ fn what_it_is_busy_with_is_not_read_off_its_line() {
     ev(&mut st, "PreCompact", json!({}), 6);
     assert_eq!(st.sessions["s1"].busy(), Busy::Compact);
 }
+
+#[test]
+fn talking_about_an_interrupt_is_not_one() {
+    let mut st = State::default();
+    let result = json!([{"type": "tool_result", "content": "if content.contains(\"[Request interrupted by user\")"}]);
+    let path = transcript("quoted.jsonl", &[json!({"type": "user", "message": {"content": result}})]);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+    assert!(!st.check_interrupts(10_000));
+    let answer = json!([{"type": "text", "text": "[Request interrupted by user] is what Claude Code writes"}]);
+    let path = transcript("quoted.jsonl", &[json!({"type": "assistant", "message": {"content": answer}})]);
+    assert!(Path::new(&path).exists() && !st.check_interrupts(10_000));
+    assert_eq!(st.sessions["s1"].status, Status::Working);
+}
+
+/// What Claude Code writes when the user presses Esc.
+fn interrupt(text: &str) -> Value {
+    json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+}
+
+#[test]
+fn an_interrupt_ends_the_turn() {
+    let mut st = State::default();
+    for (content, name) in [(interrupt("[Request interrupted by user]"), "esc.jsonl"),
+        (json!({"type": "user", "message": {"content": "[Request interrupted by user]"}}), "esc-plain.jsonl")] {
+        let path = transcript(name, &[content]);
+        ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+        assert!(st.check_interrupts(10_000));
+        assert_eq!(st.sessions["s1"].status, Status::Idle);
+    }
+}
+
+#[test]
+fn esc_at_a_permission_prompt_ends_the_question() {
+    let mut st = State::default();
+    let path = transcript("esc-ask.jsonl", &[interrupt("[Request interrupted by user for tool use]")]);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+    ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "x"}}), 2_000);
+    assert!(st.check_interrupts(10_000));
+    assert_eq!(st.sessions["s1"].status, Status::Idle);
+    // Also at that of a subagent the turn waits for, not of one in the background.
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 11_000);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 12_000);
+    ev(&mut st, "PermissionRequest", json!({"agent_id": "a", "tool_name": "Bash"}), 13_000);
+    assert!(st.check_interrupts(20_000));
+    assert_eq!(st.sessions["s1"].status, Status::Idle);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "b"}), 21_000);
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Agent", "tool_response": {"agentId": "b"}}), 22_000);
+    ev(&mut st, "PermissionRequest", json!({"agent_id": "b", "tool_name": "Bash"}), 23_000);
+    assert!(!st.check_interrupts(30_000));
+    assert_eq!(st.sessions["s1"].status, Status::NeedsInput);
+}
+
+#[test]
+fn a_question_waits_for_the_agent_that_asked() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "rm x"}}), 3);
+    ev(&mut st, "PreToolUse", json!({"agent_id": "a", "tool_name": "Read", "tool_input": {"file_path": "/x/y.rs"}}), 4);
+    ev(&mut st, "PostToolUse", json!({"agent_id": "a", "tool_name": "Read"}), 5);
+    let s1 = &st.sessions["s1"];
+    assert_eq!((s1.status, s1.activity.as_str()), (Status::NeedsInput, "Allow? Bash · rm x"));
+    assert_eq!(s1.subagents[0].activity, "Read · y.rs");
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Bash"}), 6);
+    assert_eq!(st.sessions["s1"].status, Status::Working);
+}
+
+#[test]
+fn a_subagents_question_outlives_the_main_turn() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    ev(&mut st, "PermissionRequest", json!({"agent_id": "a", "tool_name": "Bash"}), 3);
+    ev(&mut st, "PreToolUse", json!({"tool_name": "Read"}), 4);
+    ev(&mut st, "Stop", json!({}), 5);
+    assert_eq!(st.sessions["s1"].status, Status::NeedsInput);
+    // Ending answers it as well.
+    ev(&mut st, "SubagentStop", json!({"agent_id": "a"}), 6);
+    assert_eq!(st.sessions["s1"].status, Status::Working);
+}
+
+#[test]
+fn one_answer_leaves_the_other_question() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "one"}}), 3);
+    ev(&mut st, "PermissionRequest", json!({"agent_id": "a", "tool_name": "Bash", "tool_input": {"command": "two"}}), 4);
+    ev(&mut st, "PostToolUse", json!({"agent_id": "a", "tool_name": "Bash"}), 5);
+    let s1 = &st.sessions["s1"];
+    assert_eq!((s1.status, s1.activity.as_str()), (Status::NeedsInput, "Allow? Bash · one"));
+}
+
+#[test]
+fn another_question_is_news() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "one"}}), 2);
+    st.sessions.get_mut("s1").unwrap().mark_seen();
+    // Told again of the same one.
+    let a = ev(&mut st, "Notification", json!({"notification_type": "permission_prompt", "message": "Allow?"}), 3);
+    assert_eq!((a, st.sessions["s1"].seen), (None, true));
+    let a = ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "two"}}), 4);
+    assert_eq!((a, st.sessions["s1"].seen, st.sessions["s1"].since), (Some(Alert::NeedsInput), false, 4));
+}
+
+#[test]
+fn a_failed_subagent_is_not_a_failed_session() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    let a = ev(&mut st, "StopFailure", json!({"agent_id": "a", "error": "server_error"}), 3);
+    let s1 = &st.sessions["s1"];
+    assert_eq!((a, s1.status, s1.running_subagents()), (None, Status::Working, 0));
+    assert_eq!(s1.subagents[0].activity, "Failed · server error");
+}
+
+#[test]
+fn background_agents_survive_a_new_prompt() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    // One told by its launch coming back while it runs, one by the turn ending before it.
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    ev(&mut st, "PostToolUse", json!({"tool_name": "Agent", "tool_response": {"agentId": "a"}}), 3);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "and this"}), 4);
+    assert_eq!(st.sessions["s1"].running_subagents(), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "b"}), 5);
+    ev(&mut st, "Stop", json!({}), 6);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "more"}), 7);
+    assert_eq!(st.sessions["s1"].running_subagents(), 2);
+    ev(&mut st, "Stop", json!({}), 8);
+    assert_eq!(st.sessions["s1"].status, Status::Working);
+    ev(&mut st, "SubagentStop", json!({"agent_id": "a"}), 9);
+    ev(&mut st, "SubagentStop", json!({"agent_id": "b"}), 10);
+    ev(&mut st, "Stop", json!({}), 11);
+    assert_eq!(st.sessions["s1"].status, Status::Done);
+}
+
+#[test]
+fn a_silent_background_agent_goes_with_the_next_prompt() {
+    let mut st = State::default();
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
+    ev(&mut st, "SubagentStart", json!({"agent_id": "b"}), 2);
+    ev(&mut st, "Stop", json!({}), 3);
+    ev(&mut st, "PreToolUse", json!({"agent_id": "b", "tool_name": "Read"}), 1_000);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "more"}), 2 + 10 * 60_000);
+    let left: Vec<&str> = st.sessions["s1"].subagents.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(left, ["b"]);
+}
+
+#[test]
+fn copilot_says_nothing_about_claudes_limit() {
+    let mut st = State::default();
+    st.limits.hit = Some(Hit { until: 9_000_000, weekly: false, at: 1_000 });
+    let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
+    for event in ["PreToolUse", "Stop"] {
+        let payload = json!({"hook_event_name": event, "session_id": "c", "cwd": "/x", "tool_name": "Read"});
+        st.apply(parse(&HookMsg { origin: origin.clone(), payload, ts: 2_000, takes_messages: false }).unwrap());
+        assert!(st.limits.hit.is_some(), "{event}");
+    }
+}
+
+#[test]
+fn compacting_does_not_lift_the_limit() {
+    let mut st = State::default();
+    let path = transcript("limited.jsonl", &[refused(5_000)]);
+    ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
+    ev(&mut st, "StopFailure", json!({"error": "rate_limit"}), 2_000);
+    ev(&mut st, "PreCompact", json!({"trigger": "manual"}), 3_000);
+    ev(&mut st, "PostCompact", json!({}), 3_500);
+    let s1 = &st.sessions["s1"];
+    assert_eq!((s1.status, s1.limited), (Status::Error, true));
+}

@@ -202,7 +202,7 @@ Claude Code only hands usage to status line commands, not to hooks, so `agentima
 then runs your original command (kept in `~/.config/agentimals/statusline.json`) with the same
 input, so the status line looks the same. Without a status line of your own it prints nothing.
 `agentimals uninstall` restores the original. Usage needs a Claude subscription (API key sessions
-have no `rate_limits`) and updates whenever a session redraws its status line. The ring and
+have no `rate_limits`) and updates whenever a session with a new answer redraws its status line. The ring and
 panel line can be turned off with `show_session_limit`; the countdown always shows. Set
 `session_limit_levels` to `false` to keep the sky, the ring and the bar (`usage`) one steady color
 instead of changing with the level.

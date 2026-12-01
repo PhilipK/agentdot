@@ -243,8 +243,8 @@ impl Core {
                 }
                 self.changed();
             }
-            Request::Limits(update) => {
-                if self.state.limits.update(update, self.clock.now_ms()) {
+            Request::Limits { session, update } => {
+                if self.state.limits.report(&session, update, self.clock.now_ms()) {
                     self.changed();
                 }
             }

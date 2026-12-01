@@ -35,11 +35,20 @@ pub fn last_answer(path: &str) -> Option<Value> {
     last_entries(path)?.into_iter().find(|v| kind(v) == "assistant")
 }
 
-/// True when the last user/assistant entry is an interrupt marker.
+/// What Claude Code writes as the user when they interrupt it, up to what that was for.
+const INTERRUPTED: &str = "[Request interrupted by user";
+
+/// True when the last user/assistant entry is an interrupt marker, rather than a tool's output or
+/// an answer that quotes one.
 pub fn ends_interrupted(path: &str) -> bool {
     let last = last_entries(path).unwrap_or_default().into_iter().find(|v| matches!(kind(v), "user" | "assistant"));
-    let content = last.and_then(|v| v.pointer("/message/content").map(Value::to_string)).unwrap_or_default();
-    content.contains("[Request interrupted by user")
+    let Some(last) = last.filter(|v| kind(v) == "user") else { return false };
+    let marks = |text: Option<&str>| text.is_some_and(|t| t.starts_with(INTERRUPTED));
+    match last.pointer("/message/content") {
+        Some(Value::Array(blocks)) => blocks.iter().any(|b| marks(b.get("text").and_then(Value::as_str))),
+        Some(content) => marks(content.as_str()),
+        None => false,
+    }
 }
 
 /// When a file was last written, in unix millis.

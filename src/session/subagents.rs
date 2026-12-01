@@ -19,6 +19,10 @@ pub struct Subagent {
     pub started: u64,
     /// Unix millis of SubagentStop.
     pub finished: Option<u64>,
+    /// The main agent goes on without waiting for it.
+    pub background: bool,
+    /// Unix millis it was last heard of.
+    pub heard: u64,
 }
 
 impl Subagent {
@@ -47,6 +51,10 @@ pub struct Spawn {
 /// How long finished subagents stay listed.
 pub const SUBAGENT_LINGER_MS: u64 = 20_000;
 
+/// A background agent silent for this long at a new prompt is taken to be gone without a word,
+/// rather than keep its session at work for good.
+const BACKGROUND_SILENT_MS: u64 = 10 * 60_000;
+
 /// Old state files stored a bare count here; start those out empty.
 pub(super) fn subagents_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Subagent>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
@@ -66,6 +74,7 @@ impl Session {
             // Resumed, or a teammate picking up a new message.
             a.finished = None;
             a.started = now;
+            a.heard = now;
             a.activity = "Starting".into();
         } else {
             // No id links the parent's Agent call to this start: take the oldest pending call of
@@ -86,6 +95,8 @@ impl Session {
                 activity: "Starting".into(),
                 started: now,
                 finished: None,
+                background: false,
+                heard: now,
             });
         }
         self.refresh_background();
@@ -100,14 +111,33 @@ impl Session {
     }
 
     /// An Agent call came back. The launch (background) or the result (foreground) names the
-    /// subagent: use it to fix a description guessed by type and order.
+    /// subagent: use it to fix a description guessed by type and order. One that still runs is in
+    /// the background.
     pub(super) fn spawned(&mut self, tool_use_id: Option<&str>, subagent: Option<&str>, description: Option<&str>) {
         self.spawns.retain(|sp| tool_use_id.is_none() || sp.tool_use_id.as_deref() != tool_use_id);
-        if let (Some(id), Some(description)) = (subagent, description)
-            && let Some(a) = self.subagents.iter_mut().find(|a| a.id == id)
-        {
+        let Some(a) = subagent.and_then(|id| self.subagents.iter_mut().find(|a| a.id == id)) else { return };
+        a.background |= a.running();
+        if let Some(description) = description {
             a.description = Some(description.to_string());
         }
+    }
+
+    /// A subagent in the background has a question open.
+    pub(super) fn asked_from_background(&self) -> bool {
+        let background = |id: &str| self.subagents.iter().any(|a| a.id == id && a.background);
+        self.asks.iter().any(|ask| ask.by.as_deref().is_some_and(background))
+    }
+
+    /// The main turn ended: whoever still runs does so in the background.
+    pub(super) fn leave_background(&mut self) {
+        self.subagents.iter_mut().filter(|a| a.running()).for_each(|a| a.background = true);
+    }
+
+    /// A new turn starts: only those in the background are still at it.
+    pub(super) fn keep_background(&mut self, now: u64) {
+        let silent = |a: &Subagent| now.saturating_sub(a.heard) >= BACKGROUND_SILENT_MS;
+        self.subagents.retain(|a| a.running() && a.background && !silent(a));
+        self.spawns.clear();
     }
 
     pub(super) fn clear_subagents(&mut self) {

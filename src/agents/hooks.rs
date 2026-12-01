@@ -4,7 +4,7 @@
 
 use super::tools::{describe_permission, describe_tool, result, tool};
 use super::{HookMsg, any, id_str, s};
-use crate::session::event::{Event, What};
+use crate::session::event::{Asking, Event, What};
 use crate::text::one_line;
 use crate::transcript::TITLE_MAX;
 use serde_json::Value;
@@ -48,7 +48,7 @@ fn what(event: &str, p: &Value, in_subagent: bool) -> What {
         "PreToolUse" => What::ToolStarted(tool(p)),
         "PostToolUse" => What::ToolFinished(tool(p), result(p, false)),
         "PostToolUseFailure" => What::ToolFinished(tool(p), result(p, true)),
-        "PermissionRequest" => What::Asked { line: format!("Allow? {}", describe_permission(p)), again: false },
+        "PermissionRequest" => What::Asked { line: format!("Allow? {}", describe_permission(p)), how: Asking::Itself },
         "PermissionDenied" => {
             let reason = s(p, "reason")
                 .map(|r| one_line(r.trim().trim_start_matches('[').trim_end_matches(']'), 90))
@@ -67,9 +67,9 @@ fn what(event: &str, p: &Value, in_subagent: bool) -> What {
         }
         // Copilot CLI sends Notification fields in camelCase.
         "Notification" => match any(p, &["notification_type", "notificationType"]).unwrap_or("") {
-            "permission_prompt" => What::Asked { line: line("message", 80).unwrap_or_default(), again: true },
+            "permission_prompt" => What::Asked { line: line("message", 80).unwrap_or_default(), how: Asking::Again },
             "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => {
-                What::Asked { line: line("message", 80).unwrap_or_else(|| "Has a question".into()), again: false }
+                What::Asked { line: line("message", 80).unwrap_or_else(|| "Has a question".into()), how: Asking::Someone }
             }
             // Copilot CLI says agent_idle.
             "idle_prompt" | "agent_idle" => What::AtPrompt,

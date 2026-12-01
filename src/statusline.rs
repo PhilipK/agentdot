@@ -48,7 +48,8 @@ pub fn run() {
     let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_end(&mut input);
     if let Ok(v) = serde_json::from_slice::<Value>(&input) {
         if let Some(update) = parse_statusline(&v) {
-            let _ = ipc::send(&Request::Limits(update));
+            let session = v.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let _ = ipc::send(&Request::Limits { session, update });
         }
         if let Some((session, used)) = parse_context(&v) {
             let _ = ipc::send(&Request::Context { session, used });

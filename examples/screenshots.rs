@@ -66,6 +66,7 @@ fn agent(id: &str, kind: &str, task: &str, activity: &str, started_ago: u64, fin
         activity: activity.into(),
         started: now - started_ago,
         finished: finished_ago.map(|f| now - f),
+        ..Subagent::default()
     }
 }
 
