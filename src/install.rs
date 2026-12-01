@@ -54,12 +54,14 @@ fn copilot_hooks_path(home: &Path) -> PathBuf {
     home.join("hooks").join("agentimals.json")
 }
 
-/// Copilot CLI hooks file. Copilot runs `bash` on Linux and macOS and `powershell` on Windows.
+/// Copilot CLI hooks file. Copilot runs `bash` on Linux and macOS and `powershell` on Windows. It
+/// denies every tool call whose PreToolUse hook fails, so the commands succeed whatever happens,
+/// also when the binary is gone.
 fn copilot_hooks(exe: &Path) -> Value {
     let path = exe.to_string_lossy().trim_start_matches(r"\\?\").to_string();
     let quoted = format!("'{}'", path.replace('\'', "'\\''"));
-    let bash = format!("{} hook", if cfg!(windows) { quoted.replace('\\', "/") } else { quoted });
-    let powershell = format!("& '{}' hook", path.replace('\'', "''"));
+    let bash = format!("{} hook || true", if cfg!(windows) { quoted.replace('\\', "/") } else { quoted });
+    let powershell = format!("try {{ & '{}' hook }} catch {{}}; exit 0", path.replace('\'', "''"));
     let entry = json!([{"type": "command", "bash": bash, "powershell": powershell, "timeoutSec": 5}]);
     let hooks: serde_json::Map<String, Value> =
         COPILOT_EVENTS.iter().map(|e| (e.to_string(), entry.clone())).collect();
@@ -687,8 +689,18 @@ mod tests {
         let v = super::copilot_hooks(std::path::Path::new("/home/a b/it's/agentimals"));
         assert_eq!(v["version"], 1);
         let e = &v["hooks"]["PreToolUse"][0];
-        assert_eq!(e["bash"], r"'/home/a b/it'\''s/agentimals' hook");
-        assert_eq!(e["powershell"], "& '/home/a b/it''s/agentimals' hook");
+        assert_eq!(e["bash"], r"'/home/a b/it'\''s/agentimals' hook || true");
+        assert_eq!(e["powershell"], "try { & '/home/a b/it''s/agentimals' hook } catch {}; exit 0");
         assert!(v["hooks"].get("PermissionRequest").is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn copilot_goes_on_without_the_binary() {
+        // Copilot denies every tool call whose PreToolUse hook fails.
+        let v = super::copilot_hooks(std::path::Path::new("/nonexistent/agentimals"));
+        let line = v["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap();
+        let out = std::process::Command::new("sh").args(["-c", line]).output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
     }
 }

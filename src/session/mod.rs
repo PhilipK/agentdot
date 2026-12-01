@@ -48,7 +48,7 @@ impl State {
     /// Apply an event. Returns an alert when a session newly needs the user.
     pub fn apply(&mut self, mut event: Event) -> Option<Alert> {
         // Late word from a subagent whose session is over.
-        if self.children.get(&event.session).is_some_and(|parent| !self.sessions.contains_key(parent)) {
+        if self.parent_of(&event).is_some_and(|parent| !self.sessions.contains_key(parent)) {
             return None;
         }
         if let Some(start) = self.adopt(&mut event) {
@@ -90,30 +90,37 @@ impl State {
 
     /// Copilot CLI gives a subagent a session of its own in the same process, so its events would
     /// bring a critter of its own that jumps to the same terminal. Make them events of a subagent
-    /// of the session mid turn in that process. Returns the start to apply first for a newly
-    /// adopted one that did not open with one.
+    /// of the session that started it, or with versions that do not say which that is, of the one
+    /// mid turn in that process. Returns the start to apply first for a newly adopted one that did
+    /// not open with one.
     fn adopt(&mut self, event: &mut Event) -> Option<Event> {
-        let (parent, new) = match self.children.get(&event.session) {
-            Some(parent) => (parent.clone(), false),
+        let new = !self.children.contains_key(&event.session);
+        let parent = match self.parent_of(event) {
+            Some(parent) => parent.to_string(),
             None => {
+                // Subagents do not open, other sessions in the process (`/new`) do.
+                if matches!(event.what, What::Opened { .. }) {
+                    return None;
+                }
                 let pid = event.origin.agent_pid.filter(|_| event.origin.agent == Agent::Copilot)?;
                 if self.sessions.contains_key(&event.session) {
                     return None;
                 }
-                let parent = self
-                    .sessions
+                self.sessions
                     .values()
                     .filter(|s| s.origin.agent == Agent::Copilot && s.origin.agent_pid == Some(pid))
                     .filter(|s| matches!(s.status, Status::Working | Status::NeedsInput))
                     .max_by_key(|s| s.last_event)?
                     .id
-                    .clone();
-                self.children.insert(event.session.clone(), parent.clone());
-                (parent, true)
+                    .clone()
             }
         };
+        if new {
+            self.children.insert(event.session.clone(), parent.clone());
+        }
         let child = std::mem::replace(&mut event.session, parent);
         event.subagent = Some(child.clone());
+        event.parent = None;
         event.what = match std::mem::replace(&mut event.what, What::Other) {
             What::Opened { .. } => What::SubagentStarted { kind: String::new() },
             What::Finished { answer } => What::SubagentStopped { answer },
@@ -128,6 +135,15 @@ impl State {
         };
         let starts = matches!(event.what, What::SubagentStarted { .. });
         (new && !starts).then(|| Event { what: What::SubagentStarted { kind: String::new() }, ..event.clone() })
+    }
+
+    /// The session a subagent's event belongs to, as far as that is known.
+    fn parent_of<'a>(&'a self, event: &'a Event) -> Option<&'a str> {
+        match &event.parent {
+            // The parent may be a subagent too.
+            Some(parent) => Some(self.shown_as(parent)),
+            None => self.children.get(&event.session).map(String::as_str),
+        }
     }
 
     /// The session that an event of `id` is shown as: its own, or that of the Copilot CLI session

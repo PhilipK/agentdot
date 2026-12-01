@@ -16,6 +16,9 @@ pub struct Event {
     pub title: Option<String>,
     /// The subagent it happened in, by id; none for the main agent.
     pub subagent: Option<String>,
+    /// The session, or subagent of one, that started the subagent whose own session this is
+    /// (Copilot CLI).
+    pub parent: Option<String>,
     pub what: What,
 }
 

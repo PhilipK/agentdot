@@ -534,8 +534,9 @@ fn copilot_turn() {
     ev(&mut st, "ErrorOccurred", err, 9);
     assert_eq!((st.sessions["s1"].status, st.sessions["s1"].activity.as_str()), (Status::Error, "Failed · 429 rate limited"));
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 10);
-    ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11);
-    assert_eq!(st.sessions["s1"].status, Status::Done);
+    // A background agent went idle, which the turn goes on with.
+    assert_eq!(ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11), None);
+    assert_eq!(st.sessions["s1"].status, Status::Working);
 }
 
 #[test]
@@ -558,45 +559,110 @@ fn copilot_notification_camel_case() {
     assert_eq!((a, st.sessions["s1"].status), (Some(Alert::NeedsInput), Status::NeedsInput));
 }
 
+/// Apply an event of a Copilot CLI session, all in one process. Returns the alert and how many
+/// sessions there are.
+fn copilot(st: &mut State, session: &str, event: &str, extra: Value, ts: u64) -> (Option<Alert>, usize) {
+    let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
+    let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": "/home/x/proj"});
+    if let Value::Object(m) = extra {
+        for (k, v) in m {
+            p[k] = v;
+        }
+    }
+    let a = st.apply(parse(&HookMsg { origin, payload: p, ts, takes_messages: false }).unwrap());
+    (a, st.sessions.len())
+}
+
+/// The same of a subagent, as Copilot CLI 1.0.118 reports it: under an id of its own that is both
+/// session and agent, with its parent named, and without a SessionStart or SessionEnd.
+fn copilot_sub(st: &mut State, id: &str, parent: &str, event: &str, mut extra: Value, ts: u64) -> (Option<Alert>, usize) {
+    extra["agent_id"] = id.into();
+    extra["agent_type"] = "explore".into();
+    extra["parent_agent_id"] = parent.into();
+    copilot(st, id, event, extra, ts)
+}
+
 #[test]
 fn copilot_subagents_join_their_parent() {
-    // Copilot CLI runs a subagent as a session of its own in the same process.
-    fn copilot(st: &mut State, session: &str, event: &str, extra: Value, ts: u64) -> (Option<Alert>, usize) {
-        let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
-        let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": "/home/x/proj"});
-        if let Value::Object(m) = extra {
-            for (k, v) in m {
-                p[k] = v;
-            }
-        }
-        let a = st.apply(parse(&HookMsg { origin, payload: p, ts, takes_messages: false }).unwrap());
-        (a, st.sessions.len())
-    }
     let mut st = State::default();
     let st = &mut st;
     copilot(st, "s1", "SessionStart", json!({"source": "new"}), 1);
     copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "look around"}), 2);
-    let task = json!({"tool_name": "Task", "tool_input": {"agent_type": "explore", "description": "Find the hooks"}});
-    copilot(st, "s1", "PreToolUse", task, 3);
-    assert_eq!(copilot(st, "sub", "SessionStart", json!({"source": "new"}), 4).1, 1);
-    assert_eq!(copilot(st, "sub", "UserPromptSubmit", json!({"prompt": "find the hooks"}), 5).1, 1);
-    copilot(st, "sub", "PreToolUse", json!({"tool_name": "Read", "tool_input": {"path": "/x/hooks.rs"}}), 6);
+    let task = json!({"tool_name": "Agent", "tool_use_id": "c1", "tool_input": {"agent_type": "explore", "description": "Find the hooks", "mode": "sync"}});
+    copilot(st, "s1", "PreToolUse", task.clone(), 3);
+    assert_eq!(copilot_sub(st, "sub", "s1", "UserPromptSubmit", json!({"prompt": "find the hooks"}), 4).1, 1);
+    copilot_sub(st, "sub", "s1", "PreToolUse", json!({"tool_name": "Read", "tool_input": {"path": "/x/hooks.rs"}}), 5);
     let s1 = &st.sessions["s1"];
     assert_eq!((s1.running_subagents(), s1.subagents[0].label()), (1, "Find the hooks"));
     assert_eq!((s1.subagents[0].activity.as_str(), s1.status), ("Read · hooks.rs", Status::Working));
-    assert_eq!(copilot(st, "sub", "Stop", json!({}), 7), (None, 1));
+    assert_eq!(copilot_sub(st, "sub", "s1", "Stop", json!({"stop_reason": "end_turn"}), 6), (None, 1));
     assert_eq!((st.sessions["s1"].running_subagents(), st.sessions["s1"].status), (0, Status::Working));
-    copilot(st, "sub", "SessionEnd", json!({}), 8);
-    assert_eq!(copilot(st, "s1", "Stop", json!({}), 9), (Some(Alert::Done), 1));
-    // One that starts without opening, after the other ended.
-    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "again"}), 10);
-    copilot(st, "s1", "PreToolUse", json!({"tool_name": "Task", "tool_input": {"agent_type": "explore"}}), 11);
-    assert_eq!(copilot(st, "sub2", "PreToolUse", json!({"tool_name": "Grep", "tool_input": {"pattern": "x"}}), 12).1, 1);
+    copilot(st, "s1", "PostToolUse", task, 7);
+    assert_eq!(copilot(st, "s1", "Stop", json!({}), 8), (Some(Alert::Done), 1));
+}
+
+#[test]
+fn copilot_subagents_of_versions_that_name_no_parent_join_the_one_mid_turn() {
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "look around"}), 1);
+    copilot(st, "s1", "PreToolUse", json!({"tool_name": "Agent", "tool_input": {"agent_type": "explore"}}), 2);
+    assert_eq!(copilot(st, "sub", "PreToolUse", json!({"tool_name": "Grep", "tool_input": {"pattern": "x"}}), 3).1, 1);
     assert_eq!(st.sessions["s1"].subagents[0].agent_type, "explore");
-    copilot(st, "sub2", "Stop", json!({}), 13);
-    copilot(st, "s1", "Stop", json!({}), 13);
-    // At its prompt, a new session in the same process (/clear) is one of its own.
-    assert_eq!(copilot(st, "s2", "SessionStart", json!({"source": "clear"}), 14).1, 2);
+    copilot(st, "sub", "Stop", json!({}), 4);
+    assert_eq!(copilot(st, "s1", "Stop", json!({}), 5), (Some(Alert::Done), 1));
+}
+
+#[test]
+fn a_second_copilot_session_in_the_process_is_one_of_its_own() {
+    // `/new` while the first is mid turn.
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "long work"}), 1);
+    copilot(st, "s2", "SessionStart", json!({"source": "new"}), 2);
+    copilot(st, "s2", "UserPromptSubmit", json!({"prompt": "other work"}), 3);
+    assert_eq!(copilot(st, "s2", "Stop", json!({}), 4), (Some(Alert::Done), 2));
+    assert_eq!((st.sessions["s1"].status, st.sessions["s1"].subagents.len()), (Status::Working, 0));
+}
+
+#[test]
+fn a_copilot_subagent_joins_the_parent_it_names() {
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "a"}), 1);
+    copilot(st, "s2", "SessionStart", json!({"source": "new"}), 2);
+    copilot(st, "s2", "UserPromptSubmit", json!({"prompt": "b"}), 3);
+    copilot_sub(st, "sub", "s1", "PreToolUse", json!({"tool_name": "Glob"}), 4);
+    assert_eq!((st.sessions["s1"].running_subagents(), st.sessions["s2"].running_subagents()), (1, 0));
+}
+
+#[test]
+fn a_copilot_subagent_first_heard_of_after_the_turn_joins_its_parent() {
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    copilot(st, "s1", "Stop", json!({}), 2);
+    assert_eq!(copilot_sub(st, "sub", "s1", "UserPromptSubmit", json!({"prompt": "look"}), 3).1, 1);
+    assert_eq!(st.sessions["s1"].running_subagents(), 1);
+}
+
+#[test]
+fn a_copilot_subagents_own_subagent_joins_the_session() {
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    copilot_sub(st, "sub", "s1", "PreToolUse", json!({"tool_name": "Agent"}), 2);
+    assert_eq!(copilot_sub(st, "subsub", "sub", "PreToolUse", json!({"tool_name": "Glob"}), 3).1, 1);
+    assert_eq!(st.sessions["s1"].running_subagents(), 2);
+}
+
+#[test]
+fn a_copilot_subagent_first_heard_of_after_its_session_is_not_shown() {
+    let mut st = State::default();
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    copilot(st, "s1", "SessionEnd", json!({"reason": "complete"}), 2);
+    assert_eq!(copilot_sub(st, "sub", "s1", "UserPromptSubmit", json!({"prompt": "look"}), 3).1, 0);
 }
 
 #[test]
@@ -933,29 +999,23 @@ fn compacting_does_not_lift_the_limit() {
     assert_eq!((s1.status, s1.limited), (Status::Error, true));
 }
 
-/// Apply a Copilot CLI event of `session`, all in one process.
-fn copilot_ev(st: &mut State, session: &str, event: &str, ts: u64) -> Option<Alert> {
-    let origin = Origin { agent_pid: Some(42), agent: Agent::Copilot, ..Origin::default() };
-    let payload = json!({"hook_event_name": event, "session_id": session, "cwd": "/x", "prompt": "go"});
-    st.apply(parse(&HookMsg { origin, payload, ts, takes_messages: false })?)
-}
-
 #[test]
 fn a_late_child_does_not_bring_its_parent_back() {
     let mut st = State::default();
-    copilot_ev(&mut st, "s1", "UserPromptSubmit", 1);
-    copilot_ev(&mut st, "sub", "SessionStart", 2);
-    copilot_ev(&mut st, "s1", "SessionEnd", 3);
-    copilot_ev(&mut st, "sub", "Stop", 4);
-    copilot_ev(&mut st, "sub", "SessionEnd", 5);
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    copilot(st, "sub", "UserPromptSubmit", json!({"prompt": "look"}), 2);
+    copilot(st, "s1", "SessionEnd", json!({}), 3);
+    copilot(st, "sub", "Stop", json!({}), 4);
     assert!(st.sessions.is_empty(), "{:?}", st.sessions.keys());
 }
 
 #[test]
 fn a_childs_events_are_shown_as_its_parents() {
     let mut st = State::default();
-    copilot_ev(&mut st, "s1", "UserPromptSubmit", 1);
-    copilot_ev(&mut st, "sub", "SessionStart", 2);
+    let st = &mut st;
+    copilot(st, "s1", "UserPromptSubmit", json!({"prompt": "go"}), 1);
+    copilot_sub(st, "sub", "s1", "UserPromptSubmit", json!({"prompt": "look"}), 2);
     assert_eq!((st.shown_as("sub"), st.shown_as("s1"), st.shown_as("other")), ("s1", "s1", "other"));
 }
 

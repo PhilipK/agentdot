@@ -31,10 +31,21 @@ mod imp {
         rest.split_whitespace().nth(1)?.parse().ok()
     }
 
-    fn comm(pid: u32) -> String {
-        std::fs::read_to_string(format!("/proc/{pid}/comm"))
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
+    /// What to call a process: its `comm`, unless that is what Node names its main thread. A
+    /// single file Node program, such as Copilot CLI, goes by the file it runs.
+    pub(super) fn called(comm: &str, exe: impl FnOnce() -> Option<String>) -> String {
+        if !matches!(comm, "MainThread" | "node-MainThread") {
+            return comm.to_string();
+        }
+        let Some(exe) = exe() else { return comm.to_string() };
+        // Replaced by an update while it runs.
+        let path = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
+        path.rsplit('/').next().unwrap_or(path).to_string()
+    }
+
+    fn name(pid: u32) -> String {
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        called(comm.trim(), || Some(std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned()))
     }
 
     pub fn ancestors(max: usize) -> Vec<(u32, String)> {
@@ -44,7 +55,7 @@ mod imp {
     pub fn chain_from(mut pid: u32, max: usize) -> Vec<(u32, String)> {
         let mut out = Vec::new();
         while pid > 1 && out.len() < max {
-            out.push((pid, comm(pid)));
+            out.push((pid, name(pid)));
             match parent_of(pid) {
                 Some(p) => pid = p,
                 None => break,
@@ -172,5 +183,26 @@ mod tests {
     fn reads_root_owned_process() {
         let (ppid, name) = super::imp::info(1).unwrap();
         assert_eq!((ppid, name.as_str()), (0, "launchd"));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::imp::called;
+
+    #[test]
+    fn programs_on_node_go_by_their_file() {
+        // Copilot CLI is a single file Node program, and Node names its main thread.
+        let called = |comm, exe: &str| called(comm, || Some(exe.to_string()));
+        assert_eq!(called("MainThread", "/opt/copilot"), "copilot");
+        assert_eq!(called("node-MainThread", "/opt/copilot"), "copilot");
+        // Updated while it runs.
+        assert_eq!(called("MainThread", "/opt/copilot (deleted)"), "copilot");
+    }
+
+    #[test]
+    fn other_programs_go_by_their_own_name() {
+        assert_eq!(called("claude", || Some("/opt/versions/2.1.0".into())), "claude");
+        assert_eq!(called("MainThread", || None), "MainThread");
     }
 }

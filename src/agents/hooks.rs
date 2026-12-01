@@ -18,8 +18,9 @@ pub fn session_id(p: &Value) -> Option<&str> {
 pub fn parse(msg: &HookMsg) -> Option<Event> {
     let p = &msg.payload;
     let subagent = p.get("agent_id").map(|id| bare_agent_id(id.as_str().unwrap_or_default()).to_string());
+    let session = session_id(p)?;
     Some(Event {
-        session: session_id(p)?.to_string(),
+        session: session.to_string(),
         at: msg.ts,
         origin: msg.origin.clone(),
         cwd: s(p, "cwd").map(str::to_string),
@@ -27,6 +28,8 @@ pub fn parse(msg: &HookMsg) -> Option<Event> {
         title: s(p, "session_title").map(|t| one_line(t, TITLE_MAX)),
         what: what(s(p, "hook_event_name")?, p, subagent.is_some()),
         subagent,
+        // Copilot CLI: what a subagent reports itself comes under its id as the session's.
+        parent: s(p, "parent_agent_id").filter(|_| s(p, "agent_id") == Some(session)).map(str::to_string),
     })
 }
 
@@ -71,8 +74,8 @@ fn what(event: &str, p: &Value, in_subagent: bool) -> What {
             "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => {
                 What::Asked { line: line("message", 80).unwrap_or_else(|| "Has a question".into()), how: Asking::Someone }
             }
-            // Copilot CLI says agent_idle.
-            "idle_prompt" | "agent_idle" => What::AtPrompt,
+            // Copilot CLI's agent_idle is about a background agent, and wakes the main one.
+            "idle_prompt" => What::AtPrompt,
             _ => What::Other,
         },
         "SubagentStart" => What::SubagentStarted { kind: s(p, "agent_type").unwrap_or("").to_string() },

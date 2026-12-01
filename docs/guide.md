@@ -364,7 +364,8 @@ macOS, hover is polled from the mouse position (AppKit sends no mouse moves to a
 so expanding can lag by up to 80 ms, and on macOS 14+ activating another app from the background
 can be refused, in which case agentimals falls back to `open -a`. Sessions only get reaped when the
 `claude` or `copilot` process is found in the hook's process chain, which needs a native binary
-(`claude`, `copilot`, or their `.exe`), not an npm install running under `node`.
+(`claude`, `copilot`, or their `.exe`), not one running under `node`. Copilot's npm package brings its
+native binary along.
 
 ### Linux
 
@@ -441,15 +442,18 @@ directory exists; run it again after installing Copilot CLI. Copilot sessions sh
 pill, tagged "Copilot" in the panel. The hooks use Copilot's Claude style event names
 (`PreToolUse`, `Stop`, ...), which make it send Claude shaped payloads. Differences from Claude Code:
 
-* Copilot runs a subagent as a session of its own. A new session in the same `copilot` process
-  while another there is mid turn counts as that one's subagent, so it shows as a dot rather than a
-  critter of its own.
+* Copilot runs a subagent as a session of its own that names its parent, so it shows as a dot there
+  rather than as a critter of its own. With versions that name no parent, it counts as one of the
+  session mid turn in the same `copilot` process.
 * Finished turns read "Done" instead of the last answer, as Copilot's stop event carries no text.
 * Permission prompts come from the `permission_prompt` notification; `PermissionRequest` is not
   hooked since Copilot fires it before deciding whether a prompt is needed.
 * Esc interrupts are not detected (agentimals only knows Claude's transcript format), so an
   interrupted session stays "working" until its next event.
-* Only errors Copilot cannot retry past (`recoverable: false`) turn a session red.
+* Only errors Copilot cannot retry past (`recoverable: false`) turn a session red. Copilot 1.0.118
+  says `recoverable: true` of errors that end the turn as well, so a session stays "working" after those.
+* Copilot denies every tool call whose `PreToolUse` hook fails, so its hook commands always succeed,
+  even when the binary is gone.
 
 `agentimals uninstall` removes the file again.
 
