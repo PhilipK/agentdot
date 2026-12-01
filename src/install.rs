@@ -196,6 +196,21 @@ fn read_settings(path: &Path) -> Result<Value, String> {
     }
 }
 
+/// Take our hooks and status line out of the settings at `path`.
+fn uninstall_claude(path: &Path) -> Result<(), String> {
+    // Copilot CLI may be all there is.
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut settings = strip(read_settings(path)?);
+    let unwrapped = unwrap_statusline(&mut settings);
+    write_settings(path, &settings)?;
+    if unwrapped {
+        let _ = std::fs::remove_file(crate::statusline::wrapped_path());
+    }
+    Ok(())
+}
+
 /// Replace the settings in one step, so nobody finds half a file. The first backup is kept: it
 /// has the settings as they were before agentimals.
 fn write_settings(path: &Path, v: &Value) -> Result<(), String> {
@@ -205,6 +220,7 @@ fn write_settings(path: &Path, v: &Value) -> Result<(), String> {
         Ok(real) => real,
         Err(_) => std::fs::read_link(path).map_or(path.to_path_buf(), |to| path.with_file_name(to)),
     };
+    create_parent(&target).map_err(|e| format!("{}: {e}", path.display()))?;
     let old = std::fs::metadata(&target).ok();
     let backup = path.with_extension("json.agentimals-backup");
     if old.is_some() && std::fs::symlink_metadata(&backup).is_err() {
@@ -264,12 +280,7 @@ pub fn install() -> Result<(), String> {
 }
 
 pub fn uninstall() -> Result<(), String> {
-    let mut settings = strip(read_settings(&settings_path())?);
-    let unwrapped = unwrap_statusline(&mut settings);
-    write_settings(&settings_path(), &settings)?;
-    if unwrapped {
-        let _ = std::fs::remove_file(crate::statusline::wrapped_path());
-    }
+    uninstall_claude(&settings_path())?;
     uninstall_copilot();
     autostart::uninstall();
     println!("agentimals hooks and autostart removed");
@@ -552,6 +563,24 @@ mod tests {
         let utf16: Vec<u8> = "\u{feff}{\"permissions\": {}}".encode_utf16().flat_map(u16::to_le_bytes).collect();
         std::fs::write(&path, utf16).unwrap();
         assert!(super::read_settings(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_get_their_folder() {
+        let (dir, _) = settings_file("folder");
+        let path = dir.join(".claude/settings.json");
+        super::write_settings(&path, &json!({"n": 1})).unwrap();
+        assert_eq!(super::read_settings(&path), Ok(json!({"n": 1})));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn uninstall_without_settings_makes_none() {
+        let (dir, path) = settings_file("none");
+        assert_eq!(super::uninstall_claude(&path), Ok(()));
+        assert_eq!(super::uninstall_claude(&dir.join(".claude/settings.json")), Ok(()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
