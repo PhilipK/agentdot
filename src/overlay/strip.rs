@@ -23,7 +23,15 @@ pub(super) struct StripParts {
     pub(super) lv: LimitView,
 }
 
-pub(super) fn draw_strip(p: &mut Painter, w: f32, mid: f32, sessions: &[Session], parts: &StripParts, t: f32, mut st: Style) {
+pub(super) fn draw_strip(
+    p: &mut Painter,
+    w: f32,
+    mid: f32,
+    sessions: &[Session],
+    parts: &StripParts,
+    t: f32,
+    mut st: Style,
+) {
     if sessions.is_empty() && parts.countdown.is_none() {
         p.ring(w / 2.0, mid, 2.5, 1.1, p.pal.faint.a(0.8));
         return;

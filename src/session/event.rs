@@ -25,29 +25,56 @@ pub struct Event {
 #[derive(Clone, Debug)]
 pub enum What {
     /// A session opened; `fresh` when it starts a new job rather than resuming one.
-    Opened { fresh: bool },
+    Opened {
+        fresh: bool,
+    },
     Closed,
     /// The user sent a prompt.
     Prompted(String),
     ToolStarted(Tool),
     ToolFinished(Tool, ToolResult),
     /// Waits for the user, with a permission prompt or a question. `line` is what it asks.
-    Asked { line: String, how: Asking },
+    Asked {
+        line: String,
+        how: Asking,
+    },
     /// Auto mode refused a tool call and carries on without it.
-    Denied { what: String, reason: Option<String> },
-    CompactionStarted { manual: bool },
+    Denied {
+        what: String,
+        reason: Option<String>,
+    },
+    CompactionStarted {
+        manual: bool,
+    },
     /// `restarted` when the session opening again tells.
-    CompactionFinished { restarted: bool },
-    TaskCreated { id: Option<String>, subject: Option<String> },
-    TaskCompleted { id: Option<String>, subject: Option<String> },
+    CompactionFinished {
+        restarted: bool,
+    },
+    TaskCreated {
+        id: Option<String>,
+        subject: Option<String>,
+    },
+    TaskCompleted {
+        id: Option<String>,
+        subject: Option<String>,
+    },
     /// Sits at its prompt.
     AtPrompt,
-    SubagentStarted { kind: String },
-    SubagentStopped { answer: Option<String> },
+    SubagentStarted {
+        kind: String,
+    },
+    SubagentStopped {
+        answer: Option<String>,
+    },
     /// The turn ended, with this last answer.
-    Finished { answer: Option<String> },
+    Finished {
+        answer: Option<String>,
+    },
     /// The turn died. `limit` has what was said about a rate limit, if that is why.
-    Failed { error: String, limit: Option<String> },
+    Failed {
+        error: String,
+        limit: Option<String>,
+    },
     /// Nothing more than a sign of life.
     Other,
 }
@@ -82,8 +109,14 @@ pub enum Action {
     /// Runs a shell command.
     Shell(String),
     /// Starts a subagent.
-    Spawn { kind: String, description: Option<String> },
-    CreateTask { subject: Option<String>, active_form: Option<String> },
+    Spawn {
+        kind: String,
+        description: Option<String>,
+    },
+    CreateTask {
+        subject: Option<String>,
+        active_form: Option<String>,
+    },
     ChangeTask(TaskChange),
     /// Replaces the task list.
     SetTasks(Vec<Task>),

@@ -1,8 +1,8 @@
 //! The message box (`agentimalsd message <session>`, opened from a speech bubble): one line to type a message in. Enter hands
 //! it to the daemon, which keeps it for the session's Stop hook; Esc closes the window.
 
-use crate::ipc::{self, Request};
 use super::canvas::Canvas;
+use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Palette};
 use crate::text::message_line;
 use std::io::BufRead;

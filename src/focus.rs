@@ -47,9 +47,7 @@ fn select_tab(origin: &Origin) -> Origin {
         if let Some(i) = chain.iter().position(|(_, n)| n == "kitty")
             && i > 0
         {
-            let derived = std::env::var("XDG_RUNTIME_DIR")
-                .ok()
-                .map(|d| format!("unix:{d}/kitty-{}", chain[i].0));
+            let derived = std::env::var("XDG_RUNTIME_DIR").ok().map(|d| format!("unix:{d}/kitty-{}", chain[i].0));
             let matcher = format!("pid:{}", chain[i - 1].0);
             for to in derived.iter().chain(&origin.kitty_listen_on) {
                 if kitty_focus(to, &matcher) {
@@ -79,12 +77,7 @@ fn select_tab(origin: &Origin) -> Origin {
 #[cfg(unix)]
 fn quiet(cmd: &mut std::process::Command) -> bool {
     use std::process::Stdio;
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
 }
 
 /// Candidates for a CLI tool. launchd starts the daemon with a bare PATH, so on macOS also try
@@ -176,13 +169,8 @@ mod tmux {
 
     fn run(socket: &str, args: &[&str]) -> Option<String> {
         for bin in super::bins("tmux") {
-            let out = Command::new(bin)
-                .arg("-S")
-                .arg(socket)
-                .args(args)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output();
+            let out =
+                Command::new(bin).arg("-S").arg(socket).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output();
             match out {
                 Ok(o) if o.status.success() => return Some(String::from_utf8_lossy(&o.stdout).into_owned()),
                 Ok(_) => return None,
@@ -213,9 +201,7 @@ mod tmux {
                 Some((pid, tty, sess, activity))
             })
             .collect();
-        let newest = |on: bool| {
-            parsed.iter().filter(|c| !on || c.2 == session).max_by_key(|c| c.3)
-        };
+        let newest = |on: bool| parsed.iter().filter(|c| !on || c.2 == session).max_by_key(|c| c.3);
         let (c, switch) = match newest(true) {
             Some(c) => (c, false),
             None => (newest(false)?, true),
@@ -228,7 +214,8 @@ mod tmux {
         let socket = socket(tmux)?;
         let session = run(socket, &["display-message", "-p", "-t", pane, "#{session_id}"])?;
         let session = session.trim();
-        let clients = run(socket, &["list-clients", "-F", "#{client_pid} #{client_tty} #{session_id} #{client_activity}"])?;
+        let clients =
+            run(socket, &["list-clients", "-F", "#{client_pid} #{client_tty} #{session_id} #{client_activity}"])?;
         let picked = pick(&clients, session);
         if let Some((c, true)) = &picked {
             run(socket, &["switch-client", "-c", &c.tty, "-t", session]);
@@ -415,8 +402,7 @@ mod imp {
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow,
-        GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
     struct Search<'a> {

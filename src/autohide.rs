@@ -18,9 +18,7 @@ pub fn wants_attention(status: Status, seen: bool, since: u64, now: u64, linger_
 
 /// Whether the auto hidden overlay should show itself for these (visible, not dismissed) sessions.
 pub fn should_show(sessions: &[&Session], now: u64, linger_ms: u64) -> bool {
-    sessions
-        .iter()
-        .any(|s| wants_attention(s.status, s.seen, s.since, now, linger_ms))
+    sessions.iter().any(|s| wants_attention(s.status, s.seen, s.since, now, linger_ms))
 }
 
 /// Runtime choice from `agentimals autohide`, overriding the config. None when never toggled.

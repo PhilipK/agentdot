@@ -12,7 +12,10 @@ use crate::render::{Fonts, Painter, Palette, Rgba};
 use crate::session::{Busy, Session, Status, Stood};
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
-use tiny_skia::{BlendMode, FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, SpreadMode, Transform};
+use tiny_skia::{
+    BlendMode, FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
+    SpreadMode, Transform,
+};
 
 const PIT: Rgba = Rgba::hex(0x0a0706);
 const RIM: Rgba = Rgba::hex(0x6e8a5c);
@@ -273,22 +276,17 @@ fn mound(p: &mut Painter, cx: f32, gy: f32, r: f32, age: f32) {
 
 /// An animal in its hole on the ground at (`gx`, `gy`), its head `lift` radii up.
 #[allow(clippy::too_many_arguments)]
-fn stand(
-    p: &mut Painter,
-    gx: f32,
-    gy: f32,
-    r: f32,
-    s: &Who,
-    lift: f32,
-    hole: f32,
-    pose: &Pose,
-    here: bool,
-    t: f32,
-) {
+fn stand(p: &mut Painter, gx: f32, gy: f32, r: f32, s: &Who, lift: f32, hole: f32, pose: &Pose, here: bool, t: f32) {
     let pal = p.pal;
     let animal = s.animal;
     let Coat { main, dark, light, .. } = animal.coat();
-    let dim = if s.quiet { 0.4 } else if s.hush { 0.36 } else { 0.0 };
+    let dim = if s.quiet {
+        0.4
+    } else if s.hush {
+        0.36
+    } else {
+        0.0
+    };
     let asking = here && s.status == Status::NeedsInput;
     let (feet, dizzy) = (here && s.feet && !s.fine, here && s.feet && s.fine);
     let light_c = match s.status {
@@ -314,7 +312,9 @@ fn stand(
     let (left, up, down) = (1.9 * r, (CEILING + 0.4) * r, 0.5 * r);
     let scale = p.scale;
     let (w, h) = ((2.0 * left * scale).ceil() as u32, ((up + down) * scale).ceil() as u32);
-    let (Some(mut pix), Some(mut mask)) = (Pixmap::new(w.max(1), h.max(1)), Mask::new(w.max(1), h.max(1))) else { return };
+    let (Some(mut pix), Some(mut mask)) = (Pixmap::new(w.max(1), h.max(1)), Mask::new(w.max(1), h.max(1))) else {
+        return;
+    };
     {
         let mut q = Painter { pix: &mut pix, scale, fonts: p.fonts, pal };
         // A full belly shows in the cheeks.
@@ -336,17 +336,31 @@ fn stand(
                 pen.oval(0.0, -lift + 1.35, 0.52, 0.6, light);
             }
             if asking || s.waving {
-                let wave = if s.seen && asking { 0.0 } else { (t * 9.0).sin() * 0.16 * (if s.waving { 1.0 } else { 0.4 - pose.dy * 1.8 }) };
+                let wave = if s.seen && asking {
+                    0.0
+                } else {
+                    (t * 9.0).sin() * 0.16 * (if s.waving { 1.0 } else { 0.4 - pose.dy * 1.8 })
+                };
                 pen.line(&[(0.72, -lift + 1.05), (1.34 + wave, -lift + 0.12)], 0.38, main);
                 pen.oval(1.38 + wave, -lift - 0.02, 0.27, 0.27, light);
                 pen.line(&[(-0.72, -lift + 1.05), (-1.05, -lift + 1.55)], 0.36, main);
             }
-            let mut at = Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim, turn: Transform::identity() };
+            let mut at =
+                Pen { p: &mut *pen.p, x: left, y: up - lift * r, r, sx, sy: 1.0, dim, turn: Transform::identity() };
             head(&mut at, animal, pose, s.worn);
             if let Some((what, part)) = s.held {
                 // Up out of the hole with its head, and down into it.
                 let below = (1.0 - part * (2.0 - part)) * 0.9 + (HOLD - lift).max(0.0);
-                let mut pen = Pen { p: &mut q, x: left, y: up + below * r, r, sx: 1.0, sy: 1.0, dim, turn: Transform::identity() };
+                let mut pen = Pen {
+                    p: &mut q,
+                    x: left,
+                    y: up + below * r,
+                    r,
+                    sx: 1.0,
+                    sy: 1.0,
+                    dim,
+                    turn: Transform::identity(),
+                };
                 prop::draw(&mut pen, animal, what, lift, pose, pal.working.a(1.0), t);
             }
         }
@@ -459,7 +473,9 @@ fn wide(d: Den, r: f32) -> f32 {
 /// The front of a hole's rim, or the first `part` of it from the left.
 fn arc(x: f32, rx: f32, ry: f32, part: f32) -> impl Iterator<Item = (f32, f32)> {
     let (from, to) = (15.0 / 16.0, 15.0 / 16.0 - 14.0 / 16.0 * part);
-    (0..=40).map(move |i| (from + (to - from) * i as f32 / 40.0) * PI).map(move |a| (x + a.cos() * rx, 0.06 + a.sin() * ry))
+    (0..=40)
+        .map(move |i| (from + (to - from) * i as f32 / 40.0) * PI)
+        .map(move |a| (x + a.cos() * rx, 0.06 + a.sin() * ry))
 }
 
 /// What one at work is busy with, on a stick beside it like the other signs, or in a thought.
@@ -507,14 +523,8 @@ const DAY: [(f32, u32, u32); 5] = [
 ];
 
 /// The same in a landscape with more to it: from blue to dusk by way of lilac rather than of gray.
-const FINE_DAY: [(f32, u32, u32); 6] = [
-    DAY[0],
-    (0.45, 0x2a6190, 0x55a0b4),
-    (0.6, 0x4560a6, 0x9a80cc),
-    (0.75, 0x54387a, 0xb0687e),
-    DAY[3],
-    DAY[4],
-];
+const FINE_DAY: [(f32, u32, u32); 6] =
+    [DAY[0], (0.45, 0x2a6190, 0x55a0b4), (0.6, 0x4560a6, 0x9a80cc), (0.75, 0x54387a, 0xb0687e), DAY[3], DAY[4]];
 
 impl Sky {
     fn colors(self) -> (Rgba, Rgba) {
@@ -602,9 +612,32 @@ impl View {
 /// column, `r` in radius) a ledge for each but the last, which stands on the ground. `at` is its
 /// top left corner in `p`. With a `meadow` there is more to it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn landscape(p: &mut Painter, at: (f32, f32), size: (f32, f32), long: f32, sky: Sky, middle: f32, r: f32, rows: Option<&[f32]>, t: f32, alpha: f32, hush: bool, meadow: Option<&Meadow>) {
+pub(crate) fn landscape(
+    p: &mut Painter,
+    at: (f32, f32),
+    size: (f32, f32),
+    long: f32,
+    sky: Sky,
+    middle: f32,
+    r: f32,
+    rows: Option<&[f32]>,
+    t: f32,
+    alpha: f32,
+    hush: bool,
+    meadow: Option<&Meadow>,
+) {
     let scale = p.scale;
-    let view = View { scale, size, long, sky, middle, r, rows: rows.map(<[f32]>::to_vec), hush, grown: meadow.map(Meadow::grown) };
+    let view = View {
+        scale,
+        size,
+        long,
+        sky,
+        middle,
+        r,
+        rows: rows.map(<[f32]>::to_vec),
+        hush,
+        grown: meadow.map(Meadow::grown),
+    };
     let paint = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };
     let (x, y) = ((at.0 * scale).round() as i32, (at.1 * scale).round() as i32);
     let mut show = |pix: &Pixmap| p.pix.draw_pixmap(x, y, pix.as_ref(), &paint, Transform::identity(), None);

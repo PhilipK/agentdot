@@ -33,7 +33,8 @@ fn portrait(s: &Session, look: Look, detail: bool, fonts: &mut Fonts) -> Vec<[u8
     pix.fill(tiny_skia::Color::from_rgba8(17, 17, 27, 255));
     let mut p = Painter { pix: &mut pix, scale: 1.0, fonts, pal };
     let scene = Scene { look, detail, ..Scene::default() };
-    let f = Figure { s, i: 0, x: w / 2.0, y: h / 2.0 + CRITTER_LOW, r: CRITTER_DOT / 2.0, now: s.since + 60_000, t: 0.3 };
+    let f =
+        Figure { s, i: 0, x: w / 2.0, y: h / 2.0 + CRITTER_LOW, r: CRITTER_DOT / 2.0, now: s.since + 60_000, t: 0.3 };
     art::draw(&mut p, &f, &scene);
     pix.data().as_chunks::<4>().0.to_vec()
 }
@@ -65,7 +66,13 @@ fn animals_and_states_are_told_apart_at_a_glance() {
         }
         for animal in Animal::ALL {
             wear(&mut s, animal);
-            let states = [(Status::Idle, true), (Status::Working, false), (Status::Done, false), (Status::NeedsInput, false), (Status::Error, false)];
+            let states = [
+                (Status::Idle, true),
+                (Status::Working, false),
+                (Status::Done, false),
+                (Status::NeedsInput, false),
+                (Status::Error, false),
+            ];
             let looks = states.map(|(status, seen)| {
                 (s.status, s.seen) = (status, seen);
                 portrait(&s, look, detail, &mut fonts)
@@ -88,7 +95,8 @@ fn every_style_draws_every_state_everywhere() {
     let all = [Status::Idle, Status::Working, Status::Done, Status::NeedsInput, Status::Error];
     for (i, status) in all.into_iter().enumerate() {
         let s = core.state.sessions.get_mut(&format!("s{i}")).unwrap();
-        (s.status, s.activity) = (status, "Allow? Bash · Run database migration: npm run migrate on staging now".into());
+        (s.status, s.activity) =
+            (status, "Allow? Bash · Run database migration: npm run migrate on staging now".into());
     }
     for style in [Art::Burrow, Art::Tiles] {
         for (layout, large, expanded) in [
@@ -124,7 +132,8 @@ fn whoever_calls_stands_out_in_a_burrow() {
     let light = |core: &mut Core, i: usize| {
         let pix = core.render(w, h, 1.0).unwrap();
         let x0 = PAD as u32 + i as u32 * (CRITTER_DOT + CRITTER_GAP) as u32;
-        let at = |x: u32, y: u32| pix.pixel(x0 + x, y).map_or(0, |p| p.red() as u32 + p.green() as u32 + p.blue() as u32);
+        let at =
+            |x: u32, y: u32| pix.pixel(x0 + x, y).map_or(0, |p| p.red() as u32 + p.green() as u32 + p.blue() as u32);
         (2..CRITTER_DOT as u32 * 30).map(|k| at(k % 18, 2 + k / 18)).sum::<u32>()
     };
     let calm = [0, 1, 2].map(|i| light(&mut core, i));
@@ -148,7 +157,8 @@ fn large_animals_hold_what_they_work_with_and_show_their_eyes() {
         // Above the ground, where the eyes are.
         pix[..(CRITTER_DOT + CRITTER_GAP) as usize * 26].iter().filter(dark).count()
     };
-    let busy = [Busy::Read, Busy::Write, Busy::Search, Busy::Run, Busy::Web, Busy::Plan, Busy::Wait, Busy::Tool, Busy::Think];
+    let busy =
+        [Busy::Read, Busy::Write, Busy::Search, Busy::Run, Busy::Web, Busy::Plan, Busy::Wait, Busy::Tool, Busy::Think];
     for animal in Animal::ALL {
         s.critter.as_mut().unwrap().animal = animal;
         s.subagents = vec![crate::session::Subagent::default()];
@@ -206,7 +216,9 @@ fn a_flower_grows_for_each_finished_turn_in_a_large_burrow() {
     small.cfg.large = Large::Off;
     assert_eq!(yolk(&mut small), 0);
     // Every other way of drawing it works too.
-    for (layout, expanded, used) in [(Layout::Vertical, false, 20.0), (Layout::Horizontal, true, 20.0), (Layout::Vertical, false, 100.0)] {
+    for (layout, expanded, used) in
+        [(Layout::Vertical, false, 20.0), (Layout::Horizontal, true, 20.0), (Layout::Vertical, false, 100.0)]
+    {
         let mut core = planted(9);
         (core.cfg.layout, core.cfg.large, core.expanded) = (layout, Large::Both, expanded);
         if used >= 100.0 {
@@ -267,7 +279,9 @@ fn a_ring_marks_the_pace_in_the_sky() {
 
 #[test]
 fn stars_twinkle_behind_a_night_that_stands_still() {
-    for (layout, large) in [(Layout::Horizontal, Large::Off), (Layout::Horizontal, Large::Pill), (Layout::Vertical, Large::Pill)] {
+    for (layout, large) in
+        [(Layout::Horizontal, Large::Off), (Layout::Horizontal, Large::Pill), (Layout::Vertical, Large::Pill)]
+    {
         let mut core = burrow_core(&FOUR, 100.0, 0);
         (core.cfg.layout, core.cfg.large) = (layout, large);
         core.state.limits.hit = Some(Hit { until: now_ms() + 60_000, weekly: false, at: now_ms() });
@@ -281,7 +295,10 @@ fn stars_twinkle_behind_a_night_that_stands_still() {
         let row = |pix: &Pixmap, y: u32| (0..w).map(|x| pix.pixel(x, y).unwrap()).collect::<Vec<_>>();
         assert!((0..h / 4).any(|y| row(&a, y) != row(&b, y)), "{layout:?} {large:?}");
         for pix in [&a, &b] {
-            assert_eq!([(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| pix.pixel(x, y).unwrap().alpha()), [0; 4]);
+            assert_eq!(
+                [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| pix.pixel(x, y).unwrap().alpha()),
+                [0; 4]
+            );
             assert_eq!(pix.pixel(w / 2, h - 3).unwrap().alpha(), 255);
         }
     }
@@ -298,7 +315,9 @@ fn the_rim_fills_as_tasks_get_done() {
         s.status = status;
         let pix = shot(&mut core, 4.0);
         let x = |k: usize| k % pix.width() as usize;
-        let near = |p: &tiny_skia::PremultipliedColorU8| p.red().abs_diff(mint.0) < 8 && p.green().abs_diff(mint.1) < 8 && p.blue().abs_diff(mint.2) < 8;
+        let near = |p: &tiny_skia::PremultipliedColorU8| {
+            p.red().abs_diff(mint.0) < 8 && p.green().abs_diff(mint.1) < 8 && p.blue().abs_diff(mint.2) < 8
+        };
         let lit: Vec<usize> = pix.pixels().iter().enumerate().filter(|(_, p)| near(p)).map(|(k, _)| x(k)).collect();
         (lit.len(), lit.into_iter().max().unwrap_or_default())
     };
@@ -351,7 +370,9 @@ fn neighbours_in_the_same_checkout_share_a_hole() {
         let pix = shot(core, 4.0);
         let x0 = (PAD + CRITTER_DOT + CRITTER_GAP / 2.0) * 4.0;
         let y = ((CRITTER_PILL_H / 2.0 + CRITTER_LOW + CRITTER_DOT / 2.0 * burrow::GROUND) * 4.0) as u32;
-        let dark = |x: u32, y: u32| pix.pixel(x, y).is_some_and(|p| (p.red() as u32 + p.green() as u32 + p.blue() as u32) < 60);
+        let dark = |x: u32, y: u32| {
+            pix.pixel(x, y).is_some_and(|p| (p.red() as u32 + p.green() as u32 + p.blue() as u32) < 60)
+        };
         (0..100).filter(|k| dark(x0 as u32 - 5 + k % 10, y - 5 + k / 10)).count()
     };
     assert!(pit(&mut editing(&[])) < 10);
@@ -363,7 +384,11 @@ fn neighbours_in_the_same_checkout_share_a_hole() {
     assert!(rims(&[0, 2]) > 100 && rims(&[0, 1, 2]) > rims(&[0, 1]));
     // Every other way of drawing it still works, all three in one hole too.
     for style in [Art::Burrow, Art::Tiles] {
-        for (layout, large, expanded) in [(Layout::Horizontal, Large::Both, false), (Layout::Vertical, Large::Off, false), (Layout::Horizontal, Large::Off, true)] {
+        for (layout, large, expanded) in [
+            (Layout::Horizontal, Large::Both, false),
+            (Layout::Vertical, Large::Off, false),
+            (Layout::Horizontal, Large::Off, true),
+        ] {
             let mut core = editing(&[0, 1, 2]);
             (core.cfg.style, core.cfg.layout, core.cfg.large, core.expanded) = (style, layout, large, expanded);
             shot(&mut core, 2.0);

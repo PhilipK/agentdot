@@ -83,7 +83,8 @@ fn the_panel_keeps_the_pills_order_whatever_happens() {
     let mut core = pill_core(4);
     let ids = |core: &Core| core.lineup().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     let order = ["s0", "s1", "s2", "s3"];
-    for (id, status) in [("s0", Status::Idle), ("s2", Status::NeedsInput), ("s3", Status::Error), ("s1", Status::Done)] {
+    for (id, status) in [("s0", Status::Idle), ("s2", Status::NeedsInput), ("s3", Status::Error), ("s1", Status::Done)]
+    {
         core.state.sessions.get_mut(id).unwrap().status = status;
         for (expanded, hover) in [(false, None), (true, None), (true, Some((10.0, 10.0)))] {
             (core.expanded, core.hover) = (expanded, hover);
@@ -124,7 +125,12 @@ fn the_panel_fits_the_screen() {
     for s in core.state.sessions.values_mut() {
         (s.title, s.branch) = (Some("Title".into()), Some("main".into()));
     }
-    for (id, status, seen) in [("s3", Status::NeedsInput, true), ("s4", Status::Error, false), ("s5", Status::Done, true), ("s6", Status::Done, false)] {
+    for (id, status, seen) in [
+        ("s3", Status::NeedsInput, true),
+        ("s4", Status::Error, false),
+        ("s5", Status::Done, true),
+        ("s6", Status::Done, false),
+    ] {
         let s = core.state.sessions.get_mut(id).unwrap();
         (s.status, s.seen) = (status, seen);
     }
@@ -170,7 +176,8 @@ fn rows_fill_the_panel_without_gaps() {
     let mut core = pill_core(4);
     core.expanded = true;
     let s = core.state.sessions.get_mut("s1").unwrap();
-    (s.status, s.activity) = (Status::NeedsInput, "Allow? Bash · a rather long command that takes more than a single line".into());
+    (s.status, s.activity) =
+        (Status::NeedsInput, "Allow? Bash · a rather long command that takes more than a single line".into());
     core.state.sessions.get_mut("s2").unwrap().status = Status::Idle;
     core.state.sessions.get_mut("s3").unwrap().branch = Some("main".into());
     for height in [None, Some(150.0)] {

@@ -75,9 +75,10 @@ fn what(event: &str, p: &Value, in_subagent: bool) -> What {
         // Copilot CLI sends Notification fields in camelCase.
         "Notification" => match any(p, &["notification_type", "notificationType"]).unwrap_or("") {
             "permission_prompt" => What::Asked { line: line("message", 80).unwrap_or_default(), how: Asking::Again },
-            "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => {
-                What::Asked { line: line("message", 80).unwrap_or_else(|| "Has a question".into()), how: Asking::Someone }
-            }
+            "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input" => What::Asked {
+                line: line("message", 80).unwrap_or_else(|| "Has a question".into()),
+                how: Asking::Someone,
+            },
             // Copilot CLI's agent_idle is about a background agent, and wakes the main one.
             "idle_prompt" => What::AtPrompt,
             _ => What::Other,

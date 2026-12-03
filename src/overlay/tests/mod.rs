@@ -1,6 +1,6 @@
-mod looks;
 mod cast;
 mod lineup;
+mod looks;
 mod messages;
 mod morph;
 mod panel;
@@ -29,7 +29,12 @@ use tiny_skia::Pixmap;
 fn session(i: usize) -> Session {
     let now = now_ms();
     let started = now - 100_000 + i as u64;
-    Session { status: Status::Working, activity: String::new(), started, ..Session::new(format!("s{i}"), format!("/src/p{i}"), now) }
+    Session {
+        status: Status::Working,
+        activity: String::new(),
+        started,
+        ..Session::new(format!("s{i}"), format!("/src/p{i}"), now)
+    }
 }
 
 fn bar_core(n: usize) -> Core {

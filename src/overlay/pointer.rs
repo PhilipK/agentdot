@@ -51,9 +51,10 @@ impl Core {
     /// What is under the pointer, if anything.
     pub(super) fn hit(&self, x: f64, y: f64) -> Option<Target> {
         if let Some(aim) = self.aim.as_ref().filter(|_| self.expanded && !self.hover_strip)
-            && self.view().sessions.iter().any(|s| s.id == aim.id) {
-                return Some(Target::Session(aim.id.clone()));
-            }
+            && self.view().sessions.iter().any(|s| s.id == aim.id)
+        {
+            return Some(Target::Session(aim.id.clone()));
+        }
         // Nothing holds still to be clicked on its way.
         if self.morph.is_some() && !self.hover_strip {
             return None;

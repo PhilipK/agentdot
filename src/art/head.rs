@@ -360,9 +360,13 @@ pub(super) fn head(pen: &mut Pen, animal: Animal, pose: &Pose, worn: Accessory) 
             }
             // Tufts of fur behind a face that narrows to the chin, and a mask over its lower half.
             for d in sides {
-                pen.poly(&[(0.84 * d, -0.2), (1.16 * d, 0.3), (0.92 * d, 0.3), (0.98 * d, 0.56), (0.5 * d, 0.7)], light);
+                pen.poly(
+                    &[(0.84 * d, -0.2), (1.16 * d, 0.3), (0.92 * d, 0.3), (0.98 * d, 0.56), (0.5 * d, 0.7)],
+                    light,
+                );
             }
-            let face = [(0.0, -0.88), (0.52, -0.78), (0.93, -0.36), (0.98, 0.04), (0.7, 0.48), (0.36, 0.8), (0.0, 0.98)];
+            let face =
+                [(0.0, -0.88), (0.52, -0.78), (0.93, -0.36), (0.98, 0.04), (0.7, 0.48), (0.36, 0.8), (0.0, 0.98)];
             let mask = [(0.0, 0.36), (0.2, 0.36), (0.5, 0.2), (0.9, 0.16), (0.69, 0.48), (0.35, 0.79), (0.0, 0.97)];
             pen.poly(&rounded(&face), main);
             pen.poly(&rounded(&mask), light);

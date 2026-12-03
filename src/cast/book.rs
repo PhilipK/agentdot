@@ -76,9 +76,10 @@ impl Book {
         }
         let tmp = path.with_extension("json.tmp");
         if let Ok(json) = serde_json::to_vec(self)
-            && std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(tmp, path);
-            }
+            && std::fs::write(&tmp, json).is_ok()
+        {
+            let _ = std::fs::rename(tmp, path);
+        }
     }
 
     /// Repositories by full path with their animal, most recently used first.
@@ -100,7 +101,9 @@ impl Book {
         }
         self.sessions.insert(id.to_string(), Kept { pet, saved: now });
         while self.sessions.len() > BOOK_MAX {
-            let Some(oldest) = self.sessions.iter().min_by_key(|(_, k)| k.saved).map(|(id, _)| id.clone()) else { break };
+            let Some(oldest) = self.sessions.iter().min_by_key(|(_, k)| k.saved).map(|(id, _)| id.clone()) else {
+                break;
+            };
             self.sessions.remove(&oldest);
         }
         true

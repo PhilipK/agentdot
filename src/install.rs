@@ -2,7 +2,7 @@
 //! the overlay at login:
 //! a systemd user service on Linux, a LaunchAgent on macOS, a Run registry value on Windows.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const EVENTS: &[&str] = &[
@@ -63,8 +63,7 @@ fn copilot_hooks(exe: &Path) -> Value {
     let bash = format!("{} hook || true", if cfg!(windows) { quoted.replace('\\', "/") } else { quoted });
     let powershell = format!("try {{ & '{}' hook }} catch {{}}; exit 0", path.replace('\'', "''"));
     let entry = json!([{"type": "command", "bash": bash, "powershell": powershell, "timeoutSec": 5}]);
-    let hooks: serde_json::Map<String, Value> =
-        COPILOT_EVENTS.iter().map(|e| (e.to_string(), entry.clone())).collect();
+    let hooks: serde_json::Map<String, Value> = COPILOT_EVENTS.iter().map(|e| (e.to_string(), entry.clone())).collect();
     json!({"version": 1, "hooks": hooks})
 }
 
@@ -268,17 +267,10 @@ pub fn install() -> Result<(), String> {
     let mut settings = strip(read_settings(&settings_path())?);
     replace_agentdot();
     wrap_statusline(&mut settings, &statusline)?;
-    let hooks = settings
-        .as_object_mut()
-        .ok_or("settings.json is not an object")?
-        .entry("hooks")
-        .or_insert_with(|| json!({}));
+    let hooks =
+        settings.as_object_mut().ok_or("settings.json is not an object")?.entry("hooks").or_insert_with(|| json!({}));
     for event in EVENTS {
-        let list = hooks
-            .as_object_mut()
-            .ok_or("hooks is not an object")?
-            .entry(*event)
-            .or_insert_with(|| json!([]));
+        let list = hooks.as_object_mut().ok_or("hooks is not an object")?.entry(*event).or_insert_with(|| json!([]));
         list.as_array_mut()
             .ok_or("hook list is not an array")?
             .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
@@ -408,11 +400,8 @@ mod autostart {
         std::fs::write(&path, plist).map_err(|e| e.to_string())?;
         // Replace a loaded older copy.
         let _ = Command::new("launchctl").args(["bootout", &format!("{}/{LABEL}", domain())]).output();
-        let ok = Command::new("launchctl")
-            .args(["bootstrap", &domain()])
-            .arg(&path)
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok =
+            Command::new("launchctl").args(["bootstrap", &domain()]).arg(&path).status().is_ok_and(|s| s.success());
         if !ok {
             return Err("launchctl bootstrap failed".into());
         }

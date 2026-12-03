@@ -1,8 +1,8 @@
 //! Where a session works, for the branch it shows: sessions often stay in the main checkout while
 //! working in a worktree.
 
-use super::{Session, Status};
 use super::event::Action;
+use super::{Session, Status};
 use crate::repo::{self, Repo};
 use crate::shell;
 use std::path::Path;

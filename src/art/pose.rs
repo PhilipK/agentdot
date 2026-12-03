@@ -99,7 +99,10 @@ pub(super) fn secs(since: u64, now: u64) -> f32 {
 
 /// True while something is moving fast enough to want a high frame rate.
 pub fn lively(s: &Session, now: u64) -> bool {
-    secs(s.since, now) < 2.2 || secs(s.started, now) < 2.2 || secs(s.pet.burped, now) < 1.6 || s.subagents.iter().any(|a| brings(a, now).is_some())
+    secs(s.since, now) < 2.2
+        || secs(s.started, now) < 2.2
+        || secs(s.pet.burped, now) < 1.6
+        || s.subagents.iter().any(|a| brings(a, now).is_some())
 }
 
 /// How far a subagent that just finished is through showing what it found, 0 to 1.
@@ -291,9 +294,11 @@ pub(super) fn watch(pose: &mut Pose, i: usize, cx: f32, cy: f32, scene: &Scene, 
     if let Some((x, y)) = scene.pointer {
         towards(x, y);
     } else if let Some((j, x, y)) = scene.news
-        && j != i && !asking {
-            towards(x, y);
-        }
+        && j != i
+        && !asking
+    {
+        towards(x, y);
+    }
 }
 
 #[cfg(test)]

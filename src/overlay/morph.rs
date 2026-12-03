@@ -149,7 +149,11 @@ impl Core {
             let (x, y) = if st.vertical { (mid, at) } else { (at, mid + st.low) };
             (b.pill.x + x * zoom, b.pill.y + y * zoom, st.dot / 2.0 * zoom)
         });
-        let ends = self.panel(&sessions.iter().collect::<Vec<_>>()).spots().into_iter().map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
+        let ends = self
+            .panel(&sessions.iter().collect::<Vec<_>>())
+            .spots()
+            .into_iter()
+            .map(|(x, y, r)| (b.panel.x + x, b.panel.y + y, r));
         let burrow = st.look == Look::Burrow;
         let sky = self.limit_view(st.now).sky();
         // As what is nearer has them.

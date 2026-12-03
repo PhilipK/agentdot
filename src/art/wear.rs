@@ -128,8 +128,7 @@ pub(super) fn crown(p: &mut Painter, pl: &Place, dye: Dye) {
     let (y, w) = HAT_SEAT;
     let (y, top) = (y + 0.08, y - 0.58);
     let dip = y - 0.26;
-    let pts =
-        [(-w, y), (-w * 1.25, top), (-w * 0.5, dip), (0.0, top), (w * 0.5, dip), (w * 1.25, top), (w, y)];
+    let pts = [(-w, y), (-w * 1.25, top), (-w * 0.5, dip), (0.0, top), (w * 0.5, dip), (w * 1.25, top), (w, y)];
     if dye.fine {
         stroke(p, pl.poly(&pts, true), pl.r * 0.12, dye.of(BRASS));
     }
@@ -146,10 +145,8 @@ pub(super) fn headphones(p: &mut Painter, pl: &Place, face_y: f32, dye: Dye) {
     let c = dye.cloth();
     let w = half_width(face_y).max(0.6) + 0.04;
     let top = head_top() - 0.1;
-    let band: Vec<(f32, f32)> = (0..=16)
-        .map(|i| i as f32 / 16.0 * PI)
-        .map(|a| (-a.cos() * w, face_y + (top - face_y) * a.sin()))
-        .collect();
+    let band: Vec<(f32, f32)> =
+        (0..=16).map(|i| i as f32 / 16.0 * PI).map(|a| (-a.cos() * w, face_y + (top - face_y) * a.sin())).collect();
     stroke(p, pl.poly(&band, false), pl.r * 0.16, dye.or_cloth(TEAL));
     for d in [-1.0, 1.0] {
         fill(p, pl.oval(w * d, face_y, 0.23, 0.36), c);

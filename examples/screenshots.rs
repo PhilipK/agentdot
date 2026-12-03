@@ -8,14 +8,14 @@ use agentimals::config::{Art, Config, Corner, Large, Layout};
 use agentimals::limits::{Hit, Window};
 use agentimals::overlay::Core;
 use agentimals::render::{Fonts, Painter, Palette, Rgba};
+use agentimals::session::{Agent, Busy, Compaction, Denial, Exit, Session, State, Status, Subagent, Task, TaskState};
 use agentimals::windows::message;
 use agentimals::windows::settings::{self, Home, Model};
-use agentimals::session::{Agent, Busy, Compaction, Denial, Exit, Session, State, Status, Subagent, Task, TaskState};
 use std::fs::File;
 use std::path::Path;
 use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
-    RadialGradient, SpreadMode, Transform,
+    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
+    SpreadMode, Transform,
 };
 
 /// Device px per logical px.
@@ -31,7 +31,15 @@ const HOUR: u64 = 60 * MIN;
 /// When all of this happens, so that unchanged code draws unchanged images.
 const NOW: u64 = 1_800_000_000_000;
 
-fn session(id: &str, project: &str, title: &str, status: Status, activity: &str, since_ago: u64, seen: bool) -> Session {
+fn session(
+    id: &str,
+    project: &str,
+    title: &str,
+    status: Status,
+    activity: &str,
+    since_ago: u64,
+    seen: bool,
+) -> Session {
     Session {
         title: Some(title.into()),
         status,
@@ -121,7 +129,10 @@ fn busy_at(stage: u8) -> State {
         agent("a2", "general-purpose", "Write regression tests", "Bash · npm test -- login", 41_000, None),
     ];
     web.pet.context = Some(64);
-    web.tasks = tasks(&["Reproduce the loop", "Find the redirect source", "Fix session check", "Add tests", "Update changelog"], 2);
+    web.tasks = tasks(
+        &["Reproduce the loop", "Find the redirect source", "Fix session check", "Add tests", "Update changelog"],
+        2,
+    );
     let api = match stage {
         0 | 1 => session("b", "api", "Add rate limiting", Status::Working, "Bash · cargo test limiter", 50_000, false),
         _ => session(
@@ -149,7 +160,9 @@ fn busy_at(stage: u8) -> State {
     let mut infra = session("d", "infra", "Bump terraform providers", Status::Idle, "Ready", 26 * MIN, false);
     infra.denials = vec![denial("Bash · terraform apply", "Production Deploy", 27 * MIN)];
     let (mut api, mut docs) = (api, docs);
-    for (s, branch) in [(&mut web, "fix/login-redirect"), (&mut api, "rate-limiting"), (&mut docs, "main"), (&mut infra, "main")] {
+    for (s, branch) in
+        [(&mut web, "fix/login-redirect"), (&mut api, "rate-limiting"), (&mut docs, "main"), (&mut infra, "main")]
+    {
         s.branch = Some(branch.into());
     }
     state(vec![web, api, docs, infra], Some(63.0))
@@ -345,7 +358,13 @@ fn hero() {
         } else {
             Some(lerp(row, away, (t - close_at) / 0.8))
         };
-        let stage = if t < done_at { 0 } else if t < ask_at { 1 } else { 2 };
+        let stage = if t < done_at {
+            0
+        } else if t < ask_at {
+            1
+        } else {
+            2
+        };
         // Critters move by when things happened, so date each event back from this frame.
         let mut st = busy_at(stage);
         let at = |event: f32| NOW - ((t - event) * 1000.0) as u64;
@@ -359,9 +378,7 @@ fn hero() {
         core.demo_pose(expanded, None, None, t);
         let size = core.desired_size();
         let origin = (w - MARGIN - size.0 as f32, MARGIN);
-        let hover = ptr
-            .filter(|_| expanded)
-            .map(|(px, py)| ((px - origin.0) as f64, (py - origin.1) as f64));
+        let hover = ptr.filter(|_| expanded).map(|(px, py)| ((px - origin.0) as f64, (py - origin.1) as f64));
         core.demo_pose(expanded, hover, None, t);
         let mut scene = if t < close_at { bg.clone() } else { jumped.clone() };
         corner_shot(&mut scene, core, w);
@@ -462,7 +479,14 @@ fn panel() {
     }
     let below = y + ph;
     p.rrect(x + pw - 17.5, below + 2.0, 1.0, 8.0, 0.5, Some(SUBTLE.a(0.7)), None);
-    p.text("settings", x + pw - 17.0 - p.fonts.measure("settings", 11.0, false), below + 21.0, 11.0, false, TEXT.a(0.85));
+    p.text(
+        "settings",
+        x + pw - 17.0 - p.fonts.measure("settings", 11.0, false),
+        below + 21.0,
+        11.0,
+        false,
+        TEXT.a(0.85),
+    );
     let week = "weekly limit";
     p.text(week, x + pw - 66.0 - p.fonts.measure(week, 11.0, false), below + 21.0, 11.0, false, TEXT.a(0.85));
     save_png(&scene, "panel.png");
@@ -492,7 +516,11 @@ fn message_gif() {
     let mut prev: Option<Pixmap> = None;
     for i in 0..(end * fps) as usize {
         let t = i as f32 / fps;
-        let ptr = if t < open_at { glide(start, pill, t / (open_at - 0.2)) } else { glide(pill, bubble, (t - open_at - 0.3) / 0.9) };
+        let ptr = if t < open_at {
+            glide(start, pill, t / (open_at - 0.2))
+        } else {
+            glide(pill, bubble, (t - open_at - 0.3) / 0.9)
+        };
         let expanded = (open_at..click_at + 0.3).contains(&t);
         let core = &mut demo(cfg(), busy_at(1));
         core.demo_pose(expanded, None, None, t);
@@ -510,7 +538,15 @@ fn message_gif() {
             let mut p = Painter { pix: &mut win, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
             message::paint(&mut p, Some("webapp"), &typed, None, bw, bh);
             let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-            p.rrect(bx - 1.0, by - bar - 1.0, bw + 2.0, bh + bar + 2.0, 8.0, Some(Rgba::hex(0x181825)), Some((TEXT.a(0.25), 1.0)));
+            p.rrect(
+                bx - 1.0,
+                by - bar - 1.0,
+                bw + 2.0,
+                bh + bar + 2.0,
+                8.0,
+                Some(Rgba::hex(0x181825)),
+                Some((TEXT.a(0.25), 1.0)),
+            );
             centered(&mut p, "Message webapp", w / 2.0, by - 8.0, 11.0, SUBTLE);
             place(&mut scene, &win, bx, by);
         }
@@ -574,7 +610,8 @@ fn states(critters: bool) {
         .map(|(caption, note, s, t)| (caption, note, vec![s], t))
         .collect();
     if critters {
-        let mut pair = vec![base(Status::Working, "Edit · main.rs", false), base(Status::Working, "Bash · cargo test", false)];
+        let mut pair =
+            vec![base(Status::Working, "Edit · main.rs", false), base(Status::Working, "Bash · cargo test", false)];
         for (s, id) in pair.iter_mut().zip(["m", "n"]) {
             (s.id, s.wrote) = (id.into(), vec!["/home/me/src/api/.git".into()]);
         }
@@ -678,7 +715,11 @@ fn critter_sheets() {
 
     // Every body with every accessory in every state, for checking legibility.
     let rows = [
-        (Status::Idle, true), (Status::Working, true), (Status::Done, false), (Status::NeedsInput, true), (Status::Error, true),
+        (Status::Idle, true),
+        (Status::Working, true),
+        (Status::Done, false),
+        (Status::NeedsInput, true),
+        (Status::Error, true),
     ];
     let bodies = ["cat", "mouse", "duck", "owl", "fox", "crab", "hedgehog"];
     for scale in [1.0f32, 4.0] {
@@ -720,7 +761,15 @@ fn frames() {
     std::fs::create_dir_all(dir).unwrap();
     let mut crowd = busy();
     let mut more = vec![
-        session("e", "webapp", "", Status::Error, "Failed · overloaded error while talking to the server", 9_000, false),
+        session(
+            "e",
+            "webapp",
+            "",
+            Status::Error,
+            "Failed · overloaded error while talking to the server",
+            9_000,
+            false,
+        ),
         session("f", "docs", "Wait for agents", Status::Working, "2 background agents", 70_000, false),
         session("g", "api", "Compact", Status::Working, "Compacting context", 30_000, false),
         session("h", "infra", "Build", Status::Working, "Bash · npm run build", 13 * MIN, false),
@@ -728,7 +777,9 @@ fn frames() {
         session("j", "webapp", "Leaving", Status::Done, "Bye", 60_000, true),
         session("k", "docs", "Dismissed", Status::Idle, "Ready", 60_000, true),
     ];
-    more[1].subagents = (0..6).map(|i| agent(&format!("f{i}"), "Explore", "Look", "Read · a.rs", 5_000, (i > 3).then_some(2_000))).collect();
+    more[1].subagents = (0..6)
+        .map(|i| agent(&format!("f{i}"), "Explore", "Look", "Read · a.rs", 5_000, (i > 3).then_some(2_000)))
+        .collect();
     more[2].compacting = Some(Compaction::default());
     more[3].quiet_since = Some(NOW - 12 * MIN);
     more[4].origin.agent = Agent::Copilot;
@@ -740,7 +791,8 @@ fn frames() {
         crowd.sessions.insert(s.id.clone(), s);
     }
     let few = || state(vec![session("a", "webapp", "One", Status::Working, "Edit · a.rs", 20_000, false)], Some(88.0));
-    let mut blocked = state(vec![session("a", "webapp", "One", Status::Error, "Usage limit reached", 20_000, true)], Some(100.0));
+    let mut blocked =
+        state(vec![session("a", "webapp", "One", Status::Error, "Usage limit reached", 20_000, true)], Some(100.0));
     blocked.sessions.get_mut("a").unwrap().limited = true;
     blocked.limits.hit = Some(Hit { until: NOW + HOUR, weekly: true, at: NOW - MIN });
     let copy = |st: &State| State { sessions: st.sessions.clone(), limits: st.limits.clone(), ..State::default() };
@@ -749,7 +801,13 @@ fn frames() {
         let s = shared.sessions.get_mut(id).unwrap();
         (s.status, s.seen, s.wrote) = (status, true, vec!["/home/me/src/webapp/.git".into()]);
     }
-    let scenes = [("crowd", crowd), ("shared", shared), ("few", few()), ("blocked", blocked), ("empty", state(Vec::new(), None))];
+    let scenes = [
+        ("crowd", crowd),
+        ("shared", shared),
+        ("few", few()),
+        ("blocked", blocked),
+        ("empty", state(Vec::new(), None)),
+    ];
     let looks = [("dots", false, Art::Burrow), ("burrow", true, Art::Burrow), ("tiles", true, Art::Tiles)];
     for (scene, st) in &scenes {
         for (look, critters, style) in looks {
@@ -758,11 +816,23 @@ fn frames() {
                 ("column", Layout::Vertical, Large::Off, Corner::BottomLeft),
                 ("large", Layout::Horizontal, Large::Both, Corner::BottomRight),
             ] {
-                let cfg = Config { critters, style, layout, large, corner, messages: true, hide_when_empty: false, ..Config::default() };
+                let cfg = Config {
+                    critters,
+                    style,
+                    layout,
+                    large,
+                    corner,
+                    messages: true,
+                    hide_when_empty: false,
+                    ..Config::default()
+                };
                 let mut core = demo(cfg, copy(st));
                 let save = |core: &mut Core, what: &str| {
                     let (w, h) = core.desired_size();
-                    core.render(w, h, 1.5).unwrap().save_png(dir.join(format!("{scene}-{look}-{size}-{what}.png"))).unwrap();
+                    core.render(w, h, 1.5)
+                        .unwrap()
+                        .save_png(dir.join(format!("{scene}-{look}-{size}-{what}.png")))
+                        .unwrap();
                 };
                 for (what, expanded, hover) in [
                     ("pill", false, None),
@@ -850,7 +920,11 @@ fn cast() {
         label(name, 14.0, 66.0 + j as f32 * cell_h);
     }
     label("looks", 14.0, 80.0 + states.len() as f32 * cell_h);
-    label("one animal per repository; sessions in the same one wear different looks", left + 10.0, 112.0 + states.len() as f32 * cell_h);
+    label(
+        "one animal per repository; sessions in the same one wear different looks",
+        left + 10.0,
+        112.0 + states.len() as f32 * cell_h,
+    );
     save_png(&scene, "critter-cast.png");
 }
 
@@ -908,7 +982,8 @@ fn layouts() {
         let ((pw, _), pix) = overlay(&mut core);
         place(&mut scene, &pix, x, y);
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
-        let cx = if layout == Layout::Vertical { x + (pw - p.fonts.measure(caption, 11.0, false)) / 2.0 } else { x + 8.0 };
+        let cx =
+            if layout == Layout::Vertical { x + (pw - p.fonts.measure(caption, 11.0, false)) / 2.0 } else { x + 8.0 };
         p.text(caption, cx, y - 10.0, 11.0, false, SUBTLE);
     }
     save_png(&scene, "layouts.png");
@@ -963,7 +1038,8 @@ fn settings_window() {
         }
     }
     let cfg = Config { sound_done: true, ..Config::default() };
-    let home = |name: &str| Home { name: name.into(), pin: name.into(), animal: Animal::by_name(animal_of(name)).unwrap() };
+    let home =
+        |name: &str| Home { name: name.into(), pin: name.into(), animal: Animal::by_name(animal_of(name)).unwrap() };
     let repos = ["webapp", "api", "docs", "infra"].map(home).to_vec();
     let model = Model { cfg, auto_hide: false, muted: false, error: None, repos, picked: Animal::by_name("duck") };
     let mut win = Pixmap::new((ww * SCALE) as u32, (wh * SCALE) as u32).unwrap();
@@ -981,7 +1057,8 @@ fn menubar() {
     let mut fonts = Fonts::load();
     for (i, light) in [false, true].into_iter().enumerate() {
         let top = i as f32 * (bar_h + gap);
-        let (bar, ink) = if light { (Rgba::hex(0xe9e9ee), Rgba::hex(0x1d1d1f)) } else { (Rgba::hex(0x26262c), Rgba::hex(0xf2f2f7)) };
+        let (bar, ink) =
+            if light { (Rgba::hex(0xe9e9ee), Rgba::hex(0x1d1d1f)) } else { (Rgba::hex(0x26262c), Rgba::hex(0xf2f2f7)) };
         let mut p = Painter { pix: &mut scene, scale: SCALE, fonts: &mut fonts, pal: Palette::default() };
         p.rrect(0.0, top, w, bar_h, 0.0, Some(bar), None);
         let clock = "Sat 28 Nov  14:32";

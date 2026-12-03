@@ -122,10 +122,11 @@ impl Core {
     /// so it is not done yet.
     pub(super) fn carry_on(&mut self, id: &str) {
         if let Some(s) = self.state.sessions.get_mut(id)
-            && s.status == Status::Done {
-                s.status = Status::Working;
-                (s.activity, s.busy) = ("Reading your message".into(), Busy::Think);
-            }
+            && s.status == Status::Done
+        {
+            s.status = Status::Working;
+            (s.activity, s.busy) = ("Reading your message".into(), Busy::Think);
+        }
     }
 
     /// Forget messages whose turn ended without taking them (interrupted, failed, session closed),

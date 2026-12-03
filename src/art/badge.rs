@@ -172,7 +172,11 @@ fn write(p: &mut Painter, pen: &Pen, t: f32, c: Rgba) {
     pen.fill(p, &[(tx, ty), (a.0 + nx, a.1 + ny), (a.0 - nx, a.1 - ny)], tip_c);
     pen.fill(p, &[(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)], c);
     let e = along(5.4);
-    pen.fill(p, &[(b.0 + nx, b.1 + ny), (e.0 + nx, e.1 + ny), (e.0 - nx, e.1 - ny), (b.0 - nx, b.1 - ny)], p.pal.error.a(0.9));
+    pen.fill(
+        p,
+        &[(b.0 + nx, b.1 + ny), (e.0 + nx, e.1 + ny), (e.0 - nx, e.1 - ny), (b.0 - nx, b.1 - ny)],
+        p.pal.error.a(0.9),
+    );
     pen.dot(p, tx, ty, 0.3, p.pal.background);
 }
 
@@ -221,7 +225,11 @@ fn plan(p: &mut Painter, pen: &Pen, t: f32, c: Rgba) {
                 vec![tick[0], (tick[0].0 + (tick[1].0 - tick[0].0) * f, tick[0].1 + (tick[1].1 - tick[0].1) * f)]
             } else {
                 let f = (k - 0.4) / 0.6;
-                vec![tick[0], tick[1], (tick[1].0 + (tick[2].0 - tick[1].0) * f, tick[1].1 + (tick[2].1 - tick[1].1) * f)]
+                vec![
+                    tick[0],
+                    tick[1],
+                    (tick[1].0 + (tick[2].0 - tick[1].0) * f, tick[1].1 + (tick[2].1 - tick[1].1) * f),
+                ]
             };
             pen.line(p, &mid, 0.6, p.pal.done);
         }

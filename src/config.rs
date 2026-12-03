@@ -79,10 +79,9 @@ impl Large {
 impl<'de> Deserialize<'de> for Large {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Large, D::Error> {
         let value = Value::deserialize(d)?;
-        Large::ALL
-            .into_iter()
-            .find(|l| l.value() == value)
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown large {value}, use one of: true, false, \"pill\", \"panel\"")))
+        Large::ALL.into_iter().find(|l| l.value() == value).ok_or_else(|| {
+            serde::de::Error::custom(format!("unknown large {value}, use one of: true, false, \"pill\", \"panel\""))
+        })
     }
 }
 
@@ -272,10 +271,7 @@ impl Config {
 
 /// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
 }
 
 /// `$XDG_CONFIG_HOME/agentimals/config.json` (default `~/.config`), `%APPDATA%\agentimals\config.json` on Windows.
@@ -433,7 +429,8 @@ mod tests {
         let cfg: Config = serde_json::from_str("{}").unwrap();
         assert_eq!((cfg.large, cfg.layout), (Large::Off, Layout::Horizontal));
         for layout in [Layout::Horizontal, Layout::Vertical] {
-            let cfg: Config = serde_json::from_value(serde_json::json!({ "large": true, "layout": layout.name() })).unwrap();
+            let cfg: Config =
+                serde_json::from_value(serde_json::json!({ "large": true, "layout": layout.name() })).unwrap();
             assert_eq!((cfg.large, cfg.layout), (Large::Both, layout));
         }
     }
@@ -444,7 +441,10 @@ mod tests {
             let cfg: Config = serde_json::from_value(serde_json::json!({ "large": large.value() })).unwrap();
             assert_eq!(cfg.large, large);
         }
-        assert_eq!(Large::ALL.map(|l| (l.pill(), l.panel())), [(false, false), (true, false), (false, true), (true, true)]);
+        assert_eq!(
+            Large::ALL.map(|l| (l.pill(), l.panel())),
+            [(false, false), (true, false), (false, true), (true, true)]
+        );
         let err = serde_json::from_str::<Config>(r#"{"large": "huge"}"#).unwrap_err().to_string();
         assert!(err.contains("huge") && err.contains("panel"), "{err}");
     }

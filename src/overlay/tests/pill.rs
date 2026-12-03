@@ -85,7 +85,11 @@ fn borders_tell_failures_and_usage_from_questions() {
 #[test]
 fn pace_compares_what_is_used_with_the_time_gone() {
     const MIN: u64 = 60_000;
-    let lv = |used: f32, left_min: u64| LimitView { session: Some(used), resets_in: Some(left_min * MIN), ..LimitView::default() };
+    let lv = |used: f32, left_min: u64| LimitView {
+        session: Some(used),
+        resets_in: Some(left_min * MIN),
+        ..LimitView::default()
+    };
     // 166 of 300 minutes gone.
     assert!((lv(85.0, 134).pace().unwrap() - 166.0 / 300.0).abs() < 0.001);
     // 85% in 166 minutes leaves 29 for the rest.

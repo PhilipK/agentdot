@@ -4,8 +4,8 @@
 pub mod badge;
 pub(crate) mod burrow;
 pub(crate) mod dots;
-pub(crate) mod meadow;
 mod head;
+pub(crate) mod meadow;
 mod pose;
 mod prop;
 pub(crate) mod tiles;
@@ -120,7 +120,8 @@ pub fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
         Look::Tiles => tiles::draw(p, f, scene),
     }
     let &Figure { s, x, y, r, now, t, .. } = f;
-    if scene.look.animals() && s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0 {
+    if scene.look.animals() && s.left.is_none() && s.status == Status::Working && secs(s.started, now) >= EGG_SECS + 1.0
+    {
         match scene.look {
             Look::Burrow if scene.detail => {
                 let (what, _) = s.seen_at(now);

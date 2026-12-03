@@ -14,7 +14,8 @@ use std::collections::HashMap;
 /// What others editing the same checkout are called, by the id of the session they share it with.
 pub(super) fn shares(sessions: &[&Session]) -> HashMap<String, String> {
     let name = |s: &Session| title(s).map_or_else(|| s.project(), str::to_string);
-    let with = |s: &&Session| sessions.iter().find(|o| o.id != s.id && o.edits_with(s)).map(|o| (s.id.clone(), name(o)));
+    let with =
+        |s: &&Session| sessions.iter().find(|o| o.id != s.id && o.edits_with(s)).map(|o| (s.id.clone(), name(o)));
     sessions.iter().filter_map(with).collect()
 }
 
@@ -41,12 +42,8 @@ pub(super) struct View<'a> {
 
 impl Core {
     pub(super) fn view(&self) -> View<'_> {
-        let sessions = self
-            .state
-            .ordered()
-            .into_iter()
-            .filter(|s| self.dismissed.get(&s.id) != Some(&s.since))
-            .collect();
+        let sessions =
+            self.state.ordered().into_iter().filter(|s| self.dismissed.get(&s.id) != Some(&s.since)).collect();
         View { sessions }
     }
 

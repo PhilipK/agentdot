@@ -46,7 +46,8 @@ pub(super) fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
     for k in 0..teeth {
         let a = k as f32 * step;
         // Each tooth: a flat top over its middle 40%, sloping down to the body between teeth.
-        let pts = [(a - step * 0.30, inner), (a - step * 0.16, outer), (a + step * 0.16, outer), (a + step * 0.30, inner)];
+        let pts =
+            [(a - step * 0.30, inner), (a - step * 0.16, outer), (a + step * 0.16, outer), (a + step * 0.30, inner)];
         for (i, (ang, r)) in pts.into_iter().enumerate() {
             let (x, y) = (cx + ang.cos() * r, cy + ang.sin() * r);
             if k == 0 && i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }

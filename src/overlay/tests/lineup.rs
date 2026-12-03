@@ -147,7 +147,9 @@ fn sessions_editing_the_same_checkout_know_of_each_other() {
     core.state.sessions.get_mut("s2").unwrap().title = Some("Fix login".into());
     assert_eq!(shared(&core), [Some("Fix login".into()), None, Some("p0".into())]);
     // Both must be in the middle of a turn.
-    for (status, yes) in [(Status::NeedsInput, true), (Status::Done, false), (Status::Idle, false), (Status::Error, false)] {
+    for (status, yes) in
+        [(Status::NeedsInput, true), (Status::Done, false), (Status::Idle, false), (Status::Error, false)]
+    {
         core.state.sessions.get_mut("s2").unwrap().status = status;
         assert_eq!(shared(&core)[0].is_some(), yes, "{status:?}");
     }

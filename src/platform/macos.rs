@@ -275,7 +275,10 @@ impl Bar {
         let Some(pix) = core.render_strip(w, h, key.1 as f32, key.2) else { return };
         let bounds: NSRect = unsafe { msg_send![&*self.button, bounds] };
         let frame = NSRect::new(
-            NSPoint::new(((bounds.size.width - w as f64) / 2.0).max(0.0), ((bounds.size.height - h as f64) / 2.0).max(0.0)),
+            NSPoint::new(
+                ((bounds.size.width - w as f64) / 2.0).max(0.0),
+                ((bounds.size.height - h as f64) / 2.0).max(0.0),
+            ),
             NSSize::new(w as f64, h as f64),
         );
         set_contents(&self.layer, frame, &pix, key.1);
@@ -316,8 +319,7 @@ impl Mac {
         let handle = window.window_handle().map_err(|e| e.to_string())?;
         let RawWindowHandle::AppKit(h) = handle.as_raw() else { return Err("not an AppKit window".into()) };
         unsafe {
-            let view: Retained<AnyObject> =
-                Retained::retain(h.ns_view.as_ptr().cast()).ok_or("no NSView")?;
+            let view: Retained<AnyObject> = Retained::retain(h.ns_view.as_ptr().cast()).ok_or("no NSView")?;
             let ns_window: Retained<AnyObject> = msg_send![&*view, window];
             let _: () = msg_send![&*ns_window, setLevel: STATUS_LEVEL];
             let _: () = msg_send![&*ns_window, setCollectionBehavior: BEHAVIOR];

@@ -14,9 +14,9 @@ pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Sessi
 pub use subagents::{SUBAGENT_LINGER_MS, Spawn, Subagent};
 pub use tasks::{Task, TaskChange, TaskState};
 
+use crate::cast::{Bloom, Book, Moment, Pet};
 use crate::clock::now_ms;
 use crate::limits::{Hit, Limits};
-use crate::cast::{Bloom, Book, Moment, Pet};
 use crate::text::one_line;
 use crate::transcript;
 use event::{Action, Asking, Event, Tool, ToolResult, What};
@@ -71,7 +71,8 @@ impl State {
         let quietly = matches!(event.what, What::CompactionFinished { .. });
         let in_subagent = event.subagent.is_some();
         let answered = !in_subagent && before == Status::NeedsInput;
-        let (finished, denied) = (matches!(event.what, What::Finished { .. }), matches!(event.what, What::Denied { .. }));
+        let (finished, denied) =
+            (matches!(event.what, What::Finished { .. }), matches!(event.what, What::Denied { .. }));
         let now = event.at;
         sess.take(event.what, event.subagent.as_deref(), event.cwd.as_deref(), &mut self.limits, now);
         if sess.status != before {

@@ -56,7 +56,8 @@ pub fn run() {
         }
     }
     if crate::config::try_load().is_ok_and(|c| c.status_face)
-        && let Some(face) = serde_json::from_slice::<Value>(&input).ok().and_then(|v| face_of(v.get("session_id")?.as_str()?))
+        && let Some(face) =
+            serde_json::from_slice::<Value>(&input).ok().and_then(|v| face_of(v.get("session_id")?.as_str()?))
     {
         print!("{face} ");
         let _ = std::io::stdout().flush();

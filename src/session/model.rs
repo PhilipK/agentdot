@@ -280,10 +280,7 @@ impl Session {
     }
 
     pub fn project(&self) -> String {
-        Path::new(&self.cwd)
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.cwd.clone())
+        Path::new(&self.cwd).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.clone())
     }
 
     /// The user opened this session. Once its turn is over, its denials have been looked at too.
@@ -414,5 +411,4 @@ impl Session {
             None => (self.activity, self.busy) = ("Thinking".into(), Busy::Think),
         }
     }
-
 }

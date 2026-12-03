@@ -1,8 +1,8 @@
 //! Wayland backend: a wlr layer shell surface on the overlay layer, so it draws above
 //! fullscreen windows.
 
-use crate::config::Corner;
 use super::display::{self, Rect};
+use crate::config::Corner;
 use crate::ipc::{self, Conn, Request};
 use crate::overlay::{self, Button, Core, PANEL_W};
 
@@ -12,31 +12,31 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
-            self,
-            channel,
+            self, EventLoop, LoopHandle, RegistrationToken, channel,
             timer::{TimeoutAction, Timer},
-            EventLoop, LoopHandle, RegistrationToken,
         },
         calloop_wayland_source::WaylandSource,
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        pointer::{CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer},
         Capability, SeatHandler, SeatState,
+        pointer::{CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer},
     },
     shell::{
-        wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
         WaylandSurface,
+        wlr_layer::{
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+        },
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wayland_client::{
+    Connection, QueueHandle,
     globals::registry_queue_init,
     protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
-    Connection, QueueHandle,
 };
 
 const BTN_LEFT: u32 = 0x110;
@@ -275,7 +275,9 @@ impl App {
     fn hurry(&mut self) {
         let next = self.next_tick();
         let Some(wake) = &mut self.timer else { return };
-        if next < wake.at && let Ok(token) = wake.handle.insert_source(Timer::from_deadline(next), tick) {
+        if next < wake.at
+            && let Ok(token) = wake.handle.insert_source(Timer::from_deadline(next), tick)
+        {
             wake.handle.remove(wake.token);
             (wake.token, wake.at) = (token, next);
         }
@@ -397,9 +399,7 @@ pub fn run() -> Result<(), String> {
 
     let mut event_loop: EventLoop<'static, App> = EventLoop::try_new().map_err(|e| e.to_string())?;
     let handle: LoopHandle<'static, App> = event_loop.handle();
-    WaylandSource::new(conn, event_queue)
-        .insert(handle.clone())
-        .map_err(|e| format!("wayland source: {e}"))?;
+    WaylandSource::new(conn, event_queue).insert(handle.clone()).map_err(|e| format!("wayland source: {e}"))?;
 
     handle
         .insert_source(rx, |ev, _, app: &mut App| {
@@ -415,9 +415,7 @@ pub fn run() -> Result<(), String> {
     app.timer = Some(Wake { handle, token, at });
 
     loop {
-        event_loop
-            .dispatch(None, &mut app)
-            .map_err(|e: calloop::Error| e.to_string())?;
+        event_loop.dispatch(None, &mut app).map_err(|e: calloop::Error| e.to_string())?;
     }
 }
 
@@ -428,20 +426,40 @@ impl CompositorHandler for App {
             self.draw();
         }
     }
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
         if self.is_ours(surface) {
             self.waiting = false;
             self.update();
         }
     }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        output: &wl_output::WlOutput,
+    ) {
         // The first output is the compositor's pick. Later ones are a drag passing over.
         if self.home.is_none() && self.is_ours(surface) {
             self.home = Some(output.clone());
         }
     }
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for App {
@@ -461,7 +479,14 @@ impl LayerShellHandler for App {
             self.home = None;
         }
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        cfg: LayerSurfaceConfigure,
+        _: u32,
+    ) {
         if self.layer.as_ref() != Some(layer) {
             return;
         }
@@ -495,7 +520,13 @@ impl SeatHandler for App {
 }
 
 impl PointerHandler for App {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
         for ev in events {
             if !self.is_ours(&ev.surface) {
                 continue;

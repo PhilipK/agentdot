@@ -1,8 +1,8 @@
 //! Local socket protocol between `agentimals hook` / `agentimals status` and the daemon: a unix socket
 //! on Linux and macOS, a named pipe on Windows. One JSON line per request.
 
-use crate::clock::now_ms;
 use crate::agents::{self, HookMsg};
+use crate::clock::now_ms;
 use crate::session::{Agent, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,12 +31,19 @@ pub enum Request {
         update: crate::limits::Update,
     },
     /// Context window use of a session, in percent, from `agentimals statusline`.
-    Context { session: String, used: u8 },
+    Context {
+        session: String,
+        used: u8,
+    },
     /// Read config.json and the runtime auto hide and mute choices again (from the settings window).
     Reload,
     /// A message for a session, from the message box the daemon opened for it with `key`. The
     /// daemon keeps it for the session's Stop hook and replies with a `SendReply`.
-    Send { session: String, text: String, key: String },
+    Send {
+        session: String,
+        text: String,
+        key: String,
+    },
     /// Stop the daemon.
     Quit,
 }
@@ -192,15 +199,18 @@ pub fn run_hook() {
     let Some(mut payload) = read_payload(std::io::stdin()) else { return };
     trim(&mut payload, 0);
     let origin = origin();
-    if origin.agent == Agent::Copilot && let Some(home) = crate::install::copilot_home() {
+    if origin.agent == Agent::Copilot
+        && let Some(home) = crate::install::copilot_home()
+    {
         agents::add_copilot_transcript(&mut payload, &home);
     }
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
     // reason not to stop yet: Claude reads them and carries on.
-    let takes_messages = ends_turn(&payload)
-        && origin.agent == Agent::Claude
-        && crate::config::try_load().is_ok_and(|c| c.messages);
-    let Ok(conn) = send(&Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms(), takes_messages }))) else { return };
+    let takes_messages =
+        ends_turn(&payload) && origin.agent == Agent::Claude && crate::config::try_load().is_ok_and(|c| c.messages);
+    let Ok(conn) = send(&Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms(), takes_messages }))) else {
+        return;
+    };
     if takes_messages && let Some(out) = read_messages(conn).and_then(|msgs| stop_reply(&msgs)) {
         println!("{out}");
     }
@@ -360,13 +370,7 @@ mod imp {
         let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let r = unsafe {
-            libc::getsockopt(
-                conn.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&raw mut cred).cast(),
-                &mut len,
-            )
+            libc::getsockopt(conn.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len)
         };
         if r == 0 { Ok(cred.uid) } else { Err(std::io::Error::last_os_error()) }
     }
@@ -431,8 +435,8 @@ mod imp {
         INVALID_HANDLE_VALUE, LocalFree,
     };
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-        SDDL_REVISION_1, SE_KERNEL_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
     };
     use windows_sys::Win32::Security::{
         GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
@@ -555,8 +559,9 @@ mod imp {
         let read = |buf: &mut [u8]| loop {
             let mut waiting = 0;
             let h = conn.as_raw_handle() as HANDLE;
-            let peeked =
-                unsafe { PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut waiting, std::ptr::null_mut()) };
+            let peeked = unsafe {
+                PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut waiting, std::ptr::null_mut())
+            };
             // A client that hung up no longer blocks: take what it left.
             if waiting > 0 || peeked == 0 {
                 return (&*conn).read(buf);
@@ -608,8 +613,9 @@ mod imp {
             lpSecurityDescriptor: access,
             bInheritHandle: 0,
         };
-        let h =
-            unsafe { CreateNamedPipeW(name.as_ptr(), flags, mode, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &security) };
+        let h = unsafe {
+            CreateNamedPipeW(name.as_ptr(), flags, mode, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &security)
+        };
         if h == INVALID_HANDLE_VALUE { Err(unsafe { GetLastError() }) } else { Ok(h) }
     }
 
@@ -749,7 +755,10 @@ mod tests {
         let sent = Update { five_hour: Some(Window { used: 23.7, resets_at: 5_000 }), seven_day: None };
         let line = serde_json::to_string(&Request::Limits { session: "s1".into(), update: sent }).unwrap();
         // With and without a session, which a status line from before an upgrade leaves out.
-        for (line, from) in [(line.as_str(), "s1"), (r#"{"kind":"limits","five_hour":{"used":23.7,"resets_at":5000},"seven_day":null}"#, "")] {
+        for (line, from) in [
+            (line.as_str(), "s1"),
+            (r#"{"kind":"limits","five_hour":{"used":23.7,"resets_at":5000},"seven_day":null}"#, ""),
+        ] {
             let Ok(Request::Limits { session, update }) = serde_json::from_str(line) else { panic!("{line}") };
             assert_eq!((session.as_str(), update), (from, sent));
         }
@@ -924,7 +933,17 @@ mod read_tests {
 
     #[test]
     fn a_request_without_end_is_cut_off() {
-        assert!(read_line(|buf| { buf.fill(b'x'); Ok(buf.len()) }, Duration::from_secs(60), 10_000).is_err());
+        assert!(
+            read_line(
+                |buf| {
+                    buf.fill(b'x');
+                    Ok(buf.len())
+                },
+                Duration::from_secs(60),
+                10_000
+            )
+            .is_err()
+        );
     }
 
     #[test]

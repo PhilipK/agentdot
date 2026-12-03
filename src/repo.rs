@@ -98,12 +98,13 @@ fn origin_name(config: &str) -> Option<String> {
             in_origin = line == "[remote \"origin\"]";
         } else if in_origin
             && let Some((k, v)) = line.split_once('=')
-            && k.trim() == "url" {
-                let v = v.trim().trim_end_matches('/');
-                let name = v.rsplit(['/', ':']).next()?;
-                let name = name.strip_suffix(".git").unwrap_or(name);
-                return (!name.is_empty()).then(|| name.to_string());
-            }
+            && k.trim() == "url"
+        {
+            let v = v.trim().trim_end_matches('/');
+            let name = v.rsplit(['/', ':']).next()?;
+            let name = name.strip_suffix(".git").unwrap_or(name);
+            return (!name.is_empty()).then(|| name.to_string());
+        }
     }
     None
 }
@@ -127,7 +128,11 @@ mod tests {
         let wt_git = main.join(".git/worktrees/task");
         std::fs::create_dir_all(&wt_git).unwrap();
         std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
-        std::fs::write(main.join(".git/config"), "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:me/agentimals.git\n").unwrap();
+        std::fs::write(
+            main.join(".git/config"),
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:me/agentimals.git\n",
+        )
+        .unwrap();
         let wt = t.join("agentimals-task");
         std::fs::create_dir_all(wt.join("src")).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();

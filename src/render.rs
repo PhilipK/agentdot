@@ -278,7 +278,8 @@ impl ttf_parser::OutlineBuilder for Outline {
 type FontFile = (&'static str, u32);
 
 fn load_font(candidates: &[FontFile], bold: bool) -> Face {
-    find_font(candidates, || system_font(bold)).unwrap_or_else(|| panic!("agentimals: no usable font found in {candidates:?}"))
+    find_font(candidates, || system_font(bold))
+        .unwrap_or_else(|| panic!("agentimals: no usable font found in {candidates:?}"))
 }
 
 /// The font fontconfig has for plain text.
@@ -350,11 +351,8 @@ const BOLD: &[FontFile] = &[
 #[cfg(windows)]
 const REGULAR: &[FontFile] = &[(r"%WINDIR%\Fonts\segoeui.ttf", 0), (r"%WINDIR%\Fonts\arial.ttf", 0)];
 #[cfg(windows)]
-const BOLD: &[FontFile] = &[
-    (r"%WINDIR%\Fonts\seguisb.ttf", 0),
-    (r"%WINDIR%\Fonts\segoeuib.ttf", 0),
-    (r"%WINDIR%\Fonts\arialbd.ttf", 0),
-];
+const BOLD: &[FontFile] =
+    &[(r"%WINDIR%\Fonts\seguisb.ttf", 0), (r"%WINDIR%\Fonts\segoeuib.ttf", 0), (r"%WINDIR%\Fonts\arialbd.ttf", 0)];
 
 impl Fonts {
     pub fn load() -> Fonts {
@@ -499,9 +497,12 @@ impl Painter<'_> {
 
     /// Fill `path` with a color going from `from` to `to` left to right, between `x.0` and `x.1`.
     pub fn fade_shape(&mut self, path: &tiny_skia::Path, x: (f32, f32), from: Rgba, to: Rgba) {
-        let stops = vec![tiny_skia::GradientStop::new(0.0, from.color()), tiny_skia::GradientStop::new(1.0, to.color())];
+        let stops =
+            vec![tiny_skia::GradientStop::new(0.0, from.color()), tiny_skia::GradientStop::new(1.0, to.color())];
         let (a, b) = (tiny_skia::Point::from_xy(x.0, 0.0), tiny_skia::Point::from_xy(x.1, 0.0));
-        let Some(shader) = tiny_skia::LinearGradient::new(a, b, stops, tiny_skia::SpreadMode::Pad, Transform::identity()) else {
+        let Some(shader) =
+            tiny_skia::LinearGradient::new(a, b, stops, tiny_skia::SpreadMode::Pad, Transform::identity())
+        else {
             return;
         };
         let paint = Paint { shader, anti_alias: true, ..Paint::default() };

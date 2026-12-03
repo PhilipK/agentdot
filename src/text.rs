@@ -2,11 +2,7 @@
 
 /// First non empty line, whitespace collapsed, capped in length.
 pub fn one_line(text: &str, max: usize) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let line: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
     let line = line.trim_start_matches(['#', '*', '>', '-', ' ']).to_string();
     if line.chars().count() > max {

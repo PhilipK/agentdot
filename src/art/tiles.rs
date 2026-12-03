@@ -41,7 +41,13 @@ pub(super) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
     let worn = s.critter.as_ref().map(|c| c.accessory).unwrap_or_default();
     let face_of = Face { animal: s.animal(), worn, dim: if off { 0.55 } else { 0.0 }, belly: s.pet.belly() };
     // How far along the working light is.
-    let speed = if s.quiet_since.is_some() { 0.15 } else if s.awaiting_background() { 0.35 } else { 0.6 };
+    let speed = if s.quiet_since.is_some() {
+        0.15
+    } else if s.awaiting_background() {
+        0.35
+    } else {
+        0.6
+    };
     let busy = (s.status == Status::Working && s.left.is_none()).then(|| (t * speed).fract());
     face(p, cx, cy, size, &face_of, &pose, busy);
     if s.left.is_none() {

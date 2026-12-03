@@ -147,8 +147,7 @@ impl Session {
 
     pub(super) fn prune_subagents(&mut self, now: u64) -> bool {
         let before = self.subagents.len();
-        self.subagents
-            .retain(|a| a.finished.is_none_or(|f| now.saturating_sub(f) < SUBAGENT_LINGER_MS));
+        self.subagents.retain(|a| a.finished.is_none_or(|f| now.saturating_sub(f) < SUBAGENT_LINGER_MS));
         before != self.subagents.len()
     }
 

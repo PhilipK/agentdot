@@ -125,7 +125,9 @@ impl Style {
         };
         let pill_h = if critters { CRITTER_PILL_H } else { PILL_H };
         let (start, end, gap) = match (critters, vertical) {
-            (true, true) if look == Look::Burrow => (CRITTER_COL_TOP + BURROW_COL_SKY, CRITTER_COL_END, CRITTER_COL_GAP),
+            (true, true) if look == Look::Burrow => {
+                (CRITTER_COL_TOP + BURROW_COL_SKY, CRITTER_COL_END, CRITTER_COL_GAP)
+            }
             (true, true) => (CRITTER_COL_TOP, CRITTER_COL_END, CRITTER_COL_GAP),
             (false, true) => (PAD, PAD, COL_GAP),
             (true, false) => {

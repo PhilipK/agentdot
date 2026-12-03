@@ -14,9 +14,9 @@ mod pill;
 mod pointer;
 mod strip;
 mod style;
-mod usage;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 pub use frame::to_bgra;
 pub use pointer::Button;
@@ -328,32 +328,38 @@ impl Core {
         let now = self.clock.now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
-            && !self.expanded && !self.held_shut && self.press.is_none() && now.duration_since(since) > OPEN_AFTER
-            && self.hover.is_some_and(|(x, y)| self.on_shape(x, y)) {
-                let aim = self.aim();
-                self.set_expanded(true);
-                self.aim = aim;
+            && !self.expanded
+            && !self.held_shut
+            && self.press.is_none()
+            && now.duration_since(since) > OPEN_AFTER
+            && self.hover.is_some_and(|(x, y)| self.on_shape(x, y))
+        {
+            let aim = self.aim();
+            self.set_expanded(true);
+            self.aim = aim;
+            self.changed();
+        }
+        if let Some(left) = self.left_at
+            && now.duration_since(left) > Duration::from_millis(350)
+        {
+            self.left_at = None;
+            if self.expanded {
+                self.set_expanded(false);
+                self.pinned = false;
                 self.changed();
             }
-        if let Some(left) = self.left_at
-            && now.duration_since(left) > Duration::from_millis(350) {
-                self.left_at = None;
-                if self.expanded {
-                    self.set_expanded(false);
-                    self.pinned = false;
-                    self.changed();
-                }
-            }
+        }
         // There: the window fits what it shows again.
         if self.morph.is_some() && self.openness().is_none() {
             self.morph = None;
             self.dirty = true;
         }
         if let Some((at, _)) = self.flash
-            && now.duration_since(at) > Duration::from_millis(1500) {
-                self.flash = None;
-                self.changed();
-            }
+            && now.duration_since(at) > Duration::from_millis(1500)
+        {
+            self.flash = None;
+            self.changed();
+        }
         self.tick_limits();
         let ms = self.clock.now_ms();
         if self.leaving.iter().any(|s| art::gone(s, ms)) {

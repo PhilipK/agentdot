@@ -8,14 +8,14 @@ mod window;
 pub use window::run;
 
 use crate::art;
-use crate::cast::{self, Animal, Book};
 use crate::autohide;
+use crate::cast::{self, Animal, Book};
 use crate::config::{self, Art, Config, Corner, Large, Layout};
 use crate::ipc::{self, Request};
 use crate::render::{Fonts, Painter, Rgba};
 use crate::repo::Repo;
-use crate::sound;
 use crate::session::Alert;
+use crate::sound;
 use serde_json::Value;
 
 /// Window width in logical px.
@@ -95,12 +95,21 @@ struct Setting {
 
 enum Control {
     /// A field of config.json that is on or off.
-    Toggle { key: &'static str, get: fn(&Config) -> bool, field: fn(&mut Config) -> &mut bool },
+    Toggle {
+        key: &'static str,
+        get: fn(&Config) -> bool,
+        field: fn(&mut Config) -> &mut bool,
+    },
     /// Auto hide and mute, kept in files of their own.
     AutoHide,
     Mute,
     /// A field of config.json with a few values to pick from.
-    Choice { key: &'static str, faces: Faces, selected: fn(&Config) -> Option<usize>, choose: fn(&mut Config, usize) -> Option<Value> },
+    Choice {
+        key: &'static str,
+        faces: Faces,
+        selected: fn(&Config) -> Option<usize>,
+        choose: fn(&mut Config, usize) -> Option<Value>,
+    },
 }
 
 /// What the values of a choice look like.
@@ -179,7 +188,9 @@ impl Item {
                 "How long a finished turn stays in view unless you look",
                 choice!(auto_hide_linger_secs, Labels(&["10s", "25s", "1m", "2m"]), LINGERS, same, Value::from),
             ),
-            Item::HideWhenEmpty => row("Hide when no sessions run", "No pill at all while idle", toggle!(hide_when_empty)),
+            Item::HideWhenEmpty => {
+                row("Hide when no sessions run", "No pill at all while idle", toggle!(hide_when_empty))
+            }
             Item::Opacity => row(
                 "Opacity",
                 "How solid the collapsed pill is while nothing is going on",
@@ -211,7 +222,9 @@ impl Item {
                 under("Accessories", "Hats, scarves and such tell two of a kind apart", toggle!(accessories))
             }
             Item::Garden => under("Garden", "A flower per finished turn, in a large burrow", toggle!(garden)),
-            Item::Branch => row("Git branch", "Name the git branch a session is on, in the panel", toggle!(show_branch)),
+            Item::Branch => {
+                row("Git branch", "Name the git branch a session is on, in the panel", toggle!(show_branch))
+            }
             Item::Messages => {
                 row("Message bubble", "Write to a working Claude session from its panel row", toggle!(messages))
             }
@@ -233,7 +246,16 @@ impl Item {
 fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     let sounds = vec![Item::Mute, Item::SoundNeedsInput, Item::SoundDone, Item::CritterSounds, Item::Volume];
     let show = vec![Item::HideWhenEmpty, Item::AutoHide, Item::Linger];
-    let mut pill = vec![Item::Corner, Item::Layout, Item::Large, Item::Opacity, Item::Critters, Item::Style, Item::Accessories, Item::Garden];
+    let mut pill = vec![
+        Item::Corner,
+        Item::Layout,
+        Item::Large,
+        Item::Opacity,
+        Item::Critters,
+        Item::Style,
+        Item::Accessories,
+        Item::Garden,
+    ];
     // Only macOS has the menu bar mode.
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
@@ -381,7 +403,8 @@ pub struct Home {
 fn homes(cfg: &Config, repos: &[(&str, Animal)]) -> Vec<Home> {
     // Deleted ones and scratch folders of old are not worth a place.
     let there = repos.iter().filter(|(key, _)| std::path::Path::new(key).is_dir());
-    let known: Vec<(&str, Animal, Repo)> = there.map(|&(key, a)| (key, a, Repo::of(std::path::Path::new(key)))).collect();
+    let known: Vec<(&str, Animal, Repo)> =
+        there.map(|&(key, a)| (key, a, Repo::of(std::path::Path::new(key)))).collect();
     let home = |(key, animal, repo): &(&str, Animal, Repo)| {
         let name = std::path::Path::new(key).file_name().map_or(key.to_string(), |n| n.to_string_lossy().into_owned());
         let pinned = cast::pinned(&cfg.repo_critters, repo);
@@ -784,7 +807,10 @@ mod tests {
         assert!(m.on(Item::Accessories) && m.inert(Item::Accessories).is_some());
         assert_eq!(m.apply(Hit::Toggle(Item::Accessories)), Some(Change::Config("accessories", Value::Bool(false))));
         assert!(!m.on(Item::Accessories));
-        assert_eq!(m.apply(Hit::Toggle(Item::CritterSounds)), Some(Change::Config("critter_sounds", Value::Bool(false))));
+        assert_eq!(
+            m.apply(Hit::Toggle(Item::CritterSounds)),
+            Some(Change::Config("critter_sounds", Value::Bool(false)))
+        );
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
         assert!(!m.on(Item::Messages));
         assert_eq!(m.apply(Hit::Toggle(Item::Messages)), Some(Change::Config("messages", Value::Bool(true))));

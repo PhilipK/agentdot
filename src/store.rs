@@ -32,10 +32,8 @@ pub fn save_state(state: &State) {
 }
 
 pub fn load_state() -> State {
-    let mut st: State = std::fs::read(state_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut st: State =
+        std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     st.book = Book::load();
     st.reap();
     st

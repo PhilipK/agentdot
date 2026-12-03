@@ -107,9 +107,10 @@ impl Limits {
     /// Work out a hit from a `StopFailure`: the transcript first, the status line data second.
     pub fn hit_from_failure(&self, transcript: Option<&str>, message: &str, now: u64) -> Option<Hit> {
         if let Some((until, weekly)) = transcript.and_then(transcript_hit)
-            && until > now {
-                return Some(Hit { until, weekly, at: now });
-            }
+            && until > now
+        {
+            return Some(Hit { until, weekly, at: now });
+        }
         if !is_limit_message(message) {
             return None;
         }
@@ -143,10 +144,7 @@ fn refusal(entry: &Value) -> Option<(u64, bool)> {
         return None;
     }
     let secs = info.get("resetsAt")?.as_f64()?;
-    let weekly = info
-        .get("rateLimitType")
-        .and_then(Value::as_str)
-        .is_some_and(|t| t.starts_with("seven_day"));
+    let weekly = info.get("rateLimitType").and_then(Value::as_str).is_some_and(|t| t.starts_with("seven_day"));
     Some(((secs * 1000.0) as u64, weekly))
 }
 

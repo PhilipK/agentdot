@@ -1,8 +1,8 @@
 //! Sessions followed through the payloads that agents send.
 
 use super::*;
-use crate::cast::Bloom;
 use crate::agents::{HookMsg, parse};
+use crate::cast::Bloom;
 use crate::transcript::modified_ms;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -88,7 +88,9 @@ fn a_turn_remembers_the_checkouts_it_edits() {
     };
     // Looking around, failing and writing outside of git leave no trace.
     assert!(tool("PostToolUse", "Read", json!({"file_path": main.join("a.rs")}), None).is_empty());
-    assert!(tool("PostToolUse", "Bash", json!({"command": format!("cd {} && cargo test", wt.display())}), None).is_empty());
+    assert!(
+        tool("PostToolUse", "Bash", json!({"command": format!("cd {} && cargo test", wt.display())}), None).is_empty()
+    );
     assert!(tool("PostToolUseFailure", "Edit", json!({"file_path": main.join("a.rs")}), None).is_empty());
     assert!(tool("PostToolUse", "Write", json!({"file_path": t.join("notes.md")}), None).is_empty());
     assert_eq!(tool("PostToolUse", "Edit", json!({"file_path": "src/a.rs"}), None), [git(&main.join(".git"))]);
@@ -404,7 +406,8 @@ fn subagent_lifecycle() {
     assert_eq!((a.id.as_str(), a.label(), a.started, a.running()), ("a1", "Find API endpoints", 3, true));
     assert!(st.sessions["s1"].spawns.is_empty());
 
-    let tool = json!({"agent_id": "a1", "agent_type": "Explore", "tool_name": "Grep", "tool_input": {"pattern": "route"}});
+    let tool =
+        json!({"agent_id": "a1", "agent_type": "Explore", "tool_name": "Grep", "tool_input": {"pattern": "route"}});
     ev(&mut st, "PreToolUse", tool, 4);
     assert_eq!(st.sessions["s1"].subagents[0].activity, "Grep · route");
     assert_eq!(st.sessions["s1"].activity, "Agent · Find API endpoints");
@@ -513,8 +516,13 @@ fn usage_limit_failure_records_hit() {
     let mut st = State::default();
     let path = transcript("hit.jsonl", &[refused(5_000)]);
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
-    let a = ev(&mut st, "StopFailure", json!({"error": "rate_limit",
-        "last_assistant_message": "You've hit your 5-hour limit · resets 8:20pm"}), 2_000);
+    let a = ev(
+        &mut st,
+        "StopFailure",
+        json!({"error": "rate_limit",
+        "last_assistant_message": "You've hit your 5-hour limit · resets 8:20pm"}),
+        2_000,
+    );
     assert_eq!(a, Some(Alert::Failed));
     let s1 = &st.sessions["s1"];
     assert!(s1.limited && !s1.limit_pending);
@@ -571,7 +579,10 @@ fn copilot_turn() {
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 8);
     let err = json!({"error": {"message": "429 rate limited\nretry later", "name": "Error"}, "error_context": "model_call", "recoverable": false});
     ev(&mut st, "ErrorOccurred", err, 9);
-    assert_eq!((st.sessions["s1"].status, st.sessions["s1"].activity.as_str()), (Status::Error, "Failed · 429 rate limited"));
+    assert_eq!(
+        (st.sessions["s1"].status, st.sessions["s1"].activity.as_str()),
+        (Status::Error, "Failed · 429 rate limited")
+    );
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 10);
     // A background agent went idle, which the turn goes on with.
     assert_eq!(ev(&mut st, "Notification", json!({"notification_type": "agent_idle"}), 11), None);
@@ -594,7 +605,12 @@ fn copilot_notification_camel_case() {
     let mut st = State::default();
     ev(&mut st, "SessionStart", json!({"source": "new"}), 1);
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "run it"}), 2);
-    let a = ev(&mut st, "Notification", json!({"notificationType": "permission_prompt", "message": "Allow bash?", "title": "Permission"}), 3);
+    let a = ev(
+        &mut st,
+        "Notification",
+        json!({"notificationType": "permission_prompt", "message": "Allow bash?", "title": "Permission"}),
+        3,
+    );
     assert_eq!((a, st.sessions["s1"].status), (Some(Alert::NeedsInput), Status::NeedsInput));
 }
 
@@ -614,7 +630,14 @@ fn copilot(st: &mut State, session: &str, event: &str, extra: Value, ts: u64) ->
 
 /// The same of a subagent, as Copilot CLI 1.0.118 reports it: under an id of its own that is both
 /// session and agent, with its parent named, and without a SessionStart or SessionEnd.
-fn copilot_sub(st: &mut State, id: &str, parent: &str, event: &str, mut extra: Value, ts: u64) -> (Option<Alert>, usize) {
+fn copilot_sub(
+    st: &mut State,
+    id: &str,
+    parent: &str,
+    event: &str,
+    mut extra: Value,
+    ts: u64,
+) -> (Option<Alert>, usize) {
     extra["agent_id"] = id.into();
     extra["agent_type"] = "explore".into();
     extra["parent_agent_id"] = parent.into();
@@ -755,13 +778,20 @@ fn denials_collect_per_turn() {
     let mut st = State::default();
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
     ev(&mut st, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"}}), 2);
-    let a = ev(&mut st, "PermissionDenied", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"},
-        "reason": "[Irreversible Local Destruction]"}), 3);
+    let a = ev(
+        &mut st,
+        "PermissionDenied",
+        json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf /x"},
+        "reason": "[Irreversible Local Destruction]"}),
+        3,
+    );
     assert_eq!(a, None);
     let s1 = &st.sessions["s1"];
     assert_eq!(s1.status, Status::Working);
-    assert_eq!((s1.denials[0].what.as_str(), s1.denials[0].reason.as_deref()),
-        ("Bash · rm -rf /x", Some("Irreversible Local Destruction")));
+    assert_eq!(
+        (s1.denials[0].what.as_str(), s1.denials[0].reason.as_deref()),
+        ("Bash · rm -rf /x", Some("Irreversible Local Destruction"))
+    );
     ev(&mut st, "Stop", json!({}), 4);
     assert_eq!(st.sessions["s1"].denials.len(), 1);
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "again"}), 5);
@@ -792,10 +822,22 @@ fn task_tools_track_progress() {
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
     // The hook event and the tool result both report a new task; keep one.
     ev(&mut st, "TaskCreated", json!({"task_id": "task-001", "task_subject": "Write tests"}), 2);
-    ev(&mut st, "PostToolUse", post("TaskCreate", json!({"subject": "Write tests", "activeForm": "Writing tests"}),
-        json!({"task": {"id": "1", "subject": "Write tests"}})), 2);
-    ev(&mut st, "PostToolUse", post("TaskCreate", json!({"subject": "Ship it"}),
-        json!({"task": {"id": "2", "subject": "Ship it"}})), 3);
+    ev(
+        &mut st,
+        "PostToolUse",
+        post(
+            "TaskCreate",
+            json!({"subject": "Write tests", "activeForm": "Writing tests"}),
+            json!({"task": {"id": "1", "subject": "Write tests"}}),
+        ),
+        2,
+    );
+    ev(
+        &mut st,
+        "PostToolUse",
+        post("TaskCreate", json!({"subject": "Ship it"}), json!({"task": {"id": "2", "subject": "Ship it"}})),
+        3,
+    );
     let s1 = &st.sessions["s1"];
     assert_eq!(s1.task_progress(), Some((0, 2)));
     assert_eq!(s1.current_task().map(Task::label), Some("Write tests"));
@@ -885,8 +927,10 @@ fn interrupt(text: &str) -> Value {
 #[test]
 fn an_interrupt_ends_the_turn() {
     let mut st = State::default();
-    for (content, name) in [(interrupt("[Request interrupted by user]"), "esc.jsonl"),
-        (json!({"type": "user", "message": {"content": "[Request interrupted by user]"}}), "esc-plain.jsonl")] {
+    for (content, name) in [
+        (interrupt("[Request interrupted by user]"), "esc.jsonl"),
+        (json!({"type": "user", "message": {"content": "[Request interrupted by user]"}}), "esc-plain.jsonl"),
+    ] {
         let path = transcript(name, &[content]);
         ev(&mut st, "UserPromptSubmit", json!({"prompt": "go", "transcript_path": path}), 1_000);
         assert!(st.check_interrupts(10_000));
@@ -931,11 +975,32 @@ fn copilot_mid_turn(name: &str, entries: &[Value]) -> State {
 #[test]
 fn a_copilot_interrupt_ends_the_turn() {
     let none = || json!({});
-    let prompt = [("hook.start", json!({"hookType": "userPromptSubmitted"})), ("user.message", json!({"content": "go"})), ("assistant.turn_start", none())];
+    let prompt = [
+        ("hook.start", json!({"hookType": "userPromptSubmitted"})),
+        ("user.message", json!({"content": "go"})),
+        ("assistant.turn_start", none()),
+    ];
     let abort = ("abort", json!({"reason": "user_initiated"}));
     let ends = [
-        ("mid-tool", vec![("assistant.message", none()), ("tool.execution_start", none()), abort.clone(), ("assistant.turn_end", none())]),
-        ("at-prompt", vec![("tool.execution_start", none()), ("permission.requested", none()), abort.clone(), ("permission.completed", none()), ("assistant.turn_end", none())]),
+        (
+            "mid-tool",
+            vec![
+                ("assistant.message", none()),
+                ("tool.execution_start", none()),
+                abort.clone(),
+                ("assistant.turn_end", none()),
+            ],
+        ),
+        (
+            "at-prompt",
+            vec![
+                ("tool.execution_start", none()),
+                ("permission.requested", none()),
+                abort.clone(),
+                ("permission.completed", none()),
+                ("assistant.turn_end", none()),
+            ],
+        ),
         ("with-a-turn-left", vec![abort.clone(), ("assistant.turn_start", none()), ("assistant.turn_end", none())]),
     ];
     for (name, end) in ends {
@@ -949,30 +1014,42 @@ fn a_copilot_interrupt_ends_the_turn() {
 fn a_copilot_interrupt_of_an_earlier_turn_ends_no_later_one() {
     let abort = ("abort", json!({"reason": "user_initiated"}));
     // The prompt's hooks may take a while before it is written.
-    for next in [("hook.start", json!({"hookType": "userPromptSubmitted"})), ("user.message", json!({"content": "go"})), ("system.notification", json!({}))] {
-        let mut st = copilot_mid_turn("copilot-later.jsonl", &events(&[abort.clone(), ("assistant.turn_end", json!({})), next]));
+    for next in [
+        ("hook.start", json!({"hookType": "userPromptSubmitted"})),
+        ("user.message", json!({"content": "go"})),
+        ("system.notification", json!({})),
+    ] {
+        let mut st =
+            copilot_mid_turn("copilot-later.jsonl", &events(&[abort.clone(), ("assistant.turn_end", json!({})), next]));
         assert!(!st.check_interrupts(10_000));
     }
 }
 
 #[test]
 fn a_copilot_subagents_abort_is_not_its_sessions() {
-    let mut entries = events(&[("user.message", json!({"content": "go"})), ("abort", json!({"reason": "user_initiated"}))]);
+    let mut entries =
+        events(&[("user.message", json!({"content": "go"})), ("abort", json!({"reason": "user_initiated"}))]);
     entries[1]["agentId"] = "sub".into();
     assert!(!copilot_mid_turn("copilot-sub-abort.jsonl", &entries).check_interrupts(10_000));
 }
 
 #[test]
 fn a_copilot_error_that_ends_the_turn_fails_it() {
-    let mut st = copilot_mid_turn("copilot-error.jsonl", &events(&[
-        ("user.message", json!({"content": "go"})),
-        ("assistant.turn_start", json!({})),
-        ("assistant.turn_end", json!({})),
-        ("session.error", json!({"errorType": "query", "message": "400 fake err400\nmore", "statusCode": 400})),
-    ]));
+    let mut st = copilot_mid_turn(
+        "copilot-error.jsonl",
+        &events(&[
+            ("user.message", json!({"content": "go"})),
+            ("assistant.turn_start", json!({})),
+            ("assistant.turn_end", json!({})),
+            ("session.error", json!({"errorType": "query", "message": "400 fake err400\nmore", "statusCode": 400})),
+        ]),
+    );
     assert!(st.check_failures(3_000).is_empty(), "too soon to tell");
     assert_eq!(st.check_failures(10_000), ["s1"]);
-    assert_eq!((st.sessions["s1"].status, st.sessions["s1"].activity.as_str()), (Status::Error, "Failed · 400 fake err400"));
+    assert_eq!(
+        (st.sessions["s1"].status, st.sessions["s1"].activity.as_str()),
+        (Status::Error, "Failed · 400 fake err400")
+    );
     assert!(st.check_failures(20_000).is_empty(), "known by now");
 }
 
@@ -985,17 +1062,23 @@ fn a_copilot_error_the_turn_goes_on_from_is_none() {
         vec![("assistant.turn_end", json!({})), error.clone(), ("user.message", json!({}))],
     ];
     for entries in goes_on {
-        assert!(copilot_mid_turn("copilot-hiccup.jsonl", &events(&entries)).check_failures(10_000).is_empty(), "{entries:?}");
+        assert!(
+            copilot_mid_turn("copilot-hiccup.jsonl", &events(&entries)).check_failures(10_000).is_empty(),
+            "{entries:?}"
+        );
     }
 }
 
 #[test]
 fn a_failed_copilot_turn_with_agents_in_the_background_goes_on() {
-    let mut st = copilot_mid_turn("copilot-error-bg.jsonl", &events(&[
-        ("user.message", json!({})),
-        ("assistant.turn_end", json!({})),
-        ("session.error", json!({"message": "x"})),
-    ]));
+    let mut st = copilot_mid_turn(
+        "copilot-error-bg.jsonl",
+        &events(&[
+            ("user.message", json!({})),
+            ("assistant.turn_end", json!({})),
+            ("session.error", json!({"message": "x"})),
+        ]),
+    );
     copilot_sub(&mut st, "sub", "s1", "PreToolUse", json!({"tool_name": "Glob"}), 1_500);
     copilot(&mut st, "s1", "Stop", json!({}), 2_000);
     assert!(st.check_failures(10_000).is_empty());
@@ -1006,7 +1089,10 @@ fn a_copilot_notification_is_no_prompt_to_read_in_tags() {
     let mut st = State::default();
     let prompt = "<system_notification>\nAgent \"slow\" (explore) has finished processing and is now idle.\n</system_notification>";
     copilot(&mut st, "s1", "UserPromptSubmit", json!({"prompt": prompt}), 1);
-    assert_eq!(st.sessions["s1"].activity, "Thinking · Agent \"slow\" (explore) has finished processing and is now idle.");
+    assert_eq!(
+        st.sessions["s1"].activity,
+        "Thinking · Agent \"slow\" (explore) has finished processing and is now idle."
+    );
 }
 
 #[test]
@@ -1044,7 +1130,12 @@ fn one_answer_leaves_the_other_question() {
     ev(&mut st, "UserPromptSubmit", json!({"prompt": "go"}), 1);
     ev(&mut st, "SubagentStart", json!({"agent_id": "a"}), 2);
     ev(&mut st, "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "one"}}), 3);
-    ev(&mut st, "PermissionRequest", json!({"agent_id": "a", "tool_name": "Bash", "tool_input": {"command": "two"}}), 4);
+    ev(
+        &mut st,
+        "PermissionRequest",
+        json!({"agent_id": "a", "tool_name": "Bash", "tool_input": {"command": "two"}}),
+        4,
+    );
     ev(&mut st, "PostToolUse", json!({"agent_id": "a", "tool_name": "Bash"}), 5);
     let s1 = &st.sessions["s1"];
     assert_eq!((s1.status, s1.activity.as_str()), (Status::NeedsInput, "Allow? Bash · one"));

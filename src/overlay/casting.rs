@@ -13,13 +13,8 @@ impl Core {
         if !self.cfg.critters {
             return;
         }
-        let todo: Vec<String> = self
-            .state
-            .ordered()
-            .into_iter()
-            .filter(|s| all || s.critter.is_none())
-            .map(|s| s.id.clone())
-            .collect();
+        let todo: Vec<String> =
+            self.state.ordered().into_iter().filter(|s| all || s.critter.is_none()).map(|s| s.id.clone()).collect();
         let before = self.state.book.clone();
         for id in todo {
             let State { sessions, book, .. } = &mut self.state;
@@ -31,8 +26,8 @@ impl Core {
             let repo = Repo::of(std::path::Path::new(dir));
             let picked = cast::pinned(&self.cfg.repo_critters, &repo).map(|(_, a)| a);
             let running: Vec<Animal> = others.iter().map(|o| o.animal).collect();
-            let animal =
-                picked.unwrap_or_else(|| book.animal_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
+            let animal = picked
+                .unwrap_or_else(|| book.animal_for(&repo.key, &self.cfg.repo_critters, &running, self.clock.now_ms()));
             if sess.critter.as_ref().is_some_and(|c| c.animal == animal && !animal.banned().contains(&c.accessory)) {
                 continue;
             }

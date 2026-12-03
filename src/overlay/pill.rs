@@ -104,7 +104,20 @@ pub(super) fn draw_pill(
         // The sun keeps clear of the label and the countdown, and crosses the top of a column.
         let long = if st.vertical { w } else { st.start + st.dots_len(sessions) + st.end };
         let meadow = st.scene.detail.then(|| meadow_of(sessions, &st, (w, h), long, mid, garden));
-        burrow::landscape(p, (0.0, 0.0), (w, h), long, lv.sky(), mid + st.low, st.dot / 2.0, rows.as_deref(), t, opacity, urgent, meadow.as_ref());
+        burrow::landscape(
+            p,
+            (0.0, 0.0),
+            (w, h),
+            long,
+            lv.sky(),
+            mid + st.low,
+            st.dot / 2.0,
+            rows.as_deref(),
+            t,
+            opacity,
+            urgent,
+            meadow.as_ref(),
+        );
         if let Some(m) = &meadow {
             let sky_h = m.ground.first().map_or(h, |g| g.2);
             meadow::alive(p, m, (w, sky_h), lv.sky() == burrow::Sky::Night, t, opacity, urgent);
@@ -144,7 +157,8 @@ pub(super) fn draw_pill(
     }
     let mut at = st.start + st.dots_len(sessions) + GAP + st.sign;
     if let Some(label) = label {
-        let reserve = countdown.as_ref().map_or(0.0, |c| GAP + st.sign + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
+        let reserve =
+            countdown.as_ref().map_or(0.0, |c| GAP + st.sign + CLOCK + 4.0 + stable_width(p.fonts, c, LABEL_SIZE));
         let max = len - at - st.end - reserve;
         let text = p.fonts.fit(label, LABEL_SIZE, true, max);
         let long = p.fonts.measure(&text, LABEL_SIZE, true);
@@ -216,6 +230,14 @@ fn meadow_of(sessions: &[Session], st: &Style, (w, h): (f32, f32), long: f32, mi
 }
 
 pub(super) fn draw_flash(p: &mut Painter, w: f32, h: f32, text: &str, opacity: f32) {
-    p.rrect(0.75, 0.75, w - 1.5, h - 1.5, h / 2.0, Some(p.pal.background.a(0.86 * opacity)), Some((p.pal.text.a(0.10), 1.0)));
+    p.rrect(
+        0.75,
+        0.75,
+        w - 1.5,
+        h - 1.5,
+        h / 2.0,
+        Some(p.pal.background.a(0.86 * opacity)),
+        Some((p.pal.text.a(0.10), 1.0)),
+    );
     p.text(text, PAD + 2.0, h / 2.0 + 4.0, LABEL_SIZE, true, p.pal.text);
 }

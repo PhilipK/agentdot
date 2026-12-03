@@ -56,7 +56,8 @@ pub(super) fn draw(pen: &mut Pen, animal: Animal, what: Busy, lift: f32, pose: &
             let u = ((t * 0.5).fract() / 0.85).min(1.0);
             let wave = |x: f32| 0.04 + 0.06 * (x * 16.0).sin();
             let x = -0.5 + 0.95 * u;
-            let pts: Vec<(f32, f32)> = (0..20).map(|i| -0.5 + (x + 0.5) * i as f32 / 19.0).map(|x| (x, wave(x))).collect();
+            let pts: Vec<(f32, f32)> =
+                (0..20).map(|i| -0.5 + (x + 0.5) * i as f32 / 19.0).map(|x| (x, wave(x))).collect();
             pen.line(&pts, 0.08, dark);
             let y = wave(x);
             let a = 0.95 + 0.12 * (t * 9.0).sin();
@@ -101,8 +102,10 @@ pub(super) fn draw(pen: &mut Pen, animal: Animal, what: Busy, lift: f32, pose: &
             for k in 0..3 {
                 let a = (t * 0.35 + k as f32 / 3.0).fract() * PI;
                 let w = r * a.cos();
-                let pts: Vec<(f32, f32)> =
-                    (0..=10).map(|i| (i as f32 / 10.0 - 0.5) * PI).map(|b| (x + w * b.cos(), y + r * b.sin())).collect();
+                let pts: Vec<(f32, f32)> = (0..=10)
+                    .map(|i| (i as f32 / 10.0 - 0.5) * PI)
+                    .map(|b| (x + w * b.cos(), y + r * b.sin()))
+                    .collect();
                 pen.line(&pts, 0.06, dark);
             }
             SIDES.into_iter().for_each(|d| paw(pen, animal, 0.6 * d, 0.1));

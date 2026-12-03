@@ -23,7 +23,8 @@ struct App {
 
 pub fn run() -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| format!("settings window: {e}"))?;
-    let mut app = App { model: Model::load(), fonts: Fonts::load(), open: None, pointer: None, hover: None, error: None };
+    let mut app =
+        App { model: Model::load(), fonts: Fonts::load(), open: None, pointer: None, hover: None, error: None };
     el.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
 }
@@ -54,9 +55,9 @@ impl App {
     }
 
     fn logical_h(&self) -> f32 {
-        self.open.as_ref().map_or(settings::height(), |o| {
-            o.window.inner_size().height as f32 / o.window.scale_factor() as f32
-        })
+        self.open
+            .as_ref()
+            .map_or(settings::height(), |o| o.window.inner_size().height as f32 / o.window.scale_factor() as f32)
     }
 
     fn update_hover(&mut self) {
@@ -64,7 +65,11 @@ impl App {
         if hover != self.hover {
             self.hover = hover;
             if let Some(o) = &self.open {
-                o.window.set_cursor(if hover.is_some_and(Hit::clickable) { CursorIcon::Pointer } else { CursorIcon::Default });
+                o.window.set_cursor(if hover.is_some_and(Hit::clickable) {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Default
+                });
             }
             self.redraw();
         }
@@ -81,9 +86,10 @@ impl App {
             settings::introduce(&self.model);
         }
         if let Some(change) = change
-            && let Err(e) = settings::persist(&change, &self.model) {
-                self.model.error = Some(e);
-            }
+            && let Err(e) = settings::persist(&change, &self.model)
+        {
+            self.model.error = Some(e);
+        }
         self.redraw();
     }
 }
@@ -91,10 +97,11 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.open.is_none()
-            && let Err(e) = self.create(el) {
-                self.error = Some(e);
-                el.exit();
-            }
+            && let Err(e) = self.create(el)
+        {
+            self.error = Some(e);
+            el.exit();
+        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {

@@ -354,7 +354,20 @@ fn draw_landscape(p: &mut Painter, w: f32, h: f32, panel: &Panel, t: f32, lv: &L
     let (st, foot) = (&panel.st, h - PANEL_PAD - FOOT_H);
     let r = st.row_r;
     let ground = foot + 1.0;
-    burrow::landscape(p, (0.0, 0.0), (w, h), w, lv.sky(), ground - r * burrow::GROUND + 0.5, r, None, t, 1.0, false, None);
+    burrow::landscape(
+        p,
+        (0.0, 0.0),
+        (w, h),
+        w,
+        lv.sky(),
+        ground - r * burrow::GROUND + 0.5,
+        r,
+        None,
+        t,
+        1.0,
+        false,
+        None,
+    );
     // Behind the text, fading in after the critters.
     let (from, to) = (st.text_x - 10.0, st.text_x + 22.0);
     let c = burrow::CORNER;

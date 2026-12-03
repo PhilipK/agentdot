@@ -84,7 +84,8 @@ pub(super) fn glow(p: &mut Painter, x: f32, y: f32, size: (f32, f32), sky: Rgba)
     let bright = Rgba(full(sky.0), full(sky.1), full(sky.2), 1.0);
     let warm = |a: f32| GradientStop::new(1.0 - a, bright.a(0.36 * a).color());
     let mid = Point::from_xy(x, y);
-    let shader = RadialGradient::new(mid, 0.0, mid, 42.0, vec![warm(1.0), warm(0.0)], SpreadMode::Pad, Transform::identity());
+    let shader =
+        RadialGradient::new(mid, 0.0, mid, 42.0, vec![warm(1.0), warm(0.0)], SpreadMode::Pad, Transform::identity());
     if let Some((shader, rect)) = shader.zip(Rect::from_xywh(0.0, 0.0, size.0, size.1)) {
         let paint = Paint { shader, blend_mode: BlendMode::Screen, ..Paint::default() };
         p.pix.fill_rect(rect, &paint, Transform::from_scale(p.scale, p.scale), None);
@@ -153,7 +154,16 @@ fn flower(p: &mut Painter, (x, y): Spot, i: usize, bloom: Bloom, up: f32) {
             // A tulip.
             let mut pb = PathBuilder::new();
             let at = |u: f32, v: f32| (x + u * size, top + v * size);
-            let pts = [(-0.36, -0.42), (-0.16, -0.2), (0.0, -0.5), (0.16, -0.2), (0.36, -0.42), (0.32, 0.12), (0.0, 0.3), (-0.32, 0.12)];
+            let pts = [
+                (-0.36, -0.42),
+                (-0.16, -0.2),
+                (0.0, -0.5),
+                (0.16, -0.2),
+                (0.36, -0.42),
+                (0.32, 0.12),
+                (0.0, 0.3),
+                (-0.32, 0.12),
+            ];
             for (k, (u, v)) in pts.into_iter().enumerate() {
                 let (x, y) = at(u, v);
                 if k == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
