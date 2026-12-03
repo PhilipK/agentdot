@@ -17,8 +17,9 @@ git -C <main> worktree add ../agentimals-<task> -b <task>
 
 ## Checks
 
-CI runs `cargo clippy --all-targets -- -D warnings` and `cargo test` on Linux, Windows and macOS, so
-check code behind `#[cfg]` for the other two as well:
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on Linux,
+Windows and macOS, and `cargo deny check` (see `deny.toml`). Run `cargo fmt` before committing, and
+check code behind `#[cfg]` for the other two platforms as well:
 
 ```sh
 cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
