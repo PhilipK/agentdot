@@ -1,0 +1,44 @@
+# `cargo deny check`, run by CI: known vulnerabilities, licenses that fit MIT, crates from
+# crates.io only.
+
+# The targets we ship, so crates only Android, wasm or Redox would build are left out.
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+
+[advisories]
+# Unmaintained crates are worth knowing about, but only those we pull in ourselves.
+unmaintained = "workspace"
+ignore = [
+    # Unmaintained, not vulnerable. winit pulls it in through ab_glyph too, and skrifa,
+    # the suggested replacement, would be a rewrite of our font code.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; no vulnerability, winit needs it too" },
+]
+
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
