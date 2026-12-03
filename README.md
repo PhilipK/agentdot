@@ -47,8 +47,7 @@ can be told apart by what they wear, and you can pick the animals yourself in th
 ## Hover for the details
 
 Point at the animals and they open into a panel with every session. Click an animal, or a row of the
-panel, to jump to its
-terminal. Drag the animals to wherever on the screen you want them.
+panel, to jump to its terminal. Drag the animals to wherever on the screen you want them.
 
 <p align="center">
   <img src="docs/panel.png" alt="expanded panel with a note on each part: repository, title, branch and current tool, task list, subagents, question, last answer, denials, usage limits, settings" width="560">
