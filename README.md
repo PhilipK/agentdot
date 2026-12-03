@@ -46,7 +46,8 @@ can be told apart by what they wear, and you can pick the animals yourself in th
 
 ## Hover for the details
 
-Point at the animals and they open into a panel with every session. Click a row to jump to its
+Point at the animals and they open into a panel with every session. Click an animal, or a row of the
+panel, to jump to its
 terminal. Drag the animals to wherever on the screen you want them.
 
 <p align="center">

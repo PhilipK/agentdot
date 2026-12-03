@@ -143,7 +143,8 @@ again. Turn it off with Garden in the settings, or set `garden` to `false`. The 
 
 ## The panel
 
-Hover the pill to expand it. The sessions come in the same order as in the pill, and whoever needs
+Rest the pointer on the pill for a moment to expand it. Click an animal in the pill before then to
+jump to its terminal straight away; the panel then stays shut until the pointer leaves. The sessions come in the same order as in the pill, and whoever needs
 you has a tinted row. A question or failure shows in full
 with the command it is about, and an idle session takes a single line. Each row has the project and time in that state, the session's title (the one in its
 terminal tab), and after the branch its current tool or last answer. Left click a row to jump to its terminal window; right click to dismiss it until its

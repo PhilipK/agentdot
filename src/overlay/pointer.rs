@@ -126,6 +126,7 @@ impl Core {
     pub fn pointer_leave(&mut self) {
         self.hover = None;
         self.hover_since = None;
+        self.held_shut = false;
         self.left_at = Some(self.clock.now());
         self.dirty = true;
     }
@@ -257,6 +258,11 @@ impl Core {
             }
             None => return,
         };
+        // Clicked in the pill, it has what it came for: no panel over it until the pointer leaves.
+        if !self.expanded {
+            self.held_shut = true;
+            self.hover_since = None;
+        }
         match button {
             Button::Left => {
                 if let Some(s) = self.state.sessions.get_mut(&id) {

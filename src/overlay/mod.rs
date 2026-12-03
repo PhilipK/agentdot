@@ -38,6 +38,10 @@ use pointer::{Aim, Press};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+/// How long the pointer rests on the pill before the panel opens: long enough to click an animal
+/// in the pill before its row takes its place.
+const OPEN_AFTER: Duration = Duration::from_millis(600);
+
 pub struct Core {
     pub cfg: Config,
     state: State,
@@ -48,6 +52,8 @@ pub struct Core {
     hover: Option<(f64, f64)>,
     hover_since: Option<Instant>,
     left_at: Option<Instant>,
+    /// An animal in the pill was clicked: the panel stays shut until the pointer leaves.
+    held_shut: bool,
     expanded: bool,
     /// Expanded by `agentimals toggle`; stays open until toggled or hovered and left.
     pinned: bool,
@@ -135,6 +141,7 @@ impl Core {
             hover: None,
             hover_since: None,
             left_at: None,
+            held_shut: false,
             expanded: false,
             pinned: false,
             dismissed: HashMap::new(),
@@ -321,7 +328,7 @@ impl Core {
         let now = self.clock.now();
         // Hover intent: expand after a short dwell, collapse after a short grace.
         if let Some(since) = self.hover_since
-            && !self.expanded && self.press.is_none() && now.duration_since(since) > Duration::from_millis(120)
+            && !self.expanded && !self.held_shut && self.press.is_none() && now.duration_since(since) > OPEN_AFTER
             && self.hover.is_some_and(|(x, y)| self.on_shape(x, y)) {
                 let aim = self.aim();
                 self.set_expanded(true);

@@ -156,3 +156,30 @@ fn the_animal_aimed_at_is_forgotten_as_the_panel_shuts_or_it_leaves() {
     core.set_expanded(true);
     assert!(core.aim.is_none());
 }
+
+#[test]
+fn an_animal_in_the_pill_can_be_clicked_before_the_panel_opens() {
+    let mut core = pill_core(3);
+    core.cfg.critters = true;
+    let st = core.style();
+    let x = st.dots_at(&core.cast(), st.start)[1] as f64;
+    core.pointer_enter(x, 17.0);
+    // A short rest on the way to an animal leaves the pill as it is.
+    core.hover_since = Some(Instant::now() - Duration::from_millis(300));
+    core.tick();
+    assert!(!core.expanded);
+    assert_eq!(hit_id(&core, x, 17.0), Some("s1".into()));
+    core.click(Button::Right);
+    assert!(core.dismissed.contains_key("s1"));
+    // Clicked, the panel stays shut however long the pointer rests or moves about.
+    core.pointer_motion(x + 1.0, 17.0);
+    core.hover_since = Some(Instant::now() - Duration::from_secs(1));
+    core.tick();
+    assert!(!core.expanded);
+    // Once it has left and come back, resting opens it again.
+    core.pointer_leave();
+    core.pointer_enter(x, 17.0);
+    core.hover_since = Some(Instant::now() - Duration::from_secs(1));
+    core.tick();
+    assert!(core.expanded);
+}
