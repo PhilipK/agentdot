@@ -54,6 +54,51 @@ fn turning_it_off_forgets_every_answer() {
     assert_eq!(core.state.sessions["s0"].speech, None);
 }
 
+fn hook(id: &str, name: &str, answer: Option<&str>) -> HookMsg {
+    let mut payload = serde_json::json!({ "session_id": id, "hook_event_name": name, "prompt": "go" });
+    if let Some(answer) = answer {
+        payload["last_assistant_message"] = answer.into();
+    }
+    HookMsg { origin: Default::default(), payload, ts: now_ms(), takes_messages: false }
+}
+
+/// What a finished turn of `s0` would have read.
+fn said(core: &mut Core, answer: Option<&str>) -> Option<String> {
+    let msg = hook("s0", "Stop", answer);
+    let at = msg.ts;
+    core.hook(msg);
+    core.take_said("s0", answer, at)
+}
+
+#[test]
+fn what_a_turn_says_takes_the_place_of_its_answer() {
+    let mut core = pill_core(1);
+    core.cfg.read_aloud = true;
+    core.hook(hook("s0", "UserPromptSubmit", None));
+    core.say("s0", "Fixed it, and the tests pass.".into());
+    assert_eq!(said(&mut core, Some("## Done\n```diff\n...```")).as_deref(), Some("Fixed it, and the tests pass."));
+    // Used once: the next turn without one has its answer read.
+    core.hook(hook("s0", "UserPromptSubmit", None));
+    assert_eq!(said(&mut core, Some("Second answer.")).as_deref(), Some("Second answer."));
+}
+
+#[test]
+fn what_an_unfinished_turn_said_is_forgotten_with_the_next_prompt() {
+    let mut core = pill_core(1);
+    core.cfg.read_aloud = true;
+    core.say("s0", "Old news.".into());
+    assert!(core.spoken.contains_key("s0"));
+    core.hook(hook("s0", "UserPromptSubmit", None));
+    assert!(!core.spoken.contains_key("s0"));
+}
+
+#[test]
+fn nothing_is_kept_to_say_while_reading_aloud_is_off() {
+    let mut core = pill_core(1);
+    core.say("s0", "Hi.".into());
+    assert!(core.spoken.is_empty());
+}
+
 #[test]
 fn demo_cores_never_ask_a_server() {
     let mut core = pill_core(1);

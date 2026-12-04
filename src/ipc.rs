@@ -19,6 +19,12 @@ pub enum Request {
     Toggle,
     /// Focus the session that most needs the user.
     Jump,
+    /// What to read aloud when the turn of `session` ends, in place of its answer: the answer
+    /// written to be heard, from `agentimals say`.
+    Say {
+        session: String,
+        text: String,
+    },
     /// Play the first answer read aloud and not heard yet, or stop the one playing (for a global
     /// shortcut).
     Listen,

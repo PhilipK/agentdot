@@ -262,7 +262,16 @@ it plays the answer again, or stops it while it plays. `agentimals listen` plays
 you have not heard, or stops the one playing, for a global shortcut. One answer plays at a time,
 and a new prompt (or the session ending) throws its answer away.
 
-What is read is the answer made fit to be heard: code blocks and tables become "There is code on
+Better still, the agent writes a version to be heard: during its turn it runs
+`agentimals say "..."` (or pipes the text in), and that is read when the turn ends, in place of its
+answer. The terminal shows the answer as usual. `say` finds its session by `CLAUDE_CODE_SESSION_ID`,
+which Claude Code gives the commands it runs, so it works from Claude Code only; a new prompt
+forgets what the last turn asked to say. To have Claude do it every turn, tell it so in a
+`UserPromptSubmit` hook or in `CLAUDE.md`, for example: "As the last thing of each turn, run
+`agentimals say` with your answer written to be heard: plain sentences, no code, paths or tables,
+the conclusion first, at most about 80 words." Allow `Bash(agentimals say:*)` so it does not ask.
+
+Without that, what is read is the answer made fit to be heard: code blocks and tables become "There is code on
 screen" or a table, links keep their words, web addresses become "a link", paths their file name,
 markdown marks go, and an answer longer than about 1200 characters stops at a sentence with "The
 rest is on screen."
@@ -405,6 +414,7 @@ agentimals statusline # status line wrapper set up by install: forwards usage li
 agentimals toggle     # expand/collapse the panel; bind to a global shortcut
 agentimals jump       # focus the session that most needs you, again for the next; bind to a global shortcut
 agentimals listen     # play the first answer read aloud you have not heard, or stop it; see read aloud
+agentimals say TEXT   # from a Claude Code turn: read TEXT (or stdin) aloud for it instead of the answer
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)

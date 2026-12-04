@@ -10,6 +10,7 @@ usage:
   agentimals toggle     expand or collapse the panel (bind to a global shortcut)
   agentimals jump       focus the terminal of the session that most needs you
   agentimals listen     play the first answer read aloud you have not heard, or stop it (read_aloud)
+  agentimals say TEXT   from inside a Claude Code turn: read TEXT (or stdin) aloud for it, not the answer
   agentimals autohide   toggle auto hide: show only when a session needs you
   agentimals mute       mute or unmute all sounds
   agentimals settings   open the settings window (also the cog in the panel)
@@ -17,6 +18,27 @@ usage:
   agentimals install    add hooks to ~/.claude/settings.json (and ~/.copilot/hooks) and start the overlay at login
   agentimals uninstall  remove both again
   agentimals --version  print the version (also -V)";
+
+/// `agentimals say`: what the running Claude Code turn wants read aloud, from the arguments or stdin.
+fn say() -> Result<(), String> {
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .ok_or("say: run it from a Claude Code session (CLAUDE_CODE_SESSION_ID is not set)")?;
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let text = if args.is_empty() || args == ["-"] {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| e.to_string())?;
+        text
+    } else {
+        args.join(" ")
+    };
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("say: nothing to say".into());
+    }
+    ipc::send(&ipc::Request::Say { session, text }).map(drop)
+}
 
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
@@ -37,6 +59,7 @@ fn main() {
             ipc::send(&ipc::Request::Jump).map(drop)
         }
         "listen" => ipc::send(&ipc::Request::Listen).map(drop),
+        "say" => say(),
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
         "settings" => agentimals::run_settings(),

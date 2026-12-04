@@ -101,6 +101,8 @@ pub struct Core {
     morph: Option<Morph>,
     /// Answers read aloud, see `read_aloud` in the config.
     speaker: Speaker,
+    /// What sessions asked to have read in place of their answer, this turn (`agentimals say`).
+    spoken: HashMap<String, String>,
 }
 
 impl Core {
@@ -166,6 +168,7 @@ impl Core {
             press: None,
             morph: None,
             speaker: Speaker::new(ipc::runtime_dir().join("agentimals-speech")),
+            spoken: HashMap::new(),
             clock,
         }
     }
@@ -208,6 +211,11 @@ impl Core {
     fn hook(&mut self, msg: HookMsg) -> Option<Vec<String>> {
         let id = agents::session_id(&msg.payload).map(str::to_string);
         let answer = agents::last_answer(&msg.payload).map(str::to_string);
+        let ends = ipc::ends_turn(&msg.payload);
+        if let Some(id) = id.as_deref().filter(|_| agents::starts_turn(&msg.payload)) {
+            // What was to be said is of a turn that is over.
+            self.spoken.remove(id);
+        }
         let at = msg.ts;
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
         let mut alert = self.parting(|core| core.state.apply(agents::parse(&msg)?));
@@ -223,8 +231,8 @@ impl Core {
             self.on_alert(alert, id.as_deref().map(|id| self.state.shown_as(id)));
         }
         self.keep_speech();
-        if let (Some(id), Some(answer)) = (&id, &answer) {
-            self.read_aloud(id, answer, at);
+        if let Some(id) = id.as_deref().filter(|_| ends) {
+            self.read_aloud(id, answer.as_deref(), at);
         }
         self.sync_speech();
         self.changed();
@@ -232,13 +240,29 @@ impl Core {
     }
 
     /// Have the answer that ended session `id`'s turn at `at` read, to play when it is clicked.
-    fn read_aloud(&mut self, id: &str, answer: &str, at: u64) {
+    fn read_aloud(&mut self, id: &str, answer: Option<&str>, at: u64) {
         let Some(voice) = self.cfg.reader().filter(|_| self.live) else { return };
-        // Only a turn that ended just now, and is not carrying on with a message.
-        let ended = self.state.sessions.get(id).is_some_and(|s| s.status == Status::Done && s.since == at);
-        if ended {
-            self.speaker.make(id, at, answer, &voice);
+        if let Some(said) = self.take_said(id, answer, at) {
+            self.speaker.make(id, at, &said, &voice);
         }
+    }
+
+    /// `agentimals say`: read `text` when the turn of `session` ends, in place of its answer.
+    fn say(&mut self, session: &str, text: String) {
+        if self.cfg.read_aloud {
+            let id = self.state.shown_as(session).to_string();
+            self.spoken.insert(id, text);
+        }
+    }
+
+    /// What to read of a turn of session `id` that ended at `at`: what it asked to have said, else
+    /// its answer. Nothing for a turn that is not over after all, as it carries on with a message.
+    fn take_said(&mut self, id: &str, answer: Option<&str>, at: u64) -> Option<String> {
+        let ended = self.state.sessions.get(id).is_some_and(|s| s.status == Status::Done && s.since == at);
+        if !ended {
+            return None;
+        }
+        self.spoken.remove(id).or_else(|| answer.map(str::to_string))
     }
 
     /// Let go of answers whose turn is over: the session went on, or is gone.
@@ -288,6 +312,7 @@ impl Core {
             }
             Request::Jump => self.jump(),
             Request::Listen => self.listen(),
+            Request::Say { session, text } => self.say(&session, text),
             Request::AutoHide => {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);
@@ -340,6 +365,7 @@ impl Core {
         self.muted = crate::sound::load_muted(&mute_path());
         if self.cfg.reader().is_none() {
             self.speaker.clear();
+            self.spoken.clear();
             self.sync_speech();
         }
         self.adopt(true);

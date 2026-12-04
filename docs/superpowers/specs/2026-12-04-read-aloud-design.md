@@ -16,15 +16,19 @@ another session's answer.
 - `agentimals listen` plays the answer you have not heard that came first, or stops the one
   playing, for a global shortcut.
 - A new prompt, or the session ending, throws its answer away.
-- The answer is made fit to be heard first: code blocks, tables, links, paths and markdown marks
+- `agentimals say`, run by the agent during its turn, gives what to read in place of the answer:
+  the answer written to be heard, while the terminal keeps the one written to be read. It finds
+  the session by `CLAUDE_CODE_SESSION_ID`. The next prompt forgets it.
+- Without that, the answer is made fit to be heard first: code blocks, tables, links, paths and markdown marks
   go, and a long answer is cut at a sentence with "The rest is on screen."
 - `read_aloud`, off by default. `speech_url` is any OpenAI compatible `/v1/audio/speech` endpoint,
   by default a local Kokoro (`http://127.0.0.1:8880/v1/audio/speech`); `speech_model`,
   `speech_voice` and `speech_volume` go with it. Mute does not silence it: it only plays when asked.
 
-**Approaches:** playing as soon as the answer lands is what this replaces. Speaking only a summary
-the agent writes for the purpose (a marker line) needs every turn to cooperate; cleaning up the
-answer works with any agent and any prompt. An HTTP client crate would bring TLS and a lot of
+**Approaches:** playing as soon as the answer lands is what this replaces. A spoken version the
+agent writes sounds far better than a cleaned up answer, but needs the agent to cooperate, so both:
+`say` when it does, cleaning up when it does not. A marker paragraph in the answer would show in
+the terminal; a command keeps the answer as it was. An HTTP client crate would bring TLS and a lot of
 dependencies for one request a turn; `curl` is there on Linux, macOS and Windows 10 and later, as
 the players already are.
 

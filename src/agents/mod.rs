@@ -37,6 +37,11 @@ pub fn last_answer(payload: &Value) -> Option<&str> {
     (s(payload, "hook_event_name") == Some("Stop") && main).then(|| s(payload, "last_assistant_message")).flatten()
 }
 
+/// A prompt that starts the main agent's turn.
+pub fn starts_turn(payload: &Value) -> bool {
+    s(payload, "hook_event_name") == Some("UserPromptSubmit") && payload.get("agent_id").is_none()
+}
+
 /// A field of a payload that is a string with something in it.
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
