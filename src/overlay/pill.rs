@@ -1,6 +1,6 @@
 //! The collapsed pill, a row or a column of sessions.
 
-use super::icons::{draw_clock, draw_cog};
+use super::icons::{draw_clock, draw_cog, draw_waves};
 use super::lineup::urgent_color;
 use super::style::{BURROW_EDGE, CLOCK, GAP, LABEL_SIZE, PAD, PILL_EDGE, Style};
 use super::usage::{LimitView, stable_width};
@@ -8,7 +8,7 @@ use crate::art::meadow::{self, Meadow};
 use crate::art::{self, Den, Figure, Look, burrow, dots};
 use crate::cast::Flower;
 use crate::render::{Painter, Rgba};
-use crate::session::{Session, Status};
+use crate::session::{Session, Speech, Status};
 
 pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32, st: &mut Style) {
     let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
@@ -21,6 +21,10 @@ pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Sessi
         st.scene.den = den(sessions, &spots, i, st);
         let f = Figure { s, i, x: cx, y: cy, r: st.dot / 2.0, now: st.now, t };
         art::draw(p, &f, &st.scene);
+        if let Some(speech @ (Speech::Unheard | Speech::Playing)) = s.speech.filter(|_| s.left.is_none()) {
+            let size = (f.r / 9.0).clamp(0.6, 1.6);
+            draw_waves(p, cx + f.r * 0.95, cy - f.r * 0.75, size, p.pal.text, t, speech == Speech::Playing);
+        }
         // Animals bring their young, and the panel has the rest.
         if s.left.is_none() && !st.look.animals() {
             dots::extras(p, &f);

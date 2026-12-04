@@ -1,16 +1,16 @@
 //! Painting the panel.
 
-use super::super::icons::{draw_bubble, draw_cog};
+use super::super::icons::{draw_bubble, draw_cog, draw_speaker, draw_waves};
 use super::super::messages::can_message;
 use super::super::pointer::Target;
 use super::super::style::{BURROW_EDGE, CRITTER_ROW_R, FOOT_H, PANEL_EDGE, PANEL_PAD, PANEL_R, ROW_H, Style};
 use super::super::usage::{LimitView, draw_limit_row};
-use super::{ASK_SIZE, BUBBLE_ROOM, COG_HIT, COG_X, FOLDED_H, Line, Panel, Row, answerable, title};
+use super::{ASK_SIZE, BUBBLE_ROOM, COG_HIT, COG_X, FOLDED_H, Line, Panel, Row, answerable, listens, title};
 use crate::art::burrow::{self, Sky};
 use crate::art::{self, Figure, Look, Scene, status_color};
 use crate::limits;
 use crate::render::{Painter, Rgba};
-use crate::session::{Agent, Denial, Session, Status, Subagent};
+use crate::session::{Agent, Denial, Session, Speech, Status, Subagent};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const ANSWER: &str = "Answer in terminal";
@@ -58,7 +58,8 @@ pub(in crate::overlay) fn draw_panel(
 fn draw_row(p: &mut Painter, st: &Style, row: &Row, i: usize, hit: Option<&Target>, t: f32, lv: &LimitView) {
     let (s, now) = (row.s, st.now);
     let on_bubble = hit == Some(&Target::Message(s.id.clone()));
-    let hovered = on_bubble || hit == Some(&Target::Session(s.id.clone()));
+    let on_listen = hit == Some(&Target::Listen(s.id.clone()));
+    let hovered = on_bubble || on_listen || hit == Some(&Target::Session(s.id.clone()));
     let call = (s.status.is_urgent() && !s.seen && s.left.is_none()).then(|| status_color(&p.pal, s.status));
     if hovered || call.is_some() {
         let fill = call.map_or(p.pal.text.a(0.07), |c| c.a(if hovered { 0.17 } else { 0.11 }));
@@ -77,12 +78,15 @@ fn draw_row(p: &mut Painter, st: &Style, row: &Row, i: usize, hit: Option<&Targe
             let out = (r - CRITTER_ROW_R) * 0.6;
             art::draw_say(p, (x + 2.0 + out, y - r - 9.0), 1.0, p.pal.subtle, s, now, t);
         }
+        if let Some(speech @ (Speech::Unheard | Speech::Playing)) = s.speech {
+            draw_waves(p, x + r + 1.0, y - r * 0.75, 1.0, p.pal.text, t, speech == Speech::Playing);
+        }
     }
     if fade > 0.0 {
         if row.small {
             draw_folded(p, st, row);
         } else {
-            draw_header(p, st, row, hovered, on_bubble);
+            draw_header(p, st, row, hovered, (on_bubble, on_listen));
             draw_activity(p, st, row, lv);
             draw_lines(p, st, row, hovered, t);
         }
@@ -111,14 +115,18 @@ fn ink(p: &Painter, s: &Session) -> Rgba {
 }
 
 /// Project, title and how long it has been so, with a bubble at the end of the first line of a
-/// hovered row that can take a message.
-fn draw_header(p: &mut Painter, st: &Style, row: &Row, hovered: bool, on_bubble: bool) {
+/// hovered row that can take a message, or a speaker for one with an answer to hear.
+fn draw_header(p: &mut Painter, st: &Style, row: &Row, hovered: bool, (on_bubble, on_listen): (bool, bool)) {
     let (s, x, right) = (row.s, st.text_x, st.panel_w - RIGHT);
     let (l1, l2) = baselines(st, row);
     let time = ago(st.now.saturating_sub(s.since));
     let time_right = if st.messages && hovered && s.left.is_none() && can_message(s) {
         let (bx, by) = row.bubble(st);
         draw_bubble(p, bx, by, on_bubble);
+        right - BUBBLE_ROOM
+    } else if hovered && listens(s) {
+        let (bx, by) = row.bubble(st);
+        draw_speaker(p, bx, by, on_listen, s.speech == Some(Speech::Playing));
         right - BUBBLE_ROOM
     } else {
         right

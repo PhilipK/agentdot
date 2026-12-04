@@ -8,6 +8,7 @@ The details behind the [README](../README.md), which has the pictures and the in
 * [Messages](#messages)
 * [Usage limits](#usage-limits)
 * [Sounds](#sounds)
+* [Read aloud](#read-aloud)
 * [Auto hide](#auto-hide)
 * [Quiet sessions](#quiet-sessions)
 * [Settings](#settings)
@@ -251,6 +252,40 @@ difference. If two repositories sound too much alike, give one another agentimal
 "sound on" plus a sample sound. Muting survives daemon restarts (kept in `agentimals-mute.json`
 next to the socket/state file) and leaves the config flags as they are.
 
+## Read aloud
+
+Off by default. With `read_aloud` on, the answer that ends each turn is read by a text to speech
+server as it lands, but nothing plays until you ask: an animal with an answer you have not heard
+shows sound waves beside its head. Click it to jump to its terminal and hear the answer. A hovered
+panel row of a finished session has a speaker button where working rows have the message bubble:
+it plays the answer again, or stops it while it plays. `agentimals listen` plays the first answer
+you have not heard, or stops the one playing, for a global shortcut. One answer plays at a time,
+and a new prompt (or the session ending) throws its answer away.
+
+What is read is the answer made fit to be heard: code blocks and tables become "There is code on
+screen" or a table, links keep their words, web addresses become "a link", paths their file name,
+markdown marks go, and an answer longer than about 1200 characters stops at a sentence with "The
+rest is on screen."
+
+Any OpenAI compatible `/v1/audio/speech` endpoint works; the overlay asks it through `curl`. By
+default that is a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) server on this machine:
+
+```json
+{
+  "read_aloud": true,
+  "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
+  "speech_model": "kokoro",
+  "speech_voice": "af_heart",
+  "speech_volume": 1.0
+}
+```
+
+`speech_voice` is the server's name for a voice (Kokoro: `af_heart`, `bm_fable`, `bf_emma`, ...).
+`agentimals mute` leaves it alone, as it only plays when asked. Windows plays answers at the system
+volume. Clips are WAV files in the runtime folder (`agentimals-speech`), kept in memory only:
+restarting the overlay drops them. There are no keys for hosted voices yet, so a server that needs
+one does not work.
+
 ## Auto hide
 
 In auto hide mode the overlay stays fully hidden (and click through) until a session has
@@ -318,6 +353,11 @@ shows it and saves nothing until it is fixed.
   "messages": false,
   "menu_bar": true,
   "stuck_after_mins": 10,
+  "read_aloud": false,
+  "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
+  "speech_model": "kokoro",
+  "speech_voice": "af_heart",
+  "speech_volume": 1.0,
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",
@@ -364,6 +404,7 @@ agentimals status     # sessions the daemon knows, as JSON
 agentimals statusline # status line wrapper set up by install: forwards usage limits
 agentimals toggle     # expand/collapse the panel; bind to a global shortcut
 agentimals jump       # focus the session that most needs you, again for the next; bind to a global shortcut
+agentimals listen     # play the first answer read aloud you have not heard, or stop it; see read aloud
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)

@@ -145,6 +145,18 @@ pub struct Ask {
     pub line: String,
 }
 
+/// What there is to hear of a session's last answer, see `crate::speech`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speech {
+    /// Being made into audio.
+    Making,
+    /// Made, and not listened to yet.
+    Unheard,
+    Playing,
+    /// Listened to; it can be played again.
+    Heard,
+}
+
 /// A status change worth alerting on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alert {
@@ -235,6 +247,9 @@ pub struct Session {
     /// What it is seen to be at, see `Session::seen_at`.
     #[serde(skip)]
     pub hands: Hands,
+    /// On the copy that is drawn: what there is to hear of its last answer.
+    #[serde(skip)]
+    pub speech: Option<Speech>,
     /// Where `title` comes from, see `State::check_titles`.
     #[serde(skip)]
     pub titles: Titles,
@@ -275,6 +290,7 @@ impl Session {
             left: None,
             was: None,
             hands: Hands::default(),
+            speech: None,
             titles: Titles::default(),
         }
     }

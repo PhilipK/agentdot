@@ -9,6 +9,7 @@ usage:
   agentimals status     print the sessions the overlay knows about
   agentimals toggle     expand or collapse the panel (bind to a global shortcut)
   agentimals jump       focus the terminal of the session that most needs you
+  agentimals listen     play the first answer read aloud you have not heard, or stop it (read_aloud)
   agentimals autohide   toggle auto hide: show only when a session needs you
   agentimals mute       mute or unmute all sounds
   agentimals settings   open the settings window (also the cog in the panel)
@@ -35,6 +36,7 @@ fn main() {
             ipc::allow_foreground();
             ipc::send(&ipc::Request::Jump).map(drop)
         }
+        "listen" => ipc::send(&ipc::Request::Listen).map(drop),
         "autohide" => ipc::send(&ipc::Request::AutoHide).map(drop),
         "mute" => ipc::send(&ipc::Request::Mute).map(drop),
         "settings" => agentimals::run_settings(),

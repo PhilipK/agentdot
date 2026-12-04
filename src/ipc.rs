@@ -19,6 +19,9 @@ pub enum Request {
     Toggle,
     /// Focus the session that most needs the user.
     Jump,
+    /// Play the first answer read aloud and not heard yet, or stop the one playing (for a global
+    /// shortcut).
+    Listen,
     /// Toggle auto hide mode (for a global shortcut).
     AutoHide,
     /// Mute or unmute all sounds (for a global shortcut).

@@ -10,7 +10,7 @@ mod tests;
 mod work;
 
 pub use hands::Hands;
-pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Session, Status, Stood};
+pub use model::{Agent, Alert, Ask, Busy, Compaction, Denial, Exit, Origin, Session, Speech, Status, Stood};
 pub use subagents::{SUBAGENT_LINGER_MS, Spawn, Subagent};
 pub use tasks::{Task, TaskChange, TaskState};
 

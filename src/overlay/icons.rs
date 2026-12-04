@@ -59,3 +59,45 @@ pub(super) fn draw_cog(p: &mut Painter, cx: f32, cy: f32, hover: bool) {
     }
     p.circle(cx, cy, 2.1, p.pal.background);
 }
+
+/// Sound waves going out to the right from (`x`, `y`): an answer waits to be heard, or plays.
+/// `size` 1 is as in the panel. They pulse, faster while the answer plays.
+pub(super) fn draw_waves(p: &mut Painter, x: f32, y: f32, size: f32, c: Rgba, t: f32, playing: bool) {
+    let speed = if playing { 2.2 } else { 0.8 };
+    for k in 0..3 {
+        let k = k as f32;
+        // Each wave brightens in turn, from the inside out.
+        let u = (t * speed - k * 0.22).rem_euclid(1.0);
+        let a = 0.35 + 0.65 * (1.0 - u).powi(2);
+        let r = (2.2 + k * 2.4) * size;
+        p.arc(x, y, r, -0.75, 1.5, 1.2 * size.max(0.8), c.a(a));
+    }
+}
+
+/// The listen button: a speaker, or a stop square while the answer plays, brighter with a soft
+/// backdrop on hover.
+pub(super) fn draw_speaker(p: &mut Painter, cx: f32, cy: f32, hover: bool, playing: bool) {
+    if hover {
+        p.circle(cx, cy, 10.0, p.pal.text.a(0.10));
+    }
+    let c = if hover { p.pal.text } else { p.pal.subtle };
+    if playing {
+        p.rrect(cx - 3.6, cy - 3.6, 7.2, 7.2, 1.5, Some(c), None);
+        return;
+    }
+    // The box and the cone, then two waves.
+    let x = cx - 5.0;
+    p.rrect(x, cy - 2.0, 3.0, 4.0, 0.6, Some(c), None);
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x + 2.5, cy - 2.0);
+    pb.line_to(x + 6.0, cy - 5.0);
+    pb.line_to(x + 6.0, cy + 5.0);
+    pb.line_to(x + 2.5, cy + 2.0);
+    pb.close();
+    if let Some(path) = pb.finish() {
+        p.fill_shape(&path, c);
+    }
+    for r in [3.2, 6.0] {
+        p.arc(x + 6.5, cy, r, -0.8, 1.6, 1.3, c);
+    }
+}

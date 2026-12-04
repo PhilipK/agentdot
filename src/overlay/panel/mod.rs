@@ -194,8 +194,13 @@ impl<'a> Panel<'a> {
         }
         let (bx, by) = row.bubble(&self.st);
         let bubble = self.st.messages && can_message(row.s) && !row.small;
-        if bubble && near(x, bx, BUBBLE_HIT) && near(y, by, BUBBLE_HIT) {
-            return Some(Target::Message(row.s.id.clone()));
+        if near(x, bx, BUBBLE_HIT) && near(y, by, BUBBLE_HIT) {
+            if bubble {
+                return Some(Target::Message(row.s.id.clone()));
+            }
+            if listens(row.s) && !row.small {
+                return Some(Target::Listen(row.s.id.clone()));
+            }
         }
         Some(Target::Session(row.s.id.clone()))
     }
@@ -215,6 +220,11 @@ pub(super) fn sub_rows(s: &Session) -> (Vec<&Subagent>, usize) {
 /// down next to the branch.
 pub(super) fn title(s: &Session) -> Option<&str> {
     s.title.as_deref().filter(|t| !t.is_empty())
+}
+
+/// Has an answer read aloud to play, in place of the message bubble.
+pub(super) fn listens(s: &Session) -> bool {
+    s.speech.is_some() && s.left.is_none() && !can_message(s)
 }
 
 /// Waits for an answer in its terminal.

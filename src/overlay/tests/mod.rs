@@ -6,6 +6,7 @@ mod morph;
 mod panel;
 mod pill;
 mod pointer;
+mod speech;
 mod strip;
 
 use super::lineup::*;

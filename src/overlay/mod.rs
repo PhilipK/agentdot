@@ -29,7 +29,8 @@ use crate::clock::Clock;
 use crate::config::{Config, config_mtime};
 use crate::ipc::{self, Conn, Request};
 use crate::render::Fonts;
-use crate::session::{Alert, Session, State};
+use crate::session::{Alert, Session, Speech, State, Status};
+use crate::speech::Speaker;
 use crate::store::{autohide_path, load_state, mute_path, save_state};
 use children::Children;
 use messages::Mailbox;
@@ -98,6 +99,8 @@ pub struct Core {
     press: Option<Press>,
     /// The pill growing into the panel or the panel shrinking back, while it is on its way.
     morph: Option<Morph>,
+    /// Answers read aloud, see `read_aloud` in the config.
+    speaker: Speaker,
 }
 
 impl Core {
@@ -110,6 +113,7 @@ impl Core {
             config_mtime: config_mtime(),
             ..Core::over(cfg, load_state(), Clock::Running)
         };
+        core.speaker.sweep();
         core.adopt(true);
         core
     }
@@ -161,6 +165,7 @@ impl Core {
             config_mtime: None,
             press: None,
             morph: None,
+            speaker: Speaker::new(ipc::runtime_dir().join("agentimals-speech")),
             clock,
         }
     }
@@ -202,6 +207,8 @@ impl Core {
     /// done.
     fn hook(&mut self, msg: HookMsg) -> Option<Vec<String>> {
         let id = agents::session_id(&msg.payload).map(str::to_string);
+        let answer = agents::last_answer(&msg.payload).map(str::to_string);
+        let at = msg.ts;
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
         let mut alert = self.parting(|core| core.state.apply(agents::parse(&msg)?));
         let msgs = takes.then(|| id.as_deref().map(|id| self.mail.take(id)).unwrap_or_default());
@@ -215,8 +222,55 @@ impl Core {
         if let Some(alert) = alert {
             self.on_alert(alert, id.as_deref().map(|id| self.state.shown_as(id)));
         }
+        self.keep_speech();
+        if let (Some(id), Some(answer)) = (&id, &answer) {
+            self.read_aloud(id, answer, at);
+        }
+        self.sync_speech();
         self.changed();
         msgs
+    }
+
+    /// Have the answer that ended session `id`'s turn at `at` read, to play when it is clicked.
+    fn read_aloud(&mut self, id: &str, answer: &str, at: u64) {
+        let Some(voice) = self.cfg.reader().filter(|_| self.live) else { return };
+        // Only a turn that ended just now, and is not carrying on with a message.
+        let ended = self.state.sessions.get(id).is_some_and(|s| s.status == Status::Done && s.since == at);
+        if ended {
+            self.speaker.make(id, at, answer, &voice);
+        }
+    }
+
+    /// Let go of answers whose turn is over: the session went on, or is gone.
+    fn keep_speech(&mut self) {
+        let sessions = &self.state.sessions;
+        self.speaker.keep(|id| sessions.get(id).filter(|s| s.status == Status::Done).map(|s| s.since));
+    }
+
+    /// Mark sessions with what there is to hear of their answers, for drawing and clicks.
+    fn sync_speech(&mut self) {
+        for s in self.state.sessions.values_mut() {
+            s.speech = self.speaker.state(&s.id);
+        }
+    }
+
+    /// Something started or stopped playing.
+    pub(super) fn speech_changed(&mut self) {
+        self.sync_speech();
+        self.dirty = true;
+    }
+
+    /// `agentimals listen`: stop the answer playing, or play the one not heard that came first.
+    fn listen(&mut self) {
+        if !self.speaker.stop() {
+            let mut waiting: Vec<&Session> =
+                self.view().sessions.into_iter().filter(|s| s.speech == Some(Speech::Unheard)).collect();
+            waiting.sort_by_key(|s| s.since);
+            if let Some(id) = waiting.first().map(|s| s.id.clone()) {
+                self.speaker.play_unheard(&id, self.cfg.speech_volume);
+            }
+        }
+        self.speech_changed();
     }
 
     pub fn handle(&mut self, req: Request, conn: Conn) {
@@ -233,6 +287,7 @@ impl Core {
                 self.changed();
             }
             Request::Jump => self.jump(),
+            Request::Listen => self.listen(),
             Request::AutoHide => {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);
@@ -283,6 +338,10 @@ impl Core {
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
+        if self.cfg.reader().is_none() {
+            self.speaker.clear();
+            self.sync_speech();
+        }
         self.adopt(true);
         self.changed();
     }
@@ -362,6 +421,9 @@ impl Core {
             self.changed();
         }
         self.tick_limits();
+        if self.speaker.poll(self.cfg.speech_volume) {
+            self.speech_changed();
+        }
         let ms = self.clock.now_ms();
         if self.leaving.iter().any(|s| art::gone(s, ms)) {
             self.leaving.retain(|s| !art::gone(s, ms));
@@ -370,6 +432,9 @@ impl Core {
         if now.duration_since(self.last_reap) > Duration::from_secs(2) {
             self.last_reap = now;
             let reaped = self.parting(|core| core.state.reap());
+            // Turns cut short (interrupted) or sessions gone take their answers along.
+            self.keep_speech();
+            self.sync_speech();
             if self.live && config_mtime() != self.config_mtime {
                 self.reload();
             }

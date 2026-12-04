@@ -1,0 +1,38 @@
+# Read aloud
+
+**Why:** hear what a session answered without reading it, but only when you ask. A voice that
+starts by itself (VoiceMode, a Stop hook that speaks) talks over whatever you are doing, and over
+another session's answer.
+
+**What**
+
+- When a turn ends, the overlay has the last answer read by a text to speech server and keeps the
+  audio. Nothing plays yet.
+- An animal with an answer you have not heard shows sound waves beside its head.
+- Clicking the animal (pill or panel) jumps to its terminal, as before, and plays the answer.
+  Another answer that is playing stops first: one voice at a time.
+- A hovered panel row of a session with an answer has a speaker button where the message bubble
+  sits on working sessions: it plays the answer again, or stops it while it plays.
+- `agentimals listen` plays the answer you have not heard that came first, or stops the one
+  playing, for a global shortcut.
+- A new prompt, or the session ending, throws its answer away.
+- The answer is made fit to be heard first: code blocks, tables, links, paths and markdown marks
+  go, and a long answer is cut at a sentence with "The rest is on screen."
+- `read_aloud`, off by default. `speech_url` is any OpenAI compatible `/v1/audio/speech` endpoint,
+  by default a local Kokoro (`http://127.0.0.1:8880/v1/audio/speech`); `speech_model`,
+  `speech_voice` and `speech_volume` go with it. Mute does not silence it: it only plays when asked.
+
+**Approaches:** playing as soon as the answer lands is what this replaces. Speaking only a summary
+the agent writes for the purpose (a marker line) needs every turn to cooperate; cleaning up the
+answer works with any agent and any prompt. An HTTP client crate would bring TLS and a lot of
+dependencies for one request a turn; `curl` is there on Linux, macOS and Windows 10 and later, as
+the players already are.
+
+**How:** `speech::text` turns markdown into plain sentences. `speech::Speaker` keeps one clip per
+session, made on a thread that runs `curl` and writes a WAV to the runtime directory, and the one
+player process. A clip belongs to the turn that made it (the session's `since` when it finished)
+and is dropped once the session moves on. The core marks the drawn copies of sessions with
+`Session::speech`, which the pill and the panel draw from.
+
+**Not now:** a settings row, API keys for hosted voices, streaming playback while the audio is
+still being made, a voice per animal.

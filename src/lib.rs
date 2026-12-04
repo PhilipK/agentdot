@@ -25,6 +25,7 @@ mod repo;
 pub mod session;
 mod shell;
 mod sound;
+mod speech;
 pub mod statusline;
 mod store;
 mod text;

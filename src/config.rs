@@ -218,6 +218,14 @@ pub struct Config {
     /// Dim a working session and show "quiet 12m" once it has shown no sign of life for this
     /// many minutes; 0 turns it off.
     pub stuck_after_mins: u64,
+    /// Have each finished turn's answer read by `speech_url`, to play when its animal is clicked.
+    pub read_aloud: bool,
+    /// An OpenAI compatible text to speech endpoint (`/v1/audio/speech`), such as a local Kokoro.
+    pub speech_url: String,
+    pub speech_model: String,
+    pub speech_voice: String,
+    /// Volume answers are read at, 0.0 to 1.0. Windows plays them at the system volume.
+    pub speech_volume: f32,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
     pub colors: Palette,
 }
@@ -252,6 +260,11 @@ impl Default for Config {
             messages: false,
             menu_bar: true,
             stuck_after_mins: 10,
+            read_aloud: false,
+            speech_url: "http://127.0.0.1:8880/v1/audio/speech".into(),
+            speech_model: "kokoro".into(),
+            speech_voice: "af_heart".into(),
+            speech_volume: 1.0,
             colors: Palette::default(),
         }
     }
@@ -266,6 +279,15 @@ impl Config {
     /// Some animal's voice, for trying out the sounds.
     pub fn sample_voice(&self) -> Option<Animal> {
         self.voice(Animal::Cat)
+    }
+
+    /// Where answers are read, when `read_aloud` is on.
+    pub(crate) fn reader(&self) -> Option<crate::speech::Voice> {
+        self.read_aloud.then(|| crate::speech::Voice {
+            url: self.speech_url.clone(),
+            model: self.speech_model.clone(),
+            voice: self.speech_voice.clone(),
+        })
     }
 
     /// Gaps from the pill to its corner's side edge and top or bottom edge, logical px.
@@ -427,6 +449,16 @@ mod tests {
         assert!(!cfg.messages);
         let cfg: Config = serde_json::from_str(r#"{"messages": true}"#).unwrap();
         assert!(cfg.messages);
+    }
+
+    #[test]
+    fn reading_aloud_is_opt_in_and_local_by_default() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.reader().is_none());
+        let cfg: Config = serde_json::from_str(r#"{"read_aloud": true, "speech_voice": "bm_fable"}"#).unwrap();
+        let voice = cfg.reader().unwrap();
+        assert_eq!(voice.url, "http://127.0.0.1:8880/v1/audio/speech");
+        assert_eq!((voice.model.as_str(), voice.voice.as_str()), ("kokoro", "bm_fable"));
     }
 
     #[test]

@@ -31,6 +31,12 @@ pub fn by_process(name: &str) -> Option<Agent> {
         .map(|(_, agent)| agent)
 }
 
+/// The whole last answer of a main agent's turn that ended, as its Stop hook carries it.
+pub fn last_answer(payload: &Value) -> Option<&str> {
+    let main = payload.get("agent_id").is_none();
+    (s(payload, "hook_event_name") == Some("Stop") && main).then(|| s(payload, "last_assistant_message")).flatten()
+}
+
 /// A field of a payload that is a string with something in it.
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -81,6 +87,16 @@ mod tests {
         assert_eq!(with(json!({"session_id": "ab-1", "transcript_path": "/x"})), Some("/x".into()));
         // An id is no path.
         assert_eq!(with(json!({"session_id": ".."})), None);
+    }
+
+    #[test]
+    fn last_answers_are_those_of_the_main_agent_ending_its_turn() {
+        let long = "word ".repeat(100);
+        assert_eq!(last_answer(&json!({"hook_event_name": "Stop", "last_assistant_message": long})), Some(&*long));
+        assert_eq!(last_answer(&json!({"hook_event_name": "SubagentStop", "last_assistant_message": "x"})), None);
+        let sub = json!({"hook_event_name": "Stop", "agent_id": "a1", "last_assistant_message": "x"});
+        assert_eq!(last_answer(&sub), None);
+        assert_eq!(last_answer(&json!({"hook_event_name": "Stop"})), None);
     }
 
     #[test]

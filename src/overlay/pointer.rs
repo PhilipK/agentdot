@@ -13,6 +13,8 @@ pub(super) enum Target {
     Session(String),
     /// The speech bubble on a hovered panel row: write the session a message.
     Message(String),
+    /// The speaker on a hovered panel row of a session whose answer was read: play it or stop it.
+    Listen(String),
     /// The cog in the panel footer, or at the end of a pill that does not open on hover.
     Settings,
 }
@@ -264,6 +266,13 @@ impl Core {
                 return;
             }
             Some(Target::Message(id)) => id,
+            Some(Target::Listen(id)) if button == Button::Left => {
+                if self.speaker.toggle(&id, self.cfg.speech_volume) {
+                    self.speech_changed();
+                }
+                return;
+            }
+            Some(Target::Listen(id)) => id,
             Some(Target::Settings) => {
                 if button == Button::Left {
                     self.children.open_settings();
@@ -282,6 +291,10 @@ impl Core {
                 if let Some(s) = self.state.sessions.get_mut(&id) {
                     s.mark_seen();
                     focus::focus(s.origin.clone());
+                }
+                // Back at it, and told what it said.
+                if self.speaker.play_unheard(&id, self.cfg.speech_volume) {
+                    self.speech_changed();
                 }
             }
             Button::Right | Button::Middle => {
