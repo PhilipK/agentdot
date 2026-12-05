@@ -327,20 +327,23 @@ one does not work.
 
 ## Walkie talkie
 
-Off by default. Answer a Claude Code session by voice without going to its terminal: from a game,
-the couch, or another window. Nothing plays by itself: an animal's call tells you a turn is done,
-`agentimals listen` plays the answer when it suits you, and `agentimals talk` answers it.
+Off by default. Hear and answer a Claude Code session by voice without going to its terminal: from
+a game, the couch, or another window. Nothing plays by itself: an animal's call tells you a turn is
+done, and `agentimals talk` does the rest, one press at a time:
 
-1. `agentimals talk` starts recording, and the animal you talk to calls once. It is the one you
-   heard last, else the one that finished last.
-2. Say your reply, then `agentimals talk` again. The pill says "writing it down" while a speech to
-   text server turns it into text, then "sent".
-3. Claude wakes up with your words, as if you had typed them, and gets to work. Its answer is read
-   aloud as usual when it is done.
+1. With an answer you have not heard, it plays it (as `agentimals listen` would).
+2. Pressed while that plays, or when there is nothing to hear, it starts recording, and the animal
+   you talk to calls once. It is the one you heard last, else the one that finished last. Wait for
+   the call before you speak.
+3. Pressed again, it sends. The pill says "writing it down" while a speech to text server turns
+   your words into text, then "sent".
 
-Bind `agentimals listen` and `agentimals talk` to global shortcuts. For a controller, map two
-buttons in Steam Input (or a chord, such as a back button with a face button) to those shortcuts'
-keys. Nothing is typed into a window, so your reply cannot land in a game or the wrong tab.
+Claude wakes up with your words, as if you had typed them, and gets to work. Its answer waits for
+your next press.
+
+Bind `agentimals talk` to a global shortcut, and that to a spare mouse button or a chord on a
+controller (in Steam Input), and one button does it all. `agentimals listen` still plays an answer
+again. Nothing is typed into a window, so your reply cannot land in a game or the wrong tab.
 
 How it gets in: a finished turn's Stop hook keeps running in the background (`agentimals wait`,
 with Claude Code's `asyncRewake`), so the turn ends as usual and the terminal stays free. Your

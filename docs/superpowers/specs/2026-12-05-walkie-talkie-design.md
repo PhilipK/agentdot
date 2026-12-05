@@ -12,6 +12,8 @@ else, and wants to hear an answer and reply without going to the terminal.
 - Reply by voice (`agentimals talk`), from a global shortcut, so a controller button mapped in Steam
   Input works too.
 - Nothing typed into any window.
+- One button for all of it (his mouse has one thumb button): `talk` plays an answer not heard
+  yet, a press while it plays starts a reply, the next sends it.
 
 ## Non goals
 

@@ -11,7 +11,7 @@ usage:
   agentimals jump       focus the terminal of the session that most needs you
   agentimals listen     play the first answer read aloud you have not heard, or stop it (read_aloud)
   agentimals say TEXT   from inside a Claude Code turn: read TEXT (or stdin) aloud for it, not the answer
-  agentimals talk       start talking to the session you heard last, or stop and send it (walkie)
+  agentimals talk       play the answer not heard yet, else start a spoken reply, or send it (walkie)
   agentimals wait       as a background Stop hook: wait for a spoken reply to the turn that ended
   agentimals autohide   toggle auto hide: show only when a session needs you
   agentimals mute       mute or unmute all sounds

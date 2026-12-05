@@ -153,6 +153,11 @@ impl Speaker {
         }
     }
 
+    /// Whether an answer is playing.
+    pub fn playing(&self) -> bool {
+        self.playing.is_some()
+    }
+
     /// The session whose answer was played last.
     pub fn last_played(&self) -> Option<&str> {
         self.last.as_deref()

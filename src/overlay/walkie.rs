@@ -86,14 +86,18 @@ impl Core {
         }
     }
 
-    /// `agentimals talk`: start talking to the session heard last (else the one that finished
-    /// last), or stop and send what was said.
+    /// `agentimals talk`, one button for all of it: play the answer not heard yet, else start
+    /// talking to the session heard last (else the one that finished last), and stop and send what
+    /// was said. Pressed while an answer plays, it cuts it short to answer it.
     pub(super) fn talk(&mut self) {
         match std::mem::take(&mut self.walkie.talk) {
             Talk::Recording { to, rec, .. } => self.write_down(to, rec.finish()),
             writing @ Talk::Writing { .. } => {
                 self.walkie.talk = writing;
                 self.say_so("still writing it down", false);
+            }
+            Talk::Idle if self.cfg.walkie && !self.speaker.playing() && self.play_first_unheard() => {
+                self.speech_changed();
             }
             Talk::Idle => self.start_talking(),
         }

@@ -300,14 +300,19 @@ impl Core {
     /// `agentimals listen`: stop the answer playing, or play the one not heard that came first.
     fn listen(&mut self) {
         if !self.speaker.stop() {
-            let mut waiting: Vec<&Session> =
-                self.view().sessions.into_iter().filter(|s| s.speech == Some(Speech::Unheard)).collect();
-            waiting.sort_by_key(|s| s.since);
-            if let Some(id) = waiting.first().map(|s| s.id.clone()) {
-                self.speaker.play_unheard(&id, self.cfg.speech_volume);
-            }
+            self.play_first_unheard();
         }
         self.speech_changed();
+    }
+
+    /// Play the answer not heard yet that came first. Returns whether there was one.
+    fn play_first_unheard(&mut self) -> bool {
+        let mut waiting: Vec<&Session> =
+            self.view().sessions.into_iter().filter(|s| s.speech == Some(Speech::Unheard)).collect();
+        waiting.sort_by_key(|s| s.since);
+        let Some(id) = waiting.first().map(|s| s.id.clone()) else { return false };
+        self.speaker.play_unheard(&id, self.cfg.speech_volume);
+        true
     }
 
     pub fn handle(&mut self, req: Request, conn: Conn) {

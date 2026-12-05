@@ -34,6 +34,20 @@ fn a_reply_wakes_the_waiting_turn() {
 }
 
 #[test]
+fn talking_first_plays_what_was_not_heard() {
+    let (mut core, _) = waiting();
+    let turn = core.state.sessions["s0"].since;
+    core.speaker.made("s0", turn);
+    core.tick();
+    assert_eq!(core.state.sessions["s0"].speech, Some(Speech::Unheard));
+    core.talk();
+    assert_eq!(core.speaker.last_played(), Some("s0"));
+    assert_ne!(core.state.sessions["s0"].speech, Some(Speech::Unheard));
+    // Nothing left to hear: the next press is for talking, to the one just heard.
+    assert_eq!(core.talk_target().as_deref(), Some("s0"));
+}
+
+#[test]
 fn walkie_talkie_off_lets_the_hook_go_at_once() {
     let mut core = pill_core(1);
     let got = Got::default();
