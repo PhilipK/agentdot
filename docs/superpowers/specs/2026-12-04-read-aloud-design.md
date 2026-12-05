@@ -18,7 +18,9 @@ another session's answer.
 - A new prompt, or the session ending, throws its answer away.
 - `agentimals say`, run by the agent during its turn, gives what to read in place of the answer:
   the answer written to be heard, while the terminal keeps the one written to be read. It finds
-  the session by `CLAUDE_CODE_SESSION_ID`. The next prompt forgets it.
+  the session by `CLAUDE_CODE_SESSION_ID`. The next prompt forgets it. Its audio is made right
+  away, hidden until the turn ends; the turn takes that clip if it ends on the same words, so it
+  usually has its sound waves as it finishes instead of seconds later.
 - Without that, the answer is made fit to be heard first: code blocks, tables, links, paths and markdown marks
   go, and a long answer is cut at a sentence with "The rest is on screen."
 - `read_aloud`, off by default. `speech_url` is any OpenAI compatible `/v1/audio/speech` endpoint,

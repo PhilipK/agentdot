@@ -29,7 +29,12 @@ enum Made {
 
 struct Clip {
     /// The session's `since` as the turn ended: the clip is of that turn, and goes when it is over.
-    turn: u64,
+    /// None for one made early, from what the agent said it will say, while its turn still goes
+    /// on: it is not heard or shown until the turn ends and takes it.
+    turn: Option<u64>,
+    /// What is read, and in which voice: a turn takes an early clip only if they are the same.
+    said: String,
+    voice: String,
     path: PathBuf,
     made: Arc<Mutex<Made>>,
     /// As last looked at, to tell when it got further.
@@ -53,10 +58,34 @@ impl Speaker {
     }
 
     /// Have `answer`, the last of session `id`'s turn that ended at `turn`, made into audio. Any
-    /// clip it had before goes.
+    /// clip it had before goes, unless it was made early of the same: that one is this turn's now.
     pub fn make(&mut self, id: &str, turn: u64, answer: &str, voice: &Voice) {
-        self.drop_clip(id);
         let said = text::for_ear(answer, text::MAX_CHARS);
+        if let Some(clip) = self.clips.get_mut(id).filter(|c| {
+            let failed = *c.made.lock().unwrap_or_else(|p| p.into_inner()) == Made::Failed;
+            c.turn.is_none() && c.said == said && c.voice == voice.voice && !failed
+        }) {
+            clip.turn = Some(turn);
+            return;
+        }
+        self.start(id, Some(turn), said, voice);
+    }
+
+    /// Start on what session `id` is going to say when its turn ends, so that it is ready by then.
+    pub fn make_early(&mut self, id: &str, answer: &str, voice: &Voice) {
+        let said = text::for_ear(answer, text::MAX_CHARS);
+        self.start(id, None, said, voice);
+    }
+
+    /// Let go of what was made early for session `id`, as its turn ended without taking it.
+    pub fn drop_early(&mut self, id: &str) {
+        if self.clips.get(id).is_some_and(|c| c.turn.is_none()) {
+            self.drop_clip(id);
+        }
+    }
+
+    fn start(&mut self, id: &str, turn: Option<u64>, said: String, voice: &Voice) {
+        self.drop_clip(id);
         if said.is_empty() {
             return;
         }
@@ -64,11 +93,12 @@ impl Speaker {
             eprintln!("agentimals: read aloud: {e}");
             return;
         }
-        let path = self.dir.join(format!("{}-{turn}.wav", file_safe(id)));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let path = self.dir.join(format!("{}-{stamp}.wav", file_safe(id)));
         let made = Arc::new(Mutex::new(Made::Making));
-        let (out, done, voice) = (path.clone(), made.clone(), voice.clone());
+        let (out, done, asked, text) = (path.clone(), made.clone(), voice.clone(), said.clone());
         std::thread::spawn(move || {
-            let result = fetch(&voice, &said, &out);
+            let result = fetch(&asked, &text, &out);
             if let Err(e) = &result {
                 eprintln!("agentimals: read aloud: {e}");
             }
@@ -78,7 +108,8 @@ impl Speaker {
                 let _ = std::fs::remove_file(&out);
             }
         });
-        let clip = Clip { turn, path, made, seen: Made::Making, heard: false, wanted: false };
+        let voice = voice.voice.clone();
+        let clip = Clip { turn, said, voice, path, made, seen: Made::Making, heard: false, wanted: false };
         self.clips.insert(id.to_string(), clip);
     }
 
@@ -87,7 +118,7 @@ impl Speaker {
         if self.playing.as_ref().is_some_and(|(p, _)| p == id) {
             return Some(Speech::Playing);
         }
-        let clip = self.clips.get(id)?;
+        let clip = self.clips.get(id).filter(|c| c.turn.is_some())?;
         match clip.seen {
             Made::Making => Some(Speech::Making),
             Made::Ready if clip.heard => Some(Speech::Heard),
@@ -167,12 +198,16 @@ impl Speaker {
         changed
     }
 
-    /// Keep the clips of sessions whose turn they are of is still the last, by `current`: the turn
-    /// of a session that is still done, none for one that moved on or is gone. Returns true when
-    /// one went.
-    pub fn keep(&mut self, current: impl Fn(&str) -> Option<u64>) -> bool {
+    /// Keep the clips of sessions whose turn they are of is still the last, by `current`: none for
+    /// a session that is gone, else the turn it finished while it is still done. A clip made early
+    /// stays as long as its session. Returns true when one went.
+    pub fn keep(&mut self, current: impl Fn(&str) -> Option<Option<u64>>) -> bool {
+        let kept = |id: &str, clip: &Clip| match (clip.turn, current(id)) {
+            (None, now) => now.is_some(),
+            (Some(turn), now) => now == Some(Some(turn)),
+        };
         let gone: Vec<String> =
-            self.clips.iter().filter(|(id, clip)| current(id) != Some(clip.turn)).map(|(id, _)| id.clone()).collect();
+            self.clips.iter().filter(|(id, clip)| !kept(id, clip)).map(|(id, _)| id.clone()).collect();
         for id in &gone {
             self.drop_clip(id);
         }
@@ -213,9 +248,16 @@ impl Speaker {
     /// A clip of session `id`'s turn ending at `turn` as if a server had made it, seen as made at
     /// the next `poll`.
     pub(crate) fn made(&mut self, id: &str, turn: u64) {
+        self.made_as(id, Some(turn), "", "");
+    }
+
+    /// A clip as `made`, of turn `turn` (None: made early), saying `said` in `voice`.
+    pub(crate) fn made_as(&mut self, id: &str, turn: Option<u64>, said: &str, voice: &str) {
         let path = self.dir.join(format!("{}.wav", file_safe(id)));
         let made = Arc::new(Mutex::new(Made::Ready));
-        self.clips.insert(id.into(), Clip { turn, path, made, seen: Made::Making, heard: false, wanted: false });
+        let (said, voice) = (said.to_string(), voice.to_string());
+        let clip = Clip { turn, said, voice, path, made, seen: Made::Making, heard: false, wanted: false };
+        self.clips.insert(id.into(), clip);
     }
 }
 
@@ -402,10 +444,59 @@ mod tests {
         let mut sp = speaker("turn");
         ready(&mut sp, "a", 5);
         ready(&mut sp, "b", 7);
-        assert!(!sp.keep(|id| Some(if id == "a" { 5 } else { 7 })));
+        assert!(!sp.keep(|id| Some(Some(if id == "a" { 5 } else { 7 }))));
         // `a` started another turn, `b` is gone.
-        assert!(sp.keep(|id| if id == "a" { Some(9) } else { None }));
+        assert!(sp.keep(|id| if id == "a" { Some(Some(9)) } else { None }));
         assert!(sp.clips.is_empty());
+    }
+
+    fn fox() -> Voice {
+        Voice { url: "http://127.0.0.1:9/none".into(), model: "kokoro".into(), voice: "am_puck".into(), speed: None }
+    }
+
+    #[test]
+    fn a_clip_made_early_is_hidden_until_its_turn_takes_it() {
+        let mut sp = speaker("early");
+        sp.made_as("a", None, "All done.", "am_puck");
+        sp.poll(1.0);
+        assert_eq!(sp.state("a"), None, "not before the turn ends");
+        assert!(!sp.play_unheard("a", 1.0));
+        // Kept while the turn goes on, and while the session is there.
+        assert!(!sp.keep(|_| Some(None)));
+        let early = sp.clips["a"].made.clone();
+        sp.make("a", 7, "All done.", &fox());
+        assert!(Arc::ptr_eq(&early, &sp.clips["a"].made), "taken, not made again");
+        assert_eq!(sp.state("a"), Some(Speech::Unheard));
+        assert!(!sp.keep(|_| Some(Some(7))));
+    }
+
+    #[test]
+    fn a_turn_ending_on_something_else_makes_it_anew() {
+        let mut sp = speaker("anew");
+        sp.made_as("a", None, "All done.", "am_puck");
+        let early = sp.clips["a"].made.clone();
+        sp.make("a", 7, "Something else.", &fox());
+        assert!(!Arc::ptr_eq(&early, &sp.clips["a"].made));
+        assert_eq!(sp.clips["a"].turn, Some(7));
+        // Same words in another voice too.
+        sp.made_as("b", None, "All done.", "bm_fable");
+        let early = sp.clips["b"].made.clone();
+        sp.make("b", 7, "All done.", &fox());
+        assert!(!Arc::ptr_eq(&early, &sp.clips["b"].made));
+    }
+
+    #[test]
+    fn what_was_made_early_goes_with_its_session_or_the_next_prompt() {
+        let mut sp = speaker("early-gone");
+        sp.made_as("a", None, "Hi.", "v");
+        sp.made_as("b", None, "Hi.", "v");
+        sp.made("c", 3);
+        sp.drop_early("a");
+        sp.drop_early("c");
+        assert!(!sp.clips.contains_key("a"));
+        assert!(sp.clips.contains_key("c"), "only early ones");
+        assert!(sp.keep(|id| (id == "c").then_some(Some(3))));
+        assert!(!sp.clips.contains_key("b"));
     }
 
     #[test]

@@ -264,7 +264,8 @@ and a new prompt (or the session ending) throws its answer away.
 
 Better still, the agent writes a version to be heard: during its turn it runs
 `agentimals say "..."` (or pipes the text in), and that is read when the turn ends, in place of its
-answer. The terminal shows the answer as usual. `say` finds its session by `CLAUDE_CODE_SESSION_ID`,
+answer. The terminal shows the answer as usual. It is made into audio as soon as `say` runs, so
+it is usually ready the moment the turn ends. `say` finds its session by `CLAUDE_CODE_SESSION_ID`,
 which Claude Code gives the commands it runs, so it works from Claude Code only; a new prompt
 forgets what the last turn asked to say. To have Claude do it every turn, tell it so in a
 `UserPromptSubmit` hook or in `CLAUDE.md`, for example: "As the last thing of each turn, run

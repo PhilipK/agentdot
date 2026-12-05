@@ -215,6 +215,7 @@ impl Core {
         if let Some(id) = id.as_deref().filter(|_| agents::starts_turn(&msg.payload)) {
             // What was to be said is of a turn that is over.
             self.spoken.remove(id);
+            self.speaker.drop_early(id);
         }
         let at = msg.ts;
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
@@ -249,9 +250,14 @@ impl Core {
     }
 
     /// `agentimals say`: read `text` when the turn of `session` ends, in place of its answer.
+    /// It is made into audio now, to be ready by then.
     fn say(&mut self, session: &str, text: String) {
         if self.cfg.read_aloud {
             let id = self.state.shown_as(session).to_string();
+            let animal = self.state.sessions.get(&id).and_then(|s| s.critter.as_ref()).map(|c| c.animal);
+            if let Some(voice) = self.cfg.reader(animal).filter(|_| self.live) {
+                self.speaker.make_early(&id, &text, &voice);
+            }
             self.spoken.insert(id, text);
         }
     }
@@ -269,7 +275,7 @@ impl Core {
     /// Let go of answers whose turn is over: the session went on, or is gone.
     fn keep_speech(&mut self) {
         let sessions = &self.state.sessions;
-        self.speaker.keep(|id| sessions.get(id).filter(|s| s.status == Status::Done).map(|s| s.since));
+        self.speaker.keep(|id| sessions.get(id).map(|s| (s.status == Status::Done).then_some(s.since)));
     }
 
     /// Mark sessions with what there is to hear of their answers, for drawing and clicks.
