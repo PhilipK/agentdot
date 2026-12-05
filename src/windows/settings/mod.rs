@@ -81,6 +81,7 @@ pub enum Item {
     PanelOnHover,
     Branch,
     Messages,
+    Walkie,
     Limit,
     LimitLevels,
 }
@@ -234,6 +235,7 @@ impl Item {
             Item::Messages => {
                 row("Message bubble", "Write to a working Claude session from its panel row", toggle!(messages))
             }
+            Item::Walkie => row("Walkie talkie", "Hear and answer Claude by voice: agentimals talk", toggle!(walkie)),
             Item::Limit => row(
                 "Plan usage",
                 "5 hour usage: the time of day in a burrow, else a ring around the pill",
@@ -266,7 +268,11 @@ fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
     }
-    let panel = vec![Item::PanelOnHover, Item::Branch, Item::Messages, Item::Limit, Item::LimitLevels];
+    let mut panel = vec![Item::PanelOnHover, Item::Branch, Item::Messages, Item::Limit, Item::LimitLevels];
+    // Only Linux can record a spoken reply, for now.
+    if cfg!(target_os = "linux") {
+        panel.insert(3, Item::Walkie);
+    }
     [vec![("SOUNDS", sounds), ("WHEN TO SHOW", show)], vec![("PILL", pill), ("PANEL AND USAGE", panel)]]
 }
 
@@ -824,6 +830,8 @@ mod tests {
             m.apply(Hit::Toggle(Item::PanelOnHover)),
             Some(Change::Config("panel_on_hover", Value::Bool(false)))
         );
+        assert!(!m.on(Item::Walkie));
+        assert_eq!(m.apply(Hit::Toggle(Item::Walkie)), Some(Change::Config("walkie", Value::Bool(true))));
         assert!(!m.on(Item::Messages));
         assert_eq!(m.apply(Hit::Toggle(Item::Messages)), Some(Change::Config("messages", Value::Bool(true))));
         assert!(m.on(Item::Messages));

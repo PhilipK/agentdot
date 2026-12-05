@@ -390,7 +390,8 @@ machine, and `pw-record` (PipeWire) to record, so for now it works on Linux only
 1. Run Speaches, for example with Docker:
    `docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 ghcr.io/speaches-ai/speaches:latest-cpu`,
    and fetch the model once: `curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small`.
-2. Turn on `walkie` in the config, and run `agentimals install` again for the background hook.
+2. Turn on "Walkie talkie" in settings (or `walkie` in the config), and run `agentimals install`
+   again for the background hook.
 
 ```json
 {
