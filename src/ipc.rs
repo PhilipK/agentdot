@@ -60,6 +60,11 @@ pub enum Request {
     },
     /// Start talking to a session, or stop and send what was said (for a global shortcut).
     Talk,
+    /// A walkie talkie button on a game controller went down or up.
+    Pad {
+        button: crate::gamepad::Pad,
+        down: bool,
+    },
     /// Stop the daemon.
     Quit,
 }

@@ -179,7 +179,10 @@ impl Speaker {
         let Some(clip) = self.clips.get_mut(id).filter(|c| c.seen == Made::Ready) else { return false };
         clip.heard = true;
         clip.wanted = false;
-        self.last = Some(id.to_string());
+        // Ids starting with @ are announcements, not a session's answer to reply to.
+        if !id.starts_with('@') {
+            self.last = Some(id.to_string());
+        }
         match player::play(&clip.path, volume) {
             Ok(playing) => self.playing = Some((id.to_string(), playing)),
             Err(e) => eprintln!("agentimals: read aloud: {e}"),

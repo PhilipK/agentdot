@@ -268,6 +268,12 @@ pub struct Config {
     /// Whisper.
     pub transcribe_url: String,
     pub transcribe_model: String,
+    /// Linux: the game controller buttons for the walkie talkie, as input event codes (`evtest`
+    /// shows them); 0 for none. Tap `pad_listen` to hear the next answer, hold it to hear who needs
+    /// you; hold `pad_talk` to talk and let go to send. The defaults are the back buttons of an
+    /// 8BitDo Ultimate 2C (`BTN_C`, `BTN_Z`), which games leave alone.
+    pub pad_listen: u16,
+    pub pad_talk: u16,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
     pub colors: Palette,
 }
@@ -312,6 +318,8 @@ impl Default for Config {
             walkie_wait_mins: 60,
             transcribe_url: "http://127.0.0.1:8000/v1/audio/transcriptions".into(),
             transcribe_model: "Systran/faster-whisper-small".into(),
+            pad_listen: 306,
+            pad_talk: 309,
             colors: Palette::default(),
         }
     }

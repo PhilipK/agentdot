@@ -341,9 +341,28 @@ done, and `agentimals talk` does the rest, one press at a time:
 Claude wakes up with your words, as if you had typed them, and gets to work. Its answer waits for
 your next press.
 
-Bind `agentimals talk` to a global shortcut, and that to a spare mouse button or a chord on a
-controller (in Steam Input), and one button does it all. `agentimals listen` still plays an answer
-again. Nothing is typed into a window, so your reply cannot land in a game or the wrong tab.
+Bind `agentimals talk` to a global shortcut, and that to a spare mouse button, and one button does
+it all. `agentimals listen` still plays an answer again.
+
+### With a game controller
+
+On Linux, agentimals reads two buttons of a game controller itself, so it also knows when you let
+go, like a real walkie talkie:
+
+| Button | Tap | Hold |
+| --- | --- | --- |
+| `pad_listen` | play the next answer not heard; tap while one plays to stop it; with nothing new, the last one again | after a moment, a roll call: who needs you, who is done, who is at work |
+| `pad_talk` | (let go too soon: nothing is sent) | talk while you hold it, send when you let go; it cuts short an answer that plays and answers that one |
+
+Tap `pad_listen` while you hold `pad_talk` to throw the recording away. A sent reply plays the
+animal's finished sound, in its voice, so you know it went without seeing the pill. The roll call
+needs `read_aloud`.
+
+Buttons are given as input event codes; `evtest` shows them as you press. The defaults, 306
+(`BTN_C`) and 309 (`BTN_Z`), are the left and right back buttons of an 8BitDo Ultimate 2C, which no
+game uses. Only game controllers are read (devices with a joystick handler), never keyboards or
+mice, and only those two buttons; 0 turns one off. Controllers that come and go are found within a
+few seconds. Nothing is typed into a window, so your reply cannot land in a game or the wrong tab.
 
 How it gets in: a finished turn's Stop hook keeps running in the background (`agentimals wait`,
 with Claude Code's `asyncRewake`), so the turn ends as usual and the terminal stays free. Your
@@ -373,7 +392,9 @@ machine, and `pw-record` (PipeWire) to record, so for now it works on Linux only
   "walkie": true,
   "walkie_wait_mins": 60,
   "transcribe_url": "http://127.0.0.1:8000/v1/audio/transcriptions",
-  "transcribe_model": "Systran/faster-whisper-small"
+  "transcribe_model": "Systran/faster-whisper-small",
+  "pad_listen": 306,
+  "pad_talk": 309
 }
 ```
 
@@ -457,6 +478,8 @@ shows it and saves nothing until it is fixed.
   "walkie_wait_mins": 60,
   "transcribe_url": "http://127.0.0.1:8000/v1/audio/transcriptions",
   "transcribe_model": "Systran/faster-whisper-small",
+  "pad_listen": 306,
+  "pad_talk": 309,
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",

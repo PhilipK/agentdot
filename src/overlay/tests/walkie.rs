@@ -129,3 +129,49 @@ fn waits_end_after_a_while_or_with_their_session() {
     core.tick_walkie();
     assert_eq!(*got.lock().unwrap(), Some(None));
 }
+
+#[test]
+fn tapping_listen_on_the_controller_plays_the_next_answer() {
+    let (mut core, _) = waiting();
+    let turn = core.state.sessions["s0"].since;
+    core.speaker.made("s0", turn);
+    core.tick();
+    core.pad(crate::gamepad::Pad::Listen, true);
+    core.pad(crate::gamepad::Pad::Listen, false);
+    assert_eq!(core.speaker.last_played(), Some("s0"));
+    assert_ne!(core.state.sessions["s0"].speech, Some(Speech::Unheard));
+}
+
+#[test]
+fn the_controller_does_nothing_with_walkie_talkie_off() {
+    let mut core = told_core();
+    core.cfg.walkie = false;
+    core.pad(crate::gamepad::Pad::Listen, true);
+    core.pad(crate::gamepad::Pad::Listen, false);
+    assert_eq!(core.speaker.last_played(), None);
+}
+
+/// `s0` done with an answer not heard, as in `waiting`, walkie talkie on.
+fn told_core() -> Core {
+    let (mut core, _) = waiting();
+    let turn = core.state.sessions["s0"].since;
+    core.speaker.made("s0", turn);
+    core.tick();
+    core
+}
+
+#[test]
+fn the_roll_call_puts_who_needs_you_first() {
+    let mut core = pill_core(4);
+    core.cfg.walkie = true;
+    let set = |core: &mut Core, id: &str, status| core.state.sessions.get_mut(id).unwrap().status = status;
+    set(&mut core, "s0", Status::Working);
+    set(&mut core, "s1", Status::Done);
+    set(&mut core, "s2", Status::NeedsInput);
+    set(&mut core, "s3", Status::Idle);
+    assert_eq!(core.roll_call_text(), "p2 needs you. p1 is done. p0 is working.");
+    for s in core.state.sessions.values_mut() {
+        s.status = Status::Idle;
+    }
+    assert_eq!(core.roll_call_text(), "Nobody is at work.");
+}

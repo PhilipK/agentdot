@@ -12,6 +12,7 @@ pub mod cast;
 mod clock;
 pub mod config;
 mod focus;
+pub mod gamepad;
 pub mod install;
 pub mod ipc;
 pub mod limits;
@@ -54,5 +55,6 @@ pub fn run_message(session: &str) -> Result<(), String> {
 /// Run the overlay.
 pub fn run_daemon() -> Result<(), String> {
     migrate::run();
+    gamepad::start();
     platform::run()
 }

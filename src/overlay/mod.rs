@@ -281,7 +281,13 @@ impl Core {
     /// Let go of answers whose turn is over: the session went on, or is gone.
     fn keep_speech(&mut self) {
         let sessions = &self.state.sessions;
-        self.speaker.keep(|id| sessions.get(id).map(|s| (s.status == Status::Done).then_some(s.since)));
+        self.speaker.keep(|id| {
+            // Said once, and kept until the next.
+            if id == walkie::ROLL_CALL {
+                return Some(Some(0));
+            }
+            sessions.get(id).map(|s| (s.status == Status::Done).then_some(s.since))
+        });
     }
 
     /// Mark sessions with what there is to hear of their answers, for drawing and clicks.
@@ -336,6 +342,7 @@ impl Core {
                 self.wait_for_reply(&session, Box::new(answer));
             }
             Request::Talk => self.talk(),
+            Request::Pad { button, down } => self.pad(button, down),
             Request::AutoHide => {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);

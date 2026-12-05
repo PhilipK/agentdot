@@ -3,7 +3,8 @@
 
 use super::Core;
 use super::messages::can_message;
-use crate::session::{Alert, Busy, Status};
+use crate::gamepad::Pad;
+use crate::session::{Alert, Busy, Speech, Status};
 use crate::walkie::Recording;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,6 +17,15 @@ pub(super) type Answer = Box<dyn FnOnce(Option<&str>) -> bool + Send>;
 
 /// Longest a recording runs before it is sent on its own, in case the second press never comes.
 const LONGEST_TALK: Duration = Duration::from_secs(90);
+
+/// A controller's talk button let go sooner than this was a slip, not something said.
+const SHORTEST_TALK: Duration = Duration::from_millis(400);
+
+/// A controller's listen button held this long asks who needs the user.
+const ROLL_CALL_AFTER: Duration = Duration::from_millis(600);
+
+/// The clip the roll call is read into, among the sessions' answers.
+pub(super) const ROLL_CALL: &str = "@roll-call";
 
 struct Waiter {
     answer: Answer,
@@ -45,6 +55,12 @@ enum Talk {
 pub(super) struct Walkie {
     waiting: HashMap<String, Waiter>,
     talk: Talk,
+    /// When the controller's listen button went down, while it is held and not used up.
+    listen_down: Option<Instant>,
+    /// The roll call was asked for by holding the listen button this time.
+    roll_called: bool,
+    /// The recording is the controller's talk button's, held down.
+    talk_held: bool,
 }
 
 impl Walkie {
@@ -103,6 +119,102 @@ impl Core {
         }
     }
 
+    /// A walkie talkie button on a game controller went down or up.
+    pub(super) fn pad(&mut self, button: Pad, down: bool) {
+        if !self.cfg.walkie {
+            return;
+        }
+        let now = self.clock.now();
+        match (button, down) {
+            (Pad::Talk, true) => {
+                if matches!(self.walkie.talk, Talk::Idle) {
+                    self.start_talking();
+                    self.walkie.talk_held = matches!(self.walkie.talk, Talk::Recording { .. });
+                }
+            }
+            (Pad::Talk, false) => {
+                if std::mem::take(&mut self.walkie.talk_held) {
+                    let slip = matches!(&self.walkie.talk, Talk::Recording { since, .. } if now.duration_since(*since) < SHORTEST_TALK);
+                    if slip {
+                        self.cancel_talk("hold to talk");
+                    } else {
+                        self.talk();
+                    }
+                }
+            }
+            (Pad::Listen, true) if self.walkie.talk_held => {
+                self.walkie.talk_held = false;
+                self.cancel_talk("cancelled");
+            }
+            (Pad::Listen, true) => {
+                self.walkie.listen_down = Some(now);
+                self.walkie.roll_called = false;
+            }
+            (Pad::Listen, false) => {
+                if self.walkie.listen_down.take().is_some() && !self.walkie.roll_called {
+                    self.next_answer();
+                }
+            }
+        }
+    }
+
+    /// The listen button tapped: stop what plays, else play the next answer not heard, else the one
+    /// heard last again.
+    fn next_answer(&mut self) {
+        if !self.speaker.stop() && !self.play_first_unheard() {
+            let last = self.speaker.last_played().map(str::to_string);
+            if !last.is_some_and(|id| id != ROLL_CALL && self.speaker.toggle(&id, self.cfg.speech_volume)) {
+                self.say_so("nothing to hear", false);
+            }
+        }
+        self.speech_changed();
+    }
+
+    /// Throw away what is being recorded, saying why.
+    fn cancel_talk(&mut self, why: &'static str) {
+        if let Talk::Recording { rec, .. } = std::mem::take(&mut self.walkie.talk) {
+            rec.cancel();
+        }
+        self.say_so(why, false);
+    }
+
+    /// Read out who needs the user: questions and failures first, then finished turns, then the
+    /// ones at work.
+    fn roll_call(&mut self) {
+        let Some(voice) = self.cfg.reader(None).filter(|_| self.live) else {
+            return self.say_so("read aloud is off", false);
+        };
+        let text = self.roll_call_text();
+        self.speaker.stop();
+        self.speaker.make(ROLL_CALL, 0, &text, &voice);
+        self.speaker.play_unheard(ROLL_CALL, self.cfg.speech_volume);
+        self.speech_changed();
+    }
+
+    pub(super) fn roll_call_text(&self) -> String {
+        let mut lines: Vec<(u8, u64, String)> = Vec::new();
+        for s in self.view().sessions {
+            let who = s.critter.as_ref().map_or_else(
+                || s.cwd.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or("A session").to_string(),
+                |c| capitalized(c.animal.name()),
+            );
+            let line = match s.status {
+                Status::NeedsInput => (0, format!("{who} needs you.")),
+                Status::Error => (1, format!("{who} failed.")),
+                Status::Done if s.speech == Some(Speech::Unheard) => (2, format!("{who} is done, not heard yet.")),
+                Status::Done => (3, format!("{who} is done.")),
+                Status::Working => (4, format!("{who} is working.")),
+                Status::Idle => continue,
+            };
+            lines.push((line.0, s.since, line.1));
+        }
+        lines.sort_by_key(|(rank, since, _)| (*rank, *since));
+        if lines.is_empty() {
+            return "Nobody is at work.".into();
+        }
+        lines.into_iter().map(|(_, _, line)| line).collect::<Vec<_>>().join(" ")
+    }
+
     fn start_talking(&mut self) {
         if !self.cfg.walkie {
             return self.say_so("walkie talkie is off", false);
@@ -156,6 +268,13 @@ impl Core {
     /// Timers: a recording that runs too long, a reply written down, waits that are over.
     pub(super) fn tick_walkie(&mut self) {
         let now = self.clock.now();
+        if let Some(at) = self.walkie.listen_down
+            && !self.walkie.roll_called
+            && now.duration_since(at) >= ROLL_CALL_AFTER
+        {
+            self.walkie.roll_called = true;
+            self.roll_call();
+        }
         if let Talk::Recording { since, .. } = &self.walkie.talk
             && now.duration_since(*since) > LONGEST_TALK
         {
@@ -209,12 +328,14 @@ impl Core {
                 }
             }
             self.say_so("sent", true);
+            self.sent_sound(to);
             self.changed();
             return true;
         }
         if self.state.sessions.get(to).is_some_and(can_message) {
             self.mail.queue(to, said);
             self.say_so("sent when its turn ends", true);
+            self.sent_sound(to);
             self.changed();
             return true;
         }
@@ -235,6 +356,13 @@ impl Core {
         self.walkie.waiting.keys().filter_map(|id| sessions.get(id)).max_by_key(|s| s.since).map(|s| s.id.clone())
     }
 
+    /// It went: a turn that ends, in the voice of the one it went to.
+    fn sent_sound(&self, to: &str) {
+        if !self.muted && self.live {
+            crate::sound::play(Alert::Done, self.voice_of(Some(to)), self.cfg.volume);
+        }
+    }
+
     /// Flash how talking went, with a sound when it went wrong: the pill may be out of sight.
     fn say_so(&mut self, text: &'static str, ok: bool) {
         self.flash = Some((self.clock.now(), text));
@@ -243,6 +371,12 @@ impl Core {
             crate::sound::play(Alert::Failed, self.cfg.sample_voice(), self.cfg.volume);
         }
     }
+}
+
+/// `fox` as `Fox`.
+fn capitalized(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// A new file to record into, in the runtime folder with the clips read aloud.
