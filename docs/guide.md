@@ -403,8 +403,8 @@ machine, and `pw-record` (PipeWire) to record, so for now it works on Linux only
 }
 ```
 
-A recording stops by itself after 90 seconds. If the server cannot be reached, the pill says
-"speech to text failed" and the overlay's log says why. Recordings are deleted once written down.
+A recording stops by itself after 90 seconds. If the server cannot be reached, the microphone is
+crossed out and the overlay's log says why. Recordings are deleted once written down.
 
 ## Auto hide
 

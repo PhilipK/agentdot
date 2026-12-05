@@ -115,7 +115,7 @@ impl Core {
             Talk::Recording { to, rec, .. } => self.write_down(to, rec.finish()),
             writing @ Talk::Writing { .. } => {
                 self.walkie.talk = writing;
-                self.say_so("still writing it down", false);
+                self.say_so("still writing it down");
             }
             Talk::Idle if self.cfg.walkie && !self.speaker.playing() && self.play_first_unheard() => {
                 self.speech_changed();
@@ -169,26 +169,25 @@ impl Core {
         if !self.speaker.stop() && !self.play_first_unheard() {
             let last = self.speaker.last_played().map(str::to_string);
             if !last.is_some_and(|id| id != ROLL_CALL && self.speaker.toggle(&id, self.cfg.speech_volume)) {
-                self.say_so("nothing to hear", false);
+                self.say_so("nothing to hear");
             }
         }
         self.speech_changed();
     }
 
-    /// Throw away what is being recorded, saying why.
-    fn cancel_talk(&mut self, why: &'static str) {
+    /// Throw away what is being recorded.
+    fn cancel_talk(&mut self, why: &str) {
         if let Talk::Recording { to, rec, .. } = std::mem::take(&mut self.walkie.talk) {
             rec.cancel();
-            self.walkie.failed = Some((to, self.clock.now()));
+            self.failed_on(to, why);
         }
-        self.say_so(why, false);
     }
 
     /// Read out who needs the user: questions and failures first, then finished turns, then the
     /// ones at work.
     fn roll_call(&mut self) {
         let Some(voice) = self.cfg.reader(None).filter(|_| self.live) else {
-            return self.say_so("read aloud is off", false);
+            return self.say_so("read aloud is off");
         };
         let text = self.roll_call_text();
         self.speaker.stop();
@@ -223,9 +222,9 @@ impl Core {
 
     fn start_talking(&mut self) {
         if !self.cfg.walkie {
-            return self.say_so("walkie talkie is off", false);
+            return self.say_so("walkie talkie is off");
         }
-        let Some(to) = self.talk_target() else { return self.say_so("nobody to answer", false) };
+        let Some(to) = self.talk_target() else { return self.say_so("nobody to answer") };
         // Not the answer into the microphone.
         if self.speaker.stop() {
             self.speech_changed();
@@ -237,13 +236,12 @@ impl Core {
             Ok(path) => path,
             Err(e) => {
                 eprintln!("agentimals: talk: {e}");
-                return self.say_so("could not record", false);
+                return self.say_so("could not record");
             }
         };
         match crate::walkie::record(&path) {
             Ok(rec) => {
                 self.walkie.talk = Talk::Recording { to: to.clone(), rec, since: self.clock.now() };
-                self.flash = Some((self.clock.now(), "listening".into()));
                 // In the voice of the one listening.
                 if !self.muted {
                     crate::sound::play(Alert::NeedsInput, self.voice_of(Some(&to)), self.cfg.volume);
@@ -252,7 +250,7 @@ impl Core {
             }
             Err(e) => {
                 eprintln!("agentimals: talk: {e}");
-                self.say_so("could not record", false);
+                self.say_so("could not record");
             }
         }
     }
@@ -267,7 +265,6 @@ impl Core {
             *out.lock().unwrap_or_else(|p| p.into_inner()) = Some(text);
         });
         self.walkie.talk = Talk::Writing { to, done };
-        self.flash = Some((self.clock.now(), "writing it down".into()));
         self.dirty = true;
     }
 
@@ -298,9 +295,7 @@ impl Core {
                     self.reply(&to, &said);
                 }
                 Some(Err(e)) => {
-                    eprintln!("agentimals: talk: {e}");
-                    self.walkie.failed = Some((to, now));
-                    self.say_so("speech to text failed", false);
+                    self.failed_on(to, &e);
                 }
                 None => {}
             }
@@ -324,8 +319,7 @@ impl Core {
     pub(super) fn reply(&mut self, to: &str, said: &str) -> bool {
         let said = crate::text::message_line(said);
         if said.is_empty() {
-            self.walkie.failed = Some((to.to_string(), self.clock.now()));
-            self.say_so("did not catch that", false);
+            self.failed_on(to.to_string(), "nothing was heard");
             return false;
         }
         if let Some(w) = self.walkie.waiting.remove(to)
@@ -350,8 +344,7 @@ impl Core {
             self.changed();
             return true;
         }
-        self.walkie.failed = Some((to.to_string(), self.clock.now()));
-        self.say_so("reply not sent", false);
+        self.failed_on(to.to_string(), "the session cannot take a reply any more");
         false
     }
 
@@ -405,11 +398,24 @@ impl Core {
         }
     }
 
-    /// Flash how talking went, with a sound when it went wrong: the pill may be out of sight.
-    fn say_so(&mut self, text: &'static str, ok: bool) {
+    /// A reply to session `to` did not go: its animal shows the microphone crossed out, with the
+    /// error sound, as the pill may be out of sight.
+    fn failed_on(&mut self, to: String, why: &str) {
+        eprintln!("agentimals: talk: {why}");
+        self.walkie.failed = Some((to, self.clock.now()));
+        self.dirty = true;
+        self.error_sound();
+    }
+
+    /// Flash why nothing can be done, with the error sound: there is no animal to show it on.
+    fn say_so(&mut self, text: &'static str) {
         self.flash = Some((self.clock.now(), text.into()));
         self.dirty = true;
-        if !ok && !self.muted && self.live {
+        self.error_sound();
+    }
+
+    fn error_sound(&self) {
+        if !self.muted && self.live {
             crate::sound::play(Alert::Failed, self.cfg.sample_voice(), self.cfg.volume);
         }
     }
