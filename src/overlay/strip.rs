@@ -81,7 +81,7 @@ impl Core {
     /// Size in logical px of the menu bar strip, `h` tall.
     pub fn strip_size(&self, h: f32) -> (u32, u32) {
         let hh = h.ceil() as u32;
-        if let Some((_, text)) = self.flash {
+        if let Some((_, text)) = &self.flash {
             let w = STRIP_PAD * 2.0 + 2.0 + self.fonts.measure(text, LABEL_SIZE, true);
             return (w.ceil() as u32, hh);
         }
@@ -128,7 +128,7 @@ impl Core {
         let view = View { sessions: sessions.iter().collect() };
         let hidden = self.hidden_in(&view);
         let parts = self.strip_parts(&view);
-        let flash = self.flash.map(|(_, text)| text);
+        let flash = self.flash.as_ref().map(|(_, text)| text.to_string());
         let pal = if light { self.cfg.colors.on_light() } else { self.cfg.colors };
         let mut st = self.style();
         if self.hover_strip {
@@ -138,7 +138,7 @@ impl Core {
         p.clear();
         let (w, cy) = (w as f32, h as f32 / 2.0);
         if let Some(text) = flash {
-            p.text(text, STRIP_PAD + 1.0, cy + 4.0, LABEL_SIZE, true, p.pal.text);
+            p.text(&text, STRIP_PAD + 1.0, cy + 4.0, LABEL_SIZE, true, p.pal.text);
         } else if !hidden {
             draw_strip(&mut p, w, cy, &sessions, &parts, t, st);
         }

@@ -101,3 +101,49 @@ pub(super) fn draw_speaker(p: &mut Painter, cx: f32, cy: f32, hover: bool, playi
         p.arc(x + 6.5, cy, r, -0.8, 1.6, 1.3, c);
     }
 }
+
+/// Where a recording dot and a failed cross are colored from.
+const REC: Rgba = Rgba::hex(0xf38ba8);
+
+/// A microphone on a dark disc of radius `9.5 * k`: a red dot beats beside it while it records, or
+/// a red stroke crosses it out when a reply did not go.
+pub(super) fn draw_mic(p: &mut Painter, x: f32, y: f32, k: f32, t: f32, crossed: bool) {
+    p.circle(x, y, 9.5 * k, p.pal.background);
+    let c = if crossed { p.pal.subtle } else { p.pal.text };
+    p.rrect(x - 2.4 * k, y - 6.0 * k, 4.8 * k, 7.5 * k, 2.4 * k, Some(c), None);
+    p.arc(x, y - 1.0 * k, 4.2 * k, 0.1, 2.94, 1.2 * k, c);
+    p.rrect(x - 0.6 * k, y + 3.2 * k, 1.2 * k, 2.4 * k, 0.4 * k, Some(c), None);
+    p.rrect(x - 2.6 * k, y + 5.2 * k, 5.2 * k, 1.2 * k, 0.6 * k, Some(c), None);
+    if crossed {
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(x - 6.0 * k, y + 6.0 * k);
+        pb.line_to(x + 6.0 * k, y - 6.0 * k);
+        if let Some(path) = pb.finish() {
+            p.stroke_shape(&path, 2.0 * k, REC);
+        }
+    } else {
+        let beat = 0.6 + 0.4 * (t * 6.0).sin().abs();
+        p.circle(x + 6.8 * k, y - 6.8 * k, 2.4 * k, REC.a(beat));
+    }
+}
+
+/// Rings closing in on a head of radius `r` at (`x`, `y`): what the user says goes in.
+pub(super) fn draw_listening(p: &mut Painter, x: f32, y: f32, r: f32, t: f32) {
+    for k in 0..3 {
+        let u = (t * 0.9 + k as f32 / 3.0).rem_euclid(1.0);
+        p.ring(x, y, r * (1.25 - 0.45 * u), 1.2, REC.a(0.15 + 0.45 * u));
+    }
+}
+
+/// A walkie talkie on a dark disc of radius `9.5 * k`: this one can be answered by voice.
+pub(super) fn draw_walkie(p: &mut Painter, x: f32, y: f32, k: f32) {
+    let (bg, c) = (p.pal.background, p.pal.text);
+    p.circle(x, y, 9.5 * k, bg);
+    p.rrect(x - 3.6 * k, y - 4.0 * k, 7.2 * k, 10.0 * k, 1.6 * k, Some(c), None);
+    p.rrect(x + 1.4 * k, y - 8.0 * k, 1.3 * k, 4.4 * k, 0.6 * k, Some(c), None);
+    for row in 0..3 {
+        let ry = y - 2.2 * k + row as f32 * 1.6 * k;
+        p.rrect(x - 2.2 * k, ry, 4.4 * k, 0.7 * k, 0.3 * k, Some(bg), None);
+    }
+    p.circle(x, y + 3.6 * k, 1.0 * k, p.pal.done);
+}

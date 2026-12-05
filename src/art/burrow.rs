@@ -199,7 +199,8 @@ pub(crate) fn draw(p: &mut Painter, f: &Figure, scene: &Scene) {
         mound(p, cx, gy, head_r, age);
         return;
     }
-    who.hush = scene.hush && !who.calls() && (s.status != Status::Done || s.seen);
+    let listens = s.walkie == Some(crate::session::Walk::Listening);
+    who.hush = scene.hush && !who.calls() && !listens && (s.status != Status::Done || s.seen);
     who.den = scene.den;
     let mut pose = pose(s, now, t);
     if fine {

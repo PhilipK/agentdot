@@ -87,7 +87,7 @@ impl Core {
         let st = self.style();
         let zoom = self.zoom_for(false);
         let sized = |(w, h): (f32, f32)| ((w * zoom).ceil() as u32, (h * zoom).ceil() as u32);
-        if let Some((_, text)) = self.flash {
+        if let Some((_, text)) = &self.flash {
             return sized((PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true), st.pill_h));
         }
         let countdown = lv.countdown().map(|c| CLOCK + 4.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
@@ -223,7 +223,7 @@ impl Core {
         let sessions = self.cast();
         let label = self.urgent_label(&View { sessions: sessions.iter().collect() });
         let hidden = self.hidden();
-        let flash = self.flash.map(|(_, text)| text);
+        let flash = self.flash.as_ref().map(|(_, text)| text.to_string());
         let lv = self.limit_view(now_ms);
         // The pill's cog shows while the pointer is on the pill.
         let cog = (self.pill_cog() && !ghost && self.hover.is_some() && !self.hover_strip)
@@ -247,7 +247,7 @@ impl Core {
         } else if self.bar {
             // The strip carries the collapsed view.
         } else if let Some(text) = flash {
-            draw_flash(&mut p, w, st.pill_h, text, opacity);
+            draw_flash(&mut p, w, st.pill_h, &text, opacity);
         } else if !hidden {
             let garden = if self.cfg.garden { self.state.book.garden.flowers(now_ms) } else { &[] };
             draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, garden, cog, st);

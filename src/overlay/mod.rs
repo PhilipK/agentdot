@@ -69,7 +69,8 @@ pub struct Core {
     /// `agentimals mute`: silence every sound regardless of the config.
     muted: bool,
     /// Brief text pill confirming an `agentimals autohide` or `agentimals mute` toggle.
-    flash: Option<(Instant, &'static str)>,
+    /// Fixed words for 1.5 seconds; words of the user's (a spoken reply) for longer.
+    flash: Option<(Instant, std::borrow::Cow<'static, str>)>,
     /// Seconds left on the drawn limit countdown, to redraw as it ticks.
     countdown_key: Option<u64>,
     /// Drawn 5 hour usage, to redraw when the window resets.
@@ -184,7 +185,7 @@ impl Core {
     pub fn demo_pose(&mut self, expanded: bool, hover: Option<(f64, f64)>, flash: Option<&'static str>, t: f32) {
         self.expanded = expanded;
         self.hover = hover;
-        self.flash = flash.map(|f| (self.clock.now(), f));
+        self.flash = flash.map(|f| (self.clock.now(), f.into()));
         let now = self.clock.now();
         self.start = now.checked_sub(Duration::from_secs_f32(t)).unwrap_or(now);
         self.morph = None;
@@ -347,14 +348,14 @@ impl Core {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);
                 let text = if self.auto_hide { "auto hide on" } else { "auto hide off" };
-                self.flash = Some((self.clock.now(), text));
+                self.flash = Some((self.clock.now(), text.into()));
                 self.changed();
             }
             Request::Mute => {
                 self.muted = !self.muted;
                 crate::sound::save_muted(&mute_path(), self.muted);
                 let text = if self.muted { "sound off" } else { "sound on" };
-                self.flash = Some((self.clock.now(), text));
+                self.flash = Some((self.clock.now(), text.into()));
                 if !self.muted {
                     crate::sound::play(Alert::Done, self.cfg.sample_voice(), self.cfg.volume);
                 }
@@ -473,8 +474,9 @@ impl Core {
             self.morph = None;
             self.dirty = true;
         }
-        if let Some((at, _)) = self.flash
-            && now.duration_since(at) > Duration::from_millis(1500)
+        if let Some((at, text)) = &self.flash
+            && now.duration_since(*at)
+                > Duration::from_millis(if matches!(text, std::borrow::Cow::Owned(_)) { 4000 } else { 1500 })
         {
             self.flash = None;
             self.changed();
@@ -540,7 +542,7 @@ impl Core {
             None => {
                 if self.state.limits.hit.take().is_some() {
                     if self.countdown_key.is_some() {
-                        self.flash = Some((self.clock.now(), "limit reset"));
+                        self.flash = Some((self.clock.now(), "limit reset".into()));
                         self.on_alert(Alert::Done, None);
                     }
                     self.changed();

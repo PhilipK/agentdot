@@ -335,11 +335,16 @@ done, and `agentimals talk` does the rest, one press at a time:
 2. Pressed while that plays, or when there is nothing to hear, it starts recording, and the animal
    you talk to calls once. It is the one you heard last, else the one that finished last. Wait for
    the call before you speak.
-3. Pressed again, it sends. The pill says "writing it down" while a speech to text server turns
-   your words into text, then "sent".
+3. Pressed again, it sends. A speech to text server turns your words into text, and the pill shows
+   them for a few seconds, so you can catch a misheard word.
 
 Claude wakes up with your words, as if you had typed them, and gets to work. Its answer waits for
 your next press.
+
+The animal you talk to shows how it goes, with a sign like the ones it works with: a microphone
+while it listens (the others step back), the pencil while your words are written down, and the
+microphone crossed out when a reply did not go. A finished turn that can be answered by voice has
+a small walkie talkie beside it once you have seen it.
 
 Bind `agentimals talk` to a global shortcut, and that to a spare mouse button, and one button does
 it all. `agentimals listen` still plays an answer again.

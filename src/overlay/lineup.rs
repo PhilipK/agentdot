@@ -7,7 +7,7 @@ use crate::autohide;
 use crate::cast::{Accessory, Bloom};
 use crate::focus;
 use crate::render::{Palette, Rgba};
-use crate::session::{Exit, Origin, Session, Status};
+use crate::session::{Exit, Origin, Session, Status, Walk};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -125,6 +125,10 @@ impl Core {
 
     /// The pill, were it showing, would be hidden.
     pub(super) fn pill_hidden(&self, view: &View) -> bool {
+        // Talking to one: show who listens.
+        if self.state.sessions.values().any(|s| matches!(s.walkie, Some(Walk::Listening | Walk::Writing))) {
+            return false;
+        }
         // Waiting out a usage limit: keep the countdown in view.
         if self.state.limits.blocked(self.clock.now_ms()).is_some() {
             return false;

@@ -1,6 +1,6 @@
 //! The collapsed pill, a row or a column of sessions.
 
-use super::icons::{draw_clock, draw_cog, draw_waves};
+use super::icons::{draw_clock, draw_cog, draw_listening, draw_mic, draw_walkie, draw_waves};
 use super::lineup::urgent_color;
 use super::style::{BURROW_EDGE, CLOCK, GAP, LABEL_SIZE, PAD, PILL_EDGE, Style};
 use super::usage::{LimitView, stable_width};
@@ -8,7 +8,7 @@ use crate::art::meadow::{self, Meadow};
 use crate::art::{self, Den, Figure, Look, burrow, dots};
 use crate::cast::Flower;
 use crate::render::{Painter, Rgba};
-use crate::session::{Session, Speech, Status};
+use crate::session::{Session, Speech, Status, Walk};
 
 pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Session], t: f32, st: &mut Style) {
     let place = |at: f32| if st.vertical { (mid, at) } else { (at, mid + st.low) };
@@ -21,9 +21,8 @@ pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Sessi
         st.scene.den = den(sessions, &spots, i, st);
         let f = Figure { s, i, x: cx, y: cy, r: st.dot / 2.0, now: st.now, t };
         art::draw(p, &f, &st.scene);
-        if let Some(speech @ (Speech::Unheard | Speech::Playing)) = s.speech.filter(|_| s.left.is_none()) {
-            let size = (f.r / 9.0).clamp(0.6, 1.6);
-            draw_waves(p, cx + f.r * 0.95, cy - f.r * 0.75, size, p.pal.text, t, speech == Speech::Playing);
+        if s.left.is_none() {
+            walkie_signs(p, &f, st.look.animals());
         }
         // Animals bring their young, and the panel has the rest.
         if s.left.is_none() && !st.look.animals() {
@@ -39,6 +38,32 @@ pub(super) fn draw_dots(p: &mut Painter, start: f32, mid: f32, sessions: &[Sessi
         // Clear of the badge of a tile.
         let (x, y) = if st.look == Look::Burrow { burrow::over_head(&f) } else { (x - 14.0, y - f.r) };
         art::draw_say(p, (x, y - SAY_UP), SAY, p.pal.text, s, st.now, t);
+    }
+}
+
+/// A sign beside a session for where a spoken reply to it stands, or the waves of an answer to
+/// hear: a reply under way goes first.
+fn walkie_signs(p: &mut Painter, f: &Figure, animals: bool) {
+    let &Figure { s, x, y, r, t, .. } = f;
+    let size = (r / 9.0).clamp(0.6, 1.6);
+    let k = (r / 21.0).clamp(0.45, 1.0);
+    let sign = (x + r * 0.95, y - r * 1.15);
+    match s.walkie {
+        Some(Walk::Listening) => {
+            if animals {
+                draw_listening(p, x, y - r * 0.9, r, t);
+            }
+            draw_mic(p, sign.0, sign.1, k, t, false);
+        }
+        Some(Walk::Writing) => art::badge::draw(p, sign.0, sign.1, 1.9 * k, t, crate::session::Busy::Write, 1.0),
+        Some(Walk::Failed) => draw_mic(p, sign.0, sign.1, k, t, true),
+        walk => {
+            if let Some(speech @ (Speech::Unheard | Speech::Playing)) = s.speech {
+                draw_waves(p, x + r * 0.95, y - r * 0.75, size, p.pal.text, t, speech == Speech::Playing);
+            } else if walk == Some(Walk::CanReply) && s.seen {
+                draw_walkie(p, sign.0, sign.1, k * 0.8);
+            }
+        }
     }
 }
 
@@ -156,7 +181,8 @@ pub(super) fn draw_pill(
             meadow::alive(p, m, (w, sky_h), lv.sky() == burrow::Sky::Night, t, opacity, urgent);
         }
         st.scene.light = Some(burrow::light(lv.sky(), long));
-        st.scene.hush = urgent;
+        // Someone calls, or the user talks to one: the rest step back.
+        st.scene.hush = urgent || sessions.iter().any(|s| s.walkie == Some(Walk::Listening));
         match urgent {
             true => burrow::border(p, w, h, call.a(pulse), 1.5),
             false if !st.ghost => burrow::border(p, w, h, BURROW_EDGE, 1.0),

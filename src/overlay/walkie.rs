@@ -4,7 +4,7 @@
 use super::Core;
 use super::messages::can_message;
 use crate::gamepad::Pad;
-use crate::session::{Alert, Busy, Speech, Status};
+use crate::session::{Alert, Busy, Speech, Status, Walk};
 use crate::walkie::Recording;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,6 +23,9 @@ const SHORTEST_TALK: Duration = Duration::from_millis(400);
 
 /// A controller's listen button held this long asks who needs the user.
 const ROLL_CALL_AFTER: Duration = Duration::from_millis(600);
+
+/// How long a reply that did not go shows so.
+const FAILED_SHOWS: Duration = Duration::from_millis(2500);
 
 /// The clip the roll call is read into, among the sessions' answers.
 pub(super) const ROLL_CALL: &str = "@roll-call";
@@ -61,6 +64,8 @@ pub(super) struct Walkie {
     roll_called: bool,
     /// The recording is the controller's talk button's, held down.
     talk_held: bool,
+    /// The session a reply to just failed, and when.
+    failed: Option<(String, Instant)>,
 }
 
 impl Walkie {
@@ -172,8 +177,9 @@ impl Core {
 
     /// Throw away what is being recorded, saying why.
     fn cancel_talk(&mut self, why: &'static str) {
-        if let Talk::Recording { rec, .. } = std::mem::take(&mut self.walkie.talk) {
+        if let Talk::Recording { to, rec, .. } = std::mem::take(&mut self.walkie.talk) {
             rec.cancel();
+            self.walkie.failed = Some((to, self.clock.now()));
         }
         self.say_so(why, false);
     }
@@ -237,7 +243,7 @@ impl Core {
         match crate::walkie::record(&path) {
             Ok(rec) => {
                 self.walkie.talk = Talk::Recording { to: to.clone(), rec, since: self.clock.now() };
-                self.flash = Some((self.clock.now(), "listening"));
+                self.flash = Some((self.clock.now(), "listening".into()));
                 // In the voice of the one listening.
                 if !self.muted {
                     crate::sound::play(Alert::NeedsInput, self.voice_of(Some(&to)), self.cfg.volume);
@@ -261,12 +267,15 @@ impl Core {
             *out.lock().unwrap_or_else(|p| p.into_inner()) = Some(text);
         });
         self.walkie.talk = Talk::Writing { to, done };
-        self.flash = Some((self.clock.now(), "writing it down"));
+        self.flash = Some((self.clock.now(), "writing it down".into()));
         self.dirty = true;
     }
 
     /// Timers: a recording that runs too long, a reply written down, waits that are over.
     pub(super) fn tick_walkie(&mut self) {
+        if self.sync_walkie() {
+            self.dirty = true;
+        }
         let now = self.clock.now();
         if let Some(at) = self.walkie.listen_down
             && !self.walkie.roll_called
@@ -290,6 +299,7 @@ impl Core {
                 }
                 Some(Err(e)) => {
                     eprintln!("agentimals: talk: {e}");
+                    self.walkie.failed = Some((to, now));
                     self.say_so("speech to text failed", false);
                 }
                 None => {}
@@ -314,6 +324,7 @@ impl Core {
     pub(super) fn reply(&mut self, to: &str, said: &str) -> bool {
         let said = crate::text::message_line(said);
         if said.is_empty() {
+            self.walkie.failed = Some((to.to_string(), self.clock.now()));
             self.say_so("did not catch that", false);
             return false;
         }
@@ -327,20 +338,51 @@ impl Core {
                     (s.activity, s.busy) = ("Reading your reply".into(), Busy::Think);
                 }
             }
-            self.say_so("sent", true);
+            self.show_said(&said);
             self.sent_sound(to);
             self.changed();
             return true;
         }
         if self.state.sessions.get(to).is_some_and(can_message) {
+            self.show_said(&said);
             self.mail.queue(to, said);
-            self.say_so("sent when its turn ends", true);
             self.sent_sound(to);
             self.changed();
             return true;
         }
+        self.walkie.failed = Some((to.to_string(), self.clock.now()));
         self.say_so("reply not sent", false);
         false
+    }
+
+    /// What was heard, in the pill for a moment: a misheard word can still be caught.
+    fn show_said(&mut self, said: &str) {
+        let shown = self.fonts.fit(&format!("\u{201c}{said}\u{201d}"), super::style::LABEL_SIZE, true, 220.0);
+        self.flash = Some((self.clock.now(), shown.into()));
+        self.dirty = true;
+    }
+
+    /// Mark each session with where a spoken reply to it stands, for drawing. Returns whether that
+    /// changed.
+    fn sync_walkie(&mut self) -> bool {
+        let now = self.clock.now();
+        if self.walkie.failed.as_ref().is_some_and(|(_, at)| now.duration_since(*at) > FAILED_SHOWS) {
+            self.walkie.failed = None;
+        }
+        let w = &self.walkie;
+        let mut changed = false;
+        for s in self.state.sessions.values_mut() {
+            let id = s.id.as_str();
+            let walk = match &w.talk {
+                Talk::Recording { to, .. } if to == id => Some(Walk::Listening),
+                Talk::Writing { to, .. } if to == id => Some(Walk::Writing),
+                _ if w.failed.as_ref().is_some_and(|(to, _)| to == id) => Some(Walk::Failed),
+                _ if w.waiting.contains_key(id) => Some(Walk::CanReply),
+                _ => None,
+            };
+            changed |= std::mem::replace(&mut s.walkie, walk) != walk;
+        }
+        changed
     }
 
     /// Who `agentimals talk` talks to: the session heard last while it can take a reply, else
@@ -365,7 +407,7 @@ impl Core {
 
     /// Flash how talking went, with a sound when it went wrong: the pill may be out of sight.
     fn say_so(&mut self, text: &'static str, ok: bool) {
-        self.flash = Some((self.clock.now(), text));
+        self.flash = Some((self.clock.now(), text.into()));
         self.dirty = true;
         if !ok && !self.muted && self.live {
             crate::sound::play(Alert::Failed, self.cfg.sample_voice(), self.cfg.volume);

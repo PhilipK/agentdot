@@ -20,7 +20,7 @@ fn messages_wait_for_the_turn_to_end() {
     assert!(core.send("s0", "also update the docs".into(), &key).0);
     let key = boxed(&mut core, "s0");
     assert!(core.send("s0", "then commit".into(), &key).0);
-    assert_eq!(core.flash.map(|f| f.1), Some("sent when its turn ends"));
+    assert_eq!(core.flash.as_ref().map(|f| &*f.1), Some("sent when its turn ends"));
     // A session already waiting for the user has no turn to end: nothing is kept.
     core.state.sessions.get_mut("s1").unwrap().status = Status::Done;
     let key = boxed(&mut core, "s1");
@@ -116,7 +116,8 @@ fn a_turn_with_messages_waiting_is_not_done() {
 
 #[test]
 fn a_message_whose_turn_never_ends_well_is_dropped() {
-    let unsent = |core: &Core| core.mail.waiting() == 0 && core.flash.map(|f| f.1) == Some("message not sent");
+    let unsent =
+        |core: &Core| core.mail.waiting() == 0 && core.flash.as_ref().map(|f| &*f.1) == Some("message not sent");
     let waiting = || {
         let mut core = pill_core(2);
         core.cfg.messages = true;

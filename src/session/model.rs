@@ -166,6 +166,19 @@ pub enum Alert {
     Failed,
 }
 
+/// Where a spoken reply (walkie talkie) to a session stands, for drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    /// Its finished turn waits for one.
+    CanReply,
+    /// The user is talking to it.
+    Listening,
+    /// What was said is being written down.
+    Writing,
+    /// It did not get there.
+    Failed,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -250,6 +263,9 @@ pub struct Session {
     /// On the copy that is drawn: what there is to hear of its last answer.
     #[serde(skip)]
     pub speech: Option<Speech>,
+    /// On the copy that is drawn: where a spoken reply to it stands.
+    #[serde(skip)]
+    pub walkie: Option<Walk>,
     /// Where `title` comes from, see `State::check_titles`.
     #[serde(skip)]
     pub titles: Titles,
@@ -291,6 +307,7 @@ impl Session {
             was: None,
             hands: Hands::default(),
             speech: None,
+            walkie: None,
             titles: Titles::default(),
         }
     }
