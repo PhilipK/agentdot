@@ -285,11 +285,14 @@ default that is a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) server on t
   "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
   "speech_model": "kokoro",
   "speech_voice": "af_heart",
+  "speech_voices": {},
   "speech_volume": 1.0
 }
 ```
 
 `speech_voice` is the server's name for a voice (Kokoro: `af_heart`, `bm_fable`, `bf_emma`, ...).
+`speech_voices` gives animals a voice of their own, so you know a project by ear here too:
+`{"owl": "bm_george", "frog": "bf_emma"}`. The rest speak with `speech_voice`.
 `agentimals mute` leaves it alone, as it only plays when asked. Windows plays answers at the system
 volume. Clips are WAV files in the runtime folder (`agentimals-speech`), kept in memory only:
 restarting the overlay drops them. There are no keys for hosted voices yet, so a server that needs
@@ -366,6 +369,7 @@ shows it and saves nothing until it is fixed.
   "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
   "speech_model": "kokoro",
   "speech_voice": "af_heart",
+  "speech_voices": {},
   "speech_volume": 1.0,
   "colors": {
     "background": "#11111b",

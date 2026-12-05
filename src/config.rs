@@ -224,6 +224,8 @@ pub struct Config {
     pub speech_url: String,
     pub speech_model: String,
     pub speech_voice: String,
+    /// A voice of its own for some animals, in place of `speech_voice`.
+    pub speech_voices: std::collections::BTreeMap<Animal, String>,
     /// Volume answers are read at, 0.0 to 1.0. Windows plays them at the system volume.
     pub speech_volume: f32,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
@@ -264,6 +266,7 @@ impl Default for Config {
             speech_url: "http://127.0.0.1:8880/v1/audio/speech".into(),
             speech_model: "kokoro".into(),
             speech_voice: "af_heart".into(),
+            speech_voices: Default::default(),
             speech_volume: 1.0,
             colors: Palette::default(),
         }
@@ -281,12 +284,13 @@ impl Config {
         self.voice(Animal::Cat)
     }
 
-    /// Where answers are read, when `read_aloud` is on.
-    pub(crate) fn reader(&self) -> Option<crate::speech::Voice> {
+    /// Where answers are read when `read_aloud` is on, in the voice of `animal` if it has one.
+    pub(crate) fn reader(&self, animal: Option<Animal>) -> Option<crate::speech::Voice> {
+        let voice = animal.and_then(|a| self.speech_voices.get(&a)).unwrap_or(&self.speech_voice);
         self.read_aloud.then(|| crate::speech::Voice {
             url: self.speech_url.clone(),
             model: self.speech_model.clone(),
-            voice: self.speech_voice.clone(),
+            voice: voice.clone(),
         })
     }
 
@@ -454,11 +458,26 @@ mod tests {
     #[test]
     fn reading_aloud_is_opt_in_and_local_by_default() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
-        assert!(cfg.reader().is_none());
+        assert!(cfg.reader(None).is_none());
         let cfg: Config = serde_json::from_str(r#"{"read_aloud": true, "speech_voice": "bm_fable"}"#).unwrap();
-        let voice = cfg.reader().unwrap();
+        let voice = cfg.reader(None).unwrap();
         assert_eq!(voice.url, "http://127.0.0.1:8880/v1/audio/speech");
         assert_eq!((voice.model.as_str(), voice.voice.as_str()), ("kokoro", "bm_fable"));
+    }
+
+    #[test]
+    fn animals_can_have_voices_of_their_own() {
+        let cfg: Config = serde_json::from_str(
+            r#"{"read_aloud": true, "speech_voice": "bm_fable", "speech_voices": {"owl": "bm_george", "star": "am_puck"}}"#,
+        )
+        .unwrap();
+        let voice = |a| cfg.reader(a).unwrap().voice;
+        assert_eq!(voice(Some(Animal::Owl)), "bm_george");
+        // Old species names work as they do for repositories.
+        assert_eq!(voice(Some(Animal::Duck)), "am_puck");
+        assert_eq!(voice(Some(Animal::Cat)), "bm_fable");
+        assert_eq!(voice(None), "bm_fable");
+        assert!(serde_json::from_str::<Config>(r#"{"speech_voices": {"dragon": "x"}}"#).is_err());
     }
 
     #[test]

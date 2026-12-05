@@ -241,7 +241,8 @@ impl Core {
 
     /// Have the answer that ended session `id`'s turn at `at` read, to play when it is clicked.
     fn read_aloud(&mut self, id: &str, answer: Option<&str>, at: u64) {
-        let Some(voice) = self.cfg.reader().filter(|_| self.live) else { return };
+        let animal = self.state.sessions.get(id).and_then(|s| s.critter.as_ref()).map(|c| c.animal);
+        let Some(voice) = self.cfg.reader(animal).filter(|_| self.live) else { return };
         if let Some(said) = self.take_said(id, answer, at) {
             self.speaker.make(id, at, &said, &voice);
         }
@@ -363,7 +364,7 @@ impl Core {
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
-        if self.cfg.reader().is_none() {
+        if !self.cfg.read_aloud {
             self.speaker.clear();
             self.spoken.clear();
             self.sync_speech();
