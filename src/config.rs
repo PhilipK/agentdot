@@ -4,6 +4,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// An animal's voice for reading aloud: a voice name, or a voice and how fast it speaks.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum AnimalVoice {
+    Name(String),
+    Paced { voice: String, speed: Option<f32> },
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corner {
@@ -225,7 +233,7 @@ pub struct Config {
     pub speech_model: String,
     pub speech_voice: String,
     /// A voice of its own for some animals, in place of `speech_voice`.
-    pub speech_voices: std::collections::BTreeMap<Animal, String>,
+    pub speech_voices: std::collections::BTreeMap<Animal, AnimalVoice>,
     /// Volume answers are read at, 0.0 to 1.0. Windows plays them at the system volume.
     pub speech_volume: f32,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
@@ -286,11 +294,16 @@ impl Config {
 
     /// Where answers are read when `read_aloud` is on, in the voice of `animal` if it has one.
     pub(crate) fn reader(&self, animal: Option<Animal>) -> Option<crate::speech::Voice> {
-        let voice = animal.and_then(|a| self.speech_voices.get(&a)).unwrap_or(&self.speech_voice);
+        let (voice, speed) = match animal.and_then(|a| self.speech_voices.get(&a)) {
+            Some(AnimalVoice::Name(voice)) => (voice, None),
+            Some(AnimalVoice::Paced { voice, speed }) => (voice, *speed),
+            None => (&self.speech_voice, None),
+        };
         self.read_aloud.then(|| crate::speech::Voice {
             url: self.speech_url.clone(),
             model: self.speech_model.clone(),
             voice: voice.clone(),
+            speed: speed.map(|s| s.clamp(0.5, 2.0)),
         })
     }
 
@@ -478,6 +491,19 @@ mod tests {
         assert_eq!(voice(Some(Animal::Cat)), "bm_fable");
         assert_eq!(voice(None), "bm_fable");
         assert!(serde_json::from_str::<Config>(r#"{"speech_voices": {"dragon": "x"}}"#).is_err());
+    }
+
+    #[test]
+    fn animals_can_have_a_pace_of_their_own() {
+        let cfg: Config = serde_json::from_str(
+            r#"{"read_aloud": true, "speech_voices": {"fox": {"voice": "am_puck", "speed": 1.2}, "whale": {"voice": "am_onyx", "speed": 9}, "owl": "bm_george"}}"#,
+        )
+        .unwrap();
+        let fox = cfg.reader(Some(Animal::Fox)).unwrap();
+        assert_eq!((fox.voice.as_str(), fox.speed), ("am_puck", Some(1.2)));
+        // Kept to what still sounds like speech.
+        assert_eq!(cfg.reader(Some(Animal::Whale)).unwrap().speed, Some(2.0));
+        assert_eq!(cfg.reader(Some(Animal::Owl)).unwrap().speed, None);
     }
 
     #[test]

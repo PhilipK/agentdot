@@ -15,6 +15,8 @@ pub struct Voice {
     pub url: String,
     pub model: String,
     pub voice: String,
+    /// How fast it speaks, 1 being the voice's own pace; the server's default when not given.
+    pub speed: Option<f32>,
 }
 
 /// How far a clip got.
@@ -233,13 +235,16 @@ fn ensure_dir(dir: &std::path::Path) -> std::io::Result<()> {
 
 /// What the speech endpoint is asked for.
 fn request(voice: &Voice, said: &str) -> String {
-    serde_json::json!({
+    let mut body = serde_json::json!({
         "model": voice.model,
         "voice": voice.voice,
         "input": said,
         "response_format": "wav",
-    })
-    .to_string()
+    });
+    if let Some(speed) = voice.speed {
+        body["speed"] = speed.into();
+    }
+    body.to_string()
 }
 
 /// Have `said` spoken by the endpoint into a WAV file at `out`, through `curl`: it is there on every
@@ -412,7 +417,7 @@ mod tests {
     #[test]
     fn an_empty_answer_makes_no_clip() {
         let mut sp = speaker("empty");
-        let voice = Voice { url: "http://127.0.0.1:9/none".into(), model: "m".into(), voice: "v".into() };
+        let voice = Voice { url: "http://127.0.0.1:9/none".into(), model: "m".into(), voice: "v".into(), speed: None };
         sp.make("a", 1, "```\n```", &voice);
         // Code alone still says there is code; only nothing at all makes nothing.
         assert!(sp.clips.contains_key("a"));
@@ -424,11 +429,15 @@ mod tests {
 
     #[test]
     fn requests_ask_for_wav() {
-        let voice = Voice { url: String::new(), model: "kokoro".into(), voice: "bm_fable".into() };
+        let mut voice = Voice { url: String::new(), model: "kokoro".into(), voice: "bm_fable".into(), speed: None };
         let v: serde_json::Value = serde_json::from_str(&request(&voice, "Hi \"there\"")).unwrap();
         assert_eq!(v["input"], "Hi \"there\"");
         assert_eq!((v["model"].as_str(), v["voice"].as_str()), (Some("kokoro"), Some("bm_fable")));
         assert_eq!(v["response_format"], "wav");
+        assert!(v.get("speed").is_none());
+        voice.speed = Some(1.25);
+        let v: serde_json::Value = serde_json::from_str(&request(&voice, "Hi")).unwrap();
+        assert_eq!(v["speed"], 1.25);
     }
 
     #[test]
