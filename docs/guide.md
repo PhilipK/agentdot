@@ -284,6 +284,13 @@ on this machine. To set it up:
    `docker run -d --restart unless-stopped -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest`,
    or from its source as a service of your own. The CPU version is fast enough: a few seconds of
    speech takes well under a second on a desktop processor.
+
+   On an Apple Silicon Mac, `scripts/kokoro-macos.sh` sets it up without Docker. It needs `uv`
+   (`brew install uv`), puts Kokoro-FastAPI in `~/Library/Application Support/kokoro-tts` running
+   on the GPU, starts it at login with a LaunchAgent (`net.local.kokoro-tts`, logging to
+   `~/Library/Logs/kokoro-tts.log`), and says hello in the fox's voice once it is up. Run it again
+   to update (`KOKORO_REF=v0.9.3` for another release), with `KOKORO_DEVICE=cpu` to use the
+   processor instead, or with `--uninstall` to remove it.
 2. Turn on `read_aloud` in the config.
 
 Without a server nothing is read, no animal shows sound waves, and the overlay's log says why.
