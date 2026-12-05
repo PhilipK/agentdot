@@ -152,6 +152,12 @@ status changes. The panel opens over the pill: until you move the pointer, a cli
 animal it was on, whose row is lit. When the rows do not all fit on the screen, those looked at, then
 those at work and then finished ones fold to a single line, the oldest first. The cog at the bottom right opens the [settings](#settings) window.
 
+If you know your animals by heart and only ever click through to their terminals, turn off "Open on
+hover" in the [settings](#settings), or set `panel_on_hover` to `false`. Resting the pointer on the
+pill then opens nothing; a cog shows at its end instead (in the middle when no sessions run) for
+the settings, and `agentimals toggle` still opens the panel. The macOS menu bar always opens it on
+hover, as it has no other way to it.
+
 With `messages` on (off by default, "Message bubble" in the [settings](#settings)), you
 can also write to a session, see [messages](#messages).
 
@@ -307,6 +313,7 @@ shows it and saves nothing until it is fixed.
   "garden": true,
   "status_face": false,
   "repo_critters": {},
+  "panel_on_hover": true,
   "show_branch": true,
   "messages": false,
   "menu_bar": true,

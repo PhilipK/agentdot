@@ -3,7 +3,8 @@
 use super::Core;
 use super::lineup::View;
 use super::panel::{Panel, draw_panel};
-use super::pill::{draw_flash, draw_pill};
+use super::pill::{COG, cog_end, cog_spot, draw_flash, draw_pill};
+use super::pointer::Target;
 use super::style::{CLOCK, GAP, LABEL_SIZE, LARGE, PAD, Style};
 use super::usage::stable_width;
 use crate::art;
@@ -90,8 +91,10 @@ impl Core {
             return sized((PAD * 2.0 + 4.0 + self.fonts.measure(text, LABEL_SIZE, true), st.pill_h));
         }
         let countdown = lv.countdown().map(|c| CLOCK + 4.0 + stable_width(&self.fonts, &c, LABEL_SIZE));
+        // The cog has room of its own at the end, or stands in the middle of an empty pill.
+        let cog = if self.pill_cog() { GAP + COG } else { 0.0 };
         if n == 0 {
-            return sized(st.pill(countdown.map_or(st.pill_h, |len| PAD * 2.0 + len)));
+            return sized(st.pill(countdown.map_or(st.pill_h, |len| PAD * 2.0 + len + cog)));
         }
         let mut len = st.start + st.dots_len(view.sessions.iter().copied()) + st.end;
         if let Some(label) = self.urgent_label(view) {
@@ -100,7 +103,31 @@ impl Core {
         if let Some(c) = countdown {
             len += GAP + st.sign + c;
         }
-        sized(st.pill(len))
+        sized(st.pill(len + cog))
+    }
+
+    /// The pill does not open into the panel on hover, so it has the settings cog instead.
+    pub(super) fn pill_cog(&self) -> bool {
+        !self.opens_on_hover()
+    }
+
+    /// Center of the pill's settings cog, unzoomed, when the pill has one and shows.
+    pub(super) fn pill_cog_spot(&self) -> Option<(f32, f32)> {
+        if !self.pill_cog() || self.bar || self.flash.is_some() {
+            return None;
+        }
+        let view = self.lineup();
+        if self.pill_hidden(&view) {
+            return None;
+        }
+        let st = self.style();
+        let zoom = self.zoom_for(false);
+        let (w, h) = self.pill_size(&view);
+        let (w, h) = (w as f32 / zoom, h as f32 / zoom);
+        let (len, mid) = if st.vertical { (h, w / 2.0) } else { (w, h / 2.0) };
+        let countdown = self.limit_view(self.clock.now_ms()).countdown().is_some();
+        let end = cog_end(&st, view.sessions.is_empty(), countdown);
+        Some(cog_spot(len, mid, st.vertical, end))
     }
 
     pub(super) fn animating(&self) -> bool {
@@ -198,6 +225,9 @@ impl Core {
         let hidden = self.hidden();
         let flash = self.flash.map(|(_, text)| text);
         let lv = self.limit_view(now_ms);
+        // The pill's cog shows while the pointer is on the pill.
+        let cog = (self.pill_cog() && !ghost && self.hover.is_some() && !self.hover_strip)
+            .then_some(hit == Some(Target::Settings));
         let mut st = Style { ghost, ..self.style() };
         st.scene.detail = self.detailed(open);
         let zoom = self.zoom_for(open);
@@ -220,7 +250,7 @@ impl Core {
             draw_flash(&mut p, w, st.pill_h, text, opacity);
         } else if !hidden {
             let garden = if self.cfg.garden { self.state.book.garden.flowers(now_ms) } else { &[] };
-            draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, garden, st);
+            draw_pill(&mut p, (w, h), &sessions, label.as_deref(), t, opacity, &lv, garden, cog, st);
         }
         Some(pix)
     }

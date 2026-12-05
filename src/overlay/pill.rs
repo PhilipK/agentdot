@@ -1,6 +1,6 @@
 //! The collapsed pill, a row or a column of sessions.
 
-use super::icons::draw_clock;
+use super::icons::{draw_clock, draw_cog};
 use super::lineup::urgent_color;
 use super::style::{BURROW_EDGE, CLOCK, GAP, LABEL_SIZE, PAD, PILL_EDGE, Style};
 use super::usage::{LimitView, stable_width};
@@ -75,6 +75,34 @@ pub(super) fn draw_countdown(p: &mut Painter, at: f32, mid: f32, text: &str, ver
     CLOCK + 4.0 + draw_label(p, at + CLOCK + 4.0, mid, text, vertical, c)
 }
 
+/// The settings cog of a pill that does not open into the panel on hover: its length along the
+/// pill, and its click target size.
+pub(super) const COG: f32 = 16.0;
+pub(super) const COG_HIT: f32 = 20.0;
+
+/// The gap after the cog of a pill, or none when it stands in the middle of an empty one in place
+/// of the ring.
+pub(super) fn cog_end(st: &Style, empty: bool, countdown: bool) -> Option<f32> {
+    match (empty, countdown) {
+        (true, false) => None,
+        (true, true) => Some(PAD),
+        (false, _) => Some(st.end),
+    }
+}
+
+/// Center of the cog of a pill `len` long whose middle is at `mid` across it.
+pub(super) fn cog_spot(len: f32, mid: f32, vertical: bool, end: Option<f32>) -> (f32, f32) {
+    let along = end.map_or(len / 2.0, |end| len - end - COG / 2.0);
+    if vertical { (mid, along) } else { (along, mid) }
+}
+
+/// The cog on a backdrop of its own, clear of the sky and the animals behind it.
+fn draw_pill_cog(p: &mut Painter, (x, y): (f32, f32), hot: bool) {
+    p.circle(x, y, 8.0, p.pal.background.a(0.85));
+    draw_cog(p, x, y, hot);
+}
+
+/// A pill `w` x `h`. With `cog` it has the settings cog, lit when `Some(true)`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_pill(
     p: &mut Painter,
@@ -85,6 +113,7 @@ pub(super) fn draw_pill(
     opacity: f32,
     lv: &LimitView,
     garden: &[Flower],
+    cog: Option<bool>,
     mut st: Style,
 ) {
     // Along the pill, and across it.
@@ -141,11 +170,17 @@ pub(super) fn draw_pill(
         }
     }
     let countdown = lv.countdown();
+    if let Some(hot) = cog {
+        let end = cog_end(&st, sessions.is_empty(), countdown.is_some());
+        draw_pill_cog(p, cog_spot(len, mid, st.vertical, end), hot);
+    }
     if sessions.is_empty() {
         match &countdown {
             Some(c) => {
                 draw_countdown(p, PAD, mid, c, st.vertical, p.pal.error);
             }
+            // The cog takes its place.
+            None if cog.is_some() => {}
             None => p.ring(w / 2.0, h / 2.0, 2.5, 1.1, p.pal.faint.a(0.8)),
         }
         return;

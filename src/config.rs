@@ -203,6 +203,10 @@ pub struct Config {
     /// Animals picked for repositories, by folder name, origin name or full path. The rest get
     /// one on their own.
     pub repo_critters: std::collections::BTreeMap<String, Animal>,
+    /// Open the panel when the pointer rests on the pill. Off, the pill gets a cog for the
+    /// settings while hovered, and `agentimals toggle` still opens the panel. The macOS menu bar
+    /// always opens it.
+    pub panel_on_hover: bool,
     /// Name each session's branch in the panel.
     pub show_branch: bool,
     /// Write sessions messages: the speech bubble on a working Claude Code session's panel row.
@@ -243,6 +247,7 @@ impl Default for Config {
             garden: true,
             status_face: false,
             repo_critters: Default::default(),
+            panel_on_hover: true,
             show_branch: true,
             messages: false,
             menu_bar: true,

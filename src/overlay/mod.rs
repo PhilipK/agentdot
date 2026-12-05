@@ -330,6 +330,7 @@ impl Core {
         if let Some(since) = self.hover_since
             && !self.expanded
             && !self.held_shut
+            && self.opens_on_hover()
             && self.press.is_none()
             && now.duration_since(since) > OPEN_AFTER
             && self.hover.is_some_and(|(x, y)| self.on_shape(x, y))

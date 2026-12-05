@@ -1,6 +1,7 @@
 //! What the pointer does: hovering, clicking and dragging.
 
 use super::Core;
+use super::pill::COG_HIT;
 use super::strip::STRIP_MAX;
 use crate::config::{Corner, config_mtime};
 use crate::focus;
@@ -12,7 +13,7 @@ pub(super) enum Target {
     Session(String),
     /// The speech bubble on a hovered panel row: write the session a message.
     Message(String),
-    /// The cog in the panel footer.
+    /// The cog in the panel footer, or at the end of a pill that does not open on hover.
     Settings,
 }
 
@@ -48,6 +49,11 @@ pub(super) struct Press {
 }
 
 impl Core {
+    /// Resting the pointer on the pill opens the panel. The macOS menu bar has no other way to it.
+    pub(super) fn opens_on_hover(&self) -> bool {
+        self.cfg.panel_on_hover || self.bar
+    }
+
     /// What is under the pointer, if anything.
     pub(super) fn hit(&self, x: f64, y: f64) -> Option<Target> {
         if let Some(aim) = self.aim.as_ref().filter(|_| self.expanded && !self.hover_strip)
@@ -63,8 +69,15 @@ impl Core {
         if self.expanded && !self.hover_strip {
             return self.panel(&view.sessions).hit(x as f32, y as f32);
         }
+        let zoom = self.zoom();
+        if let Some((cx, cy)) = self.pill_cog_spot() {
+            let near = |a: f64, b: f32| (a as f32 / zoom - b).abs() <= COG_HIT / 2.0;
+            if near(x, cx) && near(y, cy) {
+                return Some(Target::Settings);
+            }
+        }
         let st = self.style();
-        let at = if st.vertical { y } else { x } as f32 / self.zoom();
+        let at = if st.vertical { y } else { x } as f32 / zoom;
         let shown = if self.bar { STRIP_MAX } else { usize::MAX };
         let mut from = st.start - st.gap / 2.0;
         for s in view.sessions.iter().take(shown) {

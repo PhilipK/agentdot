@@ -183,3 +183,47 @@ fn an_animal_in_the_pill_can_be_clicked_before_the_panel_opens() {
     core.tick();
     assert!(core.expanded);
 }
+
+#[test]
+fn without_the_panel_on_hover_the_pill_has_a_cog_for_the_settings() {
+    let mut core = pill_core(2);
+    core.cfg.critters = true;
+    let (w, h) = core.desired_size();
+    core.cfg.panel_on_hover = false;
+    // Room for the cog at the end, the same with the pointer on it or not.
+    assert_eq!(core.desired_size(), (w + (GAP + super::super::pill::COG) as u32, h));
+    let (cx, cy) = core.pill_cog_spot().unwrap();
+    assert_eq!(core.hit(cx as f64, cy as f64), Some(Target::Settings));
+    let st = core.style();
+    let x = st.dots_at(&core.cast(), st.start)[1] as f64;
+    assert_eq!(hit_id(&core, x, 17.0), Some("s1".into()));
+    // Resting on the pill opens nothing, and the animals stay clickable.
+    core.pointer_enter(x, 17.0);
+    core.hover_since = Some(Instant::now() - Duration::from_secs(2));
+    core.tick();
+    assert!(!core.expanded);
+    let (w, h) = core.desired_size();
+    assert!(core.render(w, h, 1.0).is_some());
+}
+
+#[test]
+fn an_empty_pill_without_the_panel_on_hover_has_its_cog_in_the_middle() {
+    let mut core = pill_core(0);
+    core.cfg.hide_when_empty = false;
+    let size = core.desired_size();
+    core.cfg.panel_on_hover = false;
+    assert_eq!(core.desired_size(), size);
+    let (cx, cy) = core.pill_cog_spot().unwrap();
+    assert_eq!((cx, cy), (size.0 as f32 / 2.0, size.1 as f32 / 2.0));
+    assert_eq!(core.hit(cx as f64, cy as f64), Some(Target::Settings));
+}
+
+#[test]
+fn the_menu_bar_opens_the_panel_on_hover_whatever_the_setting() {
+    let mut core = bar_core(2);
+    core.cfg.panel_on_hover = false;
+    assert!(core.opens_on_hover());
+    assert!(core.pill_cog_spot().is_none());
+    core.set_bar(false);
+    assert!(!core.opens_on_hover());
+}

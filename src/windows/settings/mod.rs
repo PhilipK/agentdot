@@ -78,6 +78,7 @@ pub enum Item {
     Style,
     Accessories,
     Garden,
+    PanelOnHover,
     Branch,
     Messages,
     Limit,
@@ -222,6 +223,11 @@ impl Item {
                 under("Accessories", "Hats, scarves and such tell two of a kind apart", toggle!(accessories))
             }
             Item::Garden => under("Garden", "A flower per finished turn, in a large burrow", toggle!(garden)),
+            Item::PanelOnHover => row(
+                "Open on hover",
+                "Off, the pill only jumps to terminals and has a cog for these settings",
+                toggle!(panel_on_hover),
+            ),
             Item::Branch => {
                 row("Git branch", "Name the git branch a session is on, in the panel", toggle!(show_branch))
             }
@@ -260,7 +266,7 @@ fn columns() -> [Vec<(&'static str, Vec<Item>)>; 2] {
     if cfg!(target_os = "macos") {
         pill.insert(0, Item::MenuBar);
     }
-    let panel = vec![Item::Branch, Item::Messages, Item::Limit, Item::LimitLevels];
+    let panel = vec![Item::PanelOnHover, Item::Branch, Item::Messages, Item::Limit, Item::LimitLevels];
     [vec![("SOUNDS", sounds), ("WHEN TO SHOW", show)], vec![("PILL", pill), ("PANEL AND USAGE", panel)]]
 }
 
@@ -462,6 +468,8 @@ impl Model {
             Item::HideWhenEmpty if self.auto_hide => Some("auto hide is on"),
             Item::Linger if !self.auto_hide => Some("auto hide is off"),
             Item::LimitLevels if !c.show_session_limit => Some("plan usage is off"),
+            // Hovering the menu bar is the way to the panel there.
+            Item::PanelOnHover if cfg!(target_os = "macos") && c.menu_bar => Some("the menu bar is on"),
             _ => None,
         }
     }
@@ -812,6 +820,10 @@ mod tests {
             Some(Change::Config("critter_sounds", Value::Bool(false)))
         );
         assert_eq!(m.apply(Hit::Toggle(Item::Branch)), Some(Change::Config("show_branch", Value::Bool(false))));
+        assert_eq!(
+            m.apply(Hit::Toggle(Item::PanelOnHover)),
+            Some(Change::Config("panel_on_hover", Value::Bool(false)))
+        );
         assert!(!m.on(Item::Messages));
         assert_eq!(m.apply(Hit::Toggle(Item::Messages)), Some(Change::Config("messages", Value::Bool(true))));
         assert!(m.on(Item::Messages));
