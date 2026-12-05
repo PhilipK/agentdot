@@ -4,6 +4,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// The voice read aloud answers have without `speech_voice`, where no animal has one.
+const DEFAULT_VOICE: &str = "af_heart";
+
+/// The Kokoro voice of each animal and how fast it speaks, picked to sound like it: quick and
+/// high for the small ones, slow and deep for the large.
+const KOKORO_CAST: [(Animal, &str, f32); 13] = [
+    (Animal::Fox, "am_puck", 1.2),
+    (Animal::Rabbit, "af_jessica", 1.2),
+    (Animal::Mouse, "bf_alice", 1.15),
+    (Animal::Duck, "bf_lily", 1.1),
+    (Animal::Frog, "am_liam", 1.1),
+    (Animal::Crab, "bm_daniel", 1.1),
+    (Animal::Pig, "am_santa", 1.0),
+    (Animal::Hedgehog, "af_nicole", 1.2),
+    (Animal::Cat, "bf_emma", 0.95),
+    (Animal::Octopus, "af_aoede", 0.95),
+    (Animal::Owl, "bm_george", 0.9),
+    (Animal::Bear, "am_onyx", 0.9),
+    (Animal::Whale, "bm_lewis", 0.8),
+];
+
 /// An animal's voice for reading aloud: a voice name, or a voice and how fast it speaks.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
@@ -231,7 +252,9 @@ pub struct Config {
     /// An OpenAI compatible text to speech endpoint (`/v1/audio/speech`), such as a local Kokoro.
     pub speech_url: String,
     pub speech_model: String,
-    pub speech_voice: String,
+    /// One voice for every animal not in `speech_voices`. Unset, Kokoro gives each animal the
+    /// voice of `KOKORO_CAST`, and other servers get `DEFAULT_VOICE`.
+    pub speech_voice: Option<String>,
     /// A voice of its own for some animals, in place of `speech_voice`.
     pub speech_voices: std::collections::BTreeMap<Animal, AnimalVoice>,
     /// Volume answers are read at, 0.0 to 1.0. Windows plays them at the system volume.
@@ -273,7 +296,7 @@ impl Default for Config {
             read_aloud: false,
             speech_url: "http://127.0.0.1:8880/v1/audio/speech".into(),
             speech_model: "kokoro".into(),
-            speech_voice: "af_heart".into(),
+            speech_voice: None,
             speech_voices: Default::default(),
             speech_volume: 1.0,
             colors: Palette::default(),
@@ -294,15 +317,20 @@ impl Config {
 
     /// Where answers are read when `read_aloud` is on, in the voice of `animal` if it has one.
     pub(crate) fn reader(&self, animal: Option<Animal>) -> Option<crate::speech::Voice> {
+        let cast = || {
+            let kokoro = self.speech_model == "kokoro" && self.speech_voice.is_none();
+            let a = animal.filter(|_| kokoro)?;
+            KOKORO_CAST.iter().find(|c| c.0 == a).map(|&(_, voice, speed)| (voice.to_string(), Some(speed)))
+        };
         let (voice, speed) = match animal.and_then(|a| self.speech_voices.get(&a)) {
-            Some(AnimalVoice::Name(voice)) => (voice, None),
-            Some(AnimalVoice::Paced { voice, speed }) => (voice, *speed),
-            None => (&self.speech_voice, None),
+            Some(AnimalVoice::Name(voice)) => (voice.clone(), None),
+            Some(AnimalVoice::Paced { voice, speed }) => (voice.clone(), *speed),
+            None => cast().unwrap_or_else(|| (self.speech_voice.as_deref().unwrap_or(DEFAULT_VOICE).to_string(), None)),
         };
         self.read_aloud.then(|| crate::speech::Voice {
             url: self.speech_url.clone(),
             model: self.speech_model.clone(),
-            voice: voice.clone(),
+            voice,
             speed: speed.map(|s| s.clamp(0.5, 2.0)),
         })
     }
@@ -491,6 +519,23 @@ mod tests {
         assert_eq!(voice(Some(Animal::Cat)), "bm_fable");
         assert_eq!(voice(None), "bm_fable");
         assert!(serde_json::from_str::<Config>(r#"{"speech_voices": {"dragon": "x"}}"#).is_err());
+    }
+
+    #[test]
+    fn kokoro_gives_every_animal_a_voice_unless_one_is_chosen_for_all() {
+        let cfg: Config = serde_json::from_str(r#"{"read_aloud": true}"#).unwrap();
+        for a in Animal::ALL {
+            assert!(KOKORO_CAST.iter().any(|c| c.0 == a), "{a:?} has no voice");
+        }
+        let fox = cfg.reader(Some(Animal::Fox)).unwrap();
+        assert_eq!((fox.voice.as_str(), fox.speed), ("am_puck", Some(1.2)));
+        assert_eq!(cfg.reader(None).unwrap().voice, DEFAULT_VOICE);
+        // One voice for all.
+        let cfg: Config = serde_json::from_str(r#"{"read_aloud": true, "speech_voice": "bm_fable"}"#).unwrap();
+        assert_eq!(cfg.reader(Some(Animal::Fox)).unwrap().voice, "bm_fable");
+        // Kokoro's names mean nothing to another server.
+        let cfg: Config = serde_json::from_str(r#"{"read_aloud": true, "speech_model": "tts-1"}"#).unwrap();
+        assert_eq!(cfg.reader(Some(Animal::Fox)).unwrap().voice, DEFAULT_VOICE);
     }
 
     #[test]

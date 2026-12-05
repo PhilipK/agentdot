@@ -23,7 +23,9 @@ another session's answer.
   go, and a long answer is cut at a sentence with "The rest is on screen."
 - `read_aloud`, off by default. `speech_url` is any OpenAI compatible `/v1/audio/speech` endpoint,
   by default a local Kokoro (`http://127.0.0.1:8880/v1/audio/speech`); `speech_model`,
-  `speech_voice` and `speech_volume` go with it. Mute does not silence it: it only plays when asked.
+  `speech_voice` and `speech_volume` go with it. With Kokoro every animal has a voice and a pace
+  that suit it (`KOKORO_CAST`), changed per animal by `speech_voices`; `speech_voice` gives all
+  the others one voice. Mute does not silence it: it only plays when asked.
 
 **Approaches:** playing as soon as the answer lands is what this replaces. A spoken version the
 agent writes sounds far better than a cleaned up answer, but needs the agent to cooperate, so both:
@@ -39,4 +41,5 @@ and is dropped once the session moves on. The core marks the drawn copies of ses
 `Session::speech`, which the pill and the panel draw from.
 
 **Not now:** a settings row, API keys for hosted voices, streaming playback while the audio is
-still being made, a voice per animal.
+still being made, a check that the server is there (now only the log says so), fallbacks to the
+system's own voices and to players other than `pw-play`.

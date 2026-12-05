@@ -73,6 +73,10 @@ impl Speaker {
                 eprintln!("agentimals: read aloud: {e}");
             }
             *done.lock().unwrap_or_else(|p| p.into_inner()) = if result.is_ok() { Made::Ready } else { Made::Failed };
+            // Its clip went while it was being made: nobody will play or remove it.
+            if Arc::strong_count(&done) == 1 {
+                let _ = std::fs::remove_file(&out);
+            }
         });
         let clip = Clip { turn, path, made, seen: Made::Making, heard: false, wanted: false };
         self.clips.insert(id.to_string(), clip);
@@ -188,7 +192,7 @@ impl Speaker {
             self.stop();
         }
         if let Some(clip) = self.clips.remove(id) {
-            // One still being made is written after this; the next start clears the folder.
+            // One still being made is removed by its thread when done.
             let _ = std::fs::remove_file(&clip.path);
         }
     }
@@ -275,7 +279,7 @@ fn fetch(voice: &Voice, said: &str, out: &std::path::Path) -> Result<(), String>
     if !done.status.success() {
         let _ = std::fs::remove_file(&part);
         let why = String::from_utf8_lossy(&done.stderr);
-        return Err(format!("{} said: {}", voice.url, why.trim()));
+        return Err(format!("no audio from {} (is the speech server running?): {}", voice.url, why.trim()));
     }
     std::fs::rename(&part, out).map_err(|e| e.to_string())
 }

@@ -276,24 +276,48 @@ screen" or a table, links keep their words, web addresses become "a link", paths
 markdown marks go, and an answer longer than about 1200 characters stops at a sentence with "The
 rest is on screen."
 
-Any OpenAI compatible `/v1/audio/speech` endpoint works; the overlay asks it through `curl`. By
-default that is a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) server on this machine:
+It needs a text to speech server, by default [Kokoro](https://github.com/remsky/Kokoro-FastAPI)
+on this machine. To set it up:
+
+1. Run Kokoro-FastAPI on port 8880, for example with Docker:
+   `docker run -d --restart unless-stopped -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest`,
+   or from its source as a service of your own. The CPU version is fast enough: a few seconds of
+   speech takes well under a second on a desktop processor.
+2. Turn on `read_aloud` in the config.
+
+Without a server nothing is read, no animal shows sound waves, and the overlay's log says why.
+Linux plays answers with `pw-play` (PipeWire), macOS with `afplay`, Windows through the system's
+own player.
 
 ```json
 {
   "read_aloud": true,
   "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
   "speech_model": "kokoro",
-  "speech_voice": "af_heart",
   "speech_voices": {},
   "speech_volume": 1.0
 }
 ```
 
-`speech_voice` is the server's name for a voice (Kokoro: `af_heart`, `bm_fable`, `bf_emma`, ...).
-`speech_voices` gives animals a voice of their own, so you know a project by ear here too:
-`{"owl": "bm_george", "frog": "bf_emma"}`. The rest speak with `speech_voice`. An entry can set a
-pace too, from 0.5 to 2: `{"fox": {"voice": "am_puck", "speed": 1.2}, "whale": {"voice": "bm_lewis", "speed": 0.8}}`.
+With Kokoro each animal has a voice that suits it, so you know a project by ear here too: the fox
+is quick and playful, the owl slow and measured, the mouse high and fast, the whale deep and slow.
+
+| Animal | Voice | Speed | | Animal | Voice | Speed |
+|---|---|---|---|---|---|---|
+| fox | `am_puck` | 1.2 | | pig | `am_santa` | 1.0 |
+| rabbit | `af_jessica` | 1.2 | | hedgehog | `af_nicole` | 1.2 |
+| mouse | `bf_alice` | 1.15 | | cat | `bf_emma` | 0.95 |
+| duck | `bf_lily` | 1.1 | | octopus | `af_aoede` | 0.95 |
+| frog | `am_liam` | 1.1 | | owl | `bm_george` | 0.9 |
+| crab | `bm_daniel` | 1.1 | | bear | `am_onyx` | 0.9 |
+| | | | | whale | `bm_lewis` | 0.8 |
+
+`speech_voices` changes some of them: `{"fox": "bf_emma"}`, or with a pace from 0.5 to 2,
+`{"fox": {"voice": "am_michael", "speed": 1.3}}`. `speech_voice` gives every other animal one voice
+instead (`"speech_voice": "bm_fable"`). Any OpenAI compatible `/v1/audio/speech` endpoint works,
+asked through `curl`; with a `speech_model` other than `kokoro`, set `speech_voice` to one of its
+voices.
+
 `agentimals mute` leaves it alone, as it only plays when asked. Windows plays answers at the system
 volume. Clips are WAV files in the runtime folder (`agentimals-speech`), kept in memory only:
 restarting the overlay drops them. There are no keys for hosted voices yet, so a server that needs
@@ -369,7 +393,7 @@ shows it and saves nothing until it is fixed.
   "read_aloud": false,
   "speech_url": "http://127.0.0.1:8880/v1/audio/speech",
   "speech_model": "kokoro",
-  "speech_voice": "af_heart",
+  "speech_voice": null,
   "speech_voices": {},
   "speech_volume": 1.0,
   "colors": {
