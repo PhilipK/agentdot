@@ -48,6 +48,11 @@ impl Mailbox {
         right
     }
 
+    /// Keep `text` for session `id`'s next Stop hook.
+    pub(super) fn queue(&mut self, id: &str, text: String) {
+        self.queued.entry(id.to_string()).or_default().push(text);
+    }
+
     /// Hand over the messages waiting for a session, forgetting them.
     pub(super) fn take(&mut self, id: &str) -> Vec<String> {
         self.queued.remove(id).unwrap_or_default()
@@ -112,7 +117,7 @@ impl Core {
             return (false, "it only takes messages while Claude is working");
         }
         s.mark_seen();
-        self.mail.queued.entry(id.to_string()).or_default().push(text);
+        self.mail.queue(id, text);
         self.flash = Some((self.clock.now(), "sent when its turn ends"));
         self.changed();
         (true, "Claude reads it when this step ends")

@@ -53,6 +53,13 @@ pub enum Request {
         text: String,
         key: String,
     },
+    /// From a finished turn's background Stop hook (`agentimals wait`): wait for a spoken reply to
+    /// `session`. The daemon answers with the reply as a JSON string, or null when there is none.
+    Wait {
+        session: String,
+    },
+    /// Start talking to a session, or stop and send what was said (for a global shortcut).
+    Talk,
     /// Stop the daemon.
     Quit,
 }
@@ -214,9 +221,11 @@ pub fn run_hook() {
         agents::add_copilot_transcript(&mut payload, &home);
     }
     // At the end of a Claude Code turn, messages the user queued for this session go in as the
-    // reason not to stop yet: Claude reads them and carries on.
-    let takes_messages =
-        ends_turn(&payload) && origin.agent == Agent::Claude && crate::config::try_load().is_ok_and(|c| c.messages);
+    // reason not to stop yet: Claude reads them and carries on. A spoken reply to a working session
+    // waits there too.
+    let takes_messages = ends_turn(&payload)
+        && origin.agent == Agent::Claude
+        && crate::config::try_load().is_ok_and(|c| c.messages || c.walkie);
     let Ok(conn) = send(&Request::Hook(Box::new(HookMsg { origin, payload, ts: now_ms(), takes_messages }))) else {
         return;
     };
@@ -226,7 +235,7 @@ pub fn run_hook() {
 }
 
 /// A hook payload. What tools return can be large, such as a PDF Claude reads.
-fn read_payload(from: impl Read) -> Option<Value> {
+pub(crate) fn read_payload(from: impl Read) -> Option<Value> {
     let mut input = String::new();
     let _ = from.take(PAYLOAD_MAX).read_to_string(&mut input);
     serde_json::from_str(&input).ok()
@@ -247,6 +256,16 @@ fn read_messages(conn: Conn) -> Option<Vec<String>> {
         let _ = tx.send(got);
     });
     rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
+}
+
+/// The spoken reply the daemon answers a waiting hook with, however long that takes; none when
+/// it lets the hook go without one, or goes away.
+pub fn wait_reply(conn: Conn) -> Option<String> {
+    #[cfg(unix)]
+    conn.set_read_timeout(None).ok()?;
+    let mut line = String::new();
+    BufReader::new(conn).read_line(&mut line).ok()?;
+    serde_json::from_str::<Option<String>>(&line).ok().flatten()
 }
 
 /// The Stop hook output that keeps Claude going with the user's queued messages, if any.
@@ -288,6 +307,14 @@ pub fn run_status() -> Result<(), String> {
     let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
     println!("{}", serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?);
     Ok(())
+}
+
+/// Write a short reply now, and tell whether the other end took it: one that went away does not.
+pub fn answer(mut conn: Conn, mut bytes: Vec<u8>) -> bool {
+    bytes.push(b'\n');
+    let ok = conn.write_all(&bytes).is_ok();
+    imp::flush(&conn);
+    ok
 }
 
 /// Write a reply off the UI thread, so a slow client never stalls drawing.

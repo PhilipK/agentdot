@@ -259,6 +259,15 @@ pub struct Config {
     pub speech_voices: std::collections::BTreeMap<Animal, AnimalVoice>,
     /// Volume answers are read at, 0.0 to 1.0. Windows plays them at the system volume.
     pub speech_volume: f32,
+    /// Walkie talkie: a finished Claude Code turn waits in the background for a spoken reply
+    /// (`agentimals talk`), and the reply wakes the session up.
+    pub walkie: bool,
+    /// How long a finished turn waits for a spoken reply. At most a day: the hook's timeout.
+    pub walkie_wait_mins: u64,
+    /// An OpenAI compatible speech to text endpoint (`/v1/audio/transcriptions`), such as a local
+    /// Whisper.
+    pub transcribe_url: String,
+    pub transcribe_model: String,
     /// Colors by role, each `#rrggbb`; unset ones keep the default.
     pub colors: Palette,
 }
@@ -299,6 +308,10 @@ impl Default for Config {
             speech_voice: None,
             speech_voices: Default::default(),
             speech_volume: 1.0,
+            walkie: false,
+            walkie_wait_mins: 60,
+            transcribe_url: "http://127.0.0.1:8000/v1/audio/transcriptions".into(),
+            transcribe_model: "Systran/faster-whisper-small".into(),
             colors: Palette::default(),
         }
     }
@@ -486,6 +499,16 @@ mod tests {
         assert!(cfg.critters);
         let cfg: Config = serde_json::from_str(r#"{"critters": false}"#).unwrap();
         assert!(!cfg.critters);
+    }
+
+    #[test]
+    fn walkie_is_opt_in_and_local_by_default() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(!cfg.walkie);
+        assert!(cfg.transcribe_url.starts_with("http://127.0.0.1:"));
+        let cfg: Config = serde_json::from_str(r#"{"walkie": true, "walkie_wait_mins": 5}"#).unwrap();
+        assert!(cfg.walkie);
+        assert_eq!(cfg.walkie_wait_mins, 5);
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 mod usage;
+mod walkie;
 
 pub use frame::to_bgra;
 pub use pointer::Button;
@@ -38,6 +39,7 @@ use morph::Morph;
 use pointer::{Aim, Press};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use walkie::Walkie;
 
 /// How long the pointer rests on the pill before the panel opens: long enough to click an animal
 /// in the pill before its row takes its place.
@@ -103,6 +105,8 @@ pub struct Core {
     speaker: Speaker,
     /// What sessions asked to have read in place of their answer, this turn (`agentimals say`).
     spoken: HashMap<String, String>,
+    /// Finished turns waiting for a spoken reply, and the reply being made.
+    walkie: Walkie,
 }
 
 impl Core {
@@ -169,6 +173,7 @@ impl Core {
             morph: None,
             speaker: Speaker::new(ipc::runtime_dir().join("agentimals-speech")),
             spoken: HashMap::new(),
+            walkie: Walkie::default(),
             clock,
         }
     }
@@ -213,9 +218,10 @@ impl Core {
         let answer = agents::last_answer(&msg.payload).map(str::to_string);
         let ends = ipc::ends_turn(&msg.payload);
         if let Some(id) = id.as_deref().filter(|_| agents::starts_turn(&msg.payload)) {
-            // What was to be said is of a turn that is over.
+            // What was to be said is of a turn that is over, and the user went on in its terminal.
             self.spoken.remove(id);
             self.speaker.drop_early(id);
+            self.let_go(id);
         }
         let at = msg.ts;
         let takes = msg.takes_messages && ipc::ends_turn(&msg.payload);
@@ -320,6 +326,11 @@ impl Core {
             Request::Jump => self.jump(),
             Request::Listen => self.listen(),
             Request::Say { session, text } => self.say(&session, text),
+            Request::Wait { session } => {
+                let answer = move |said: Option<&str>| ipc::answer(conn, serde_json::to_vec(&said).unwrap_or_default());
+                self.wait_for_reply(&session, Box::new(answer));
+            }
+            Request::Talk => self.talk(),
             Request::AutoHide => {
                 self.auto_hide = !self.auto_hide;
                 autohide::save(&autohide_path(), self.auto_hide);
@@ -365,8 +376,11 @@ impl Core {
             Ok(cfg) => self.cfg = cfg,
             Err(e) => eprintln!("agentimals: bad config, keeping the last good one: {e}"),
         }
-        if !self.cfg.messages {
+        if !self.cfg.messages && !self.cfg.walkie {
             self.mail.clear();
+        }
+        if !self.cfg.walkie {
+            self.let_all_go();
         }
         self.auto_hide = autohide::load(&autohide_path()).unwrap_or(self.cfg.auto_hide);
         self.muted = crate::sound::load_muted(&mute_path());
@@ -454,6 +468,7 @@ impl Core {
             self.changed();
         }
         self.tick_limits();
+        self.tick_walkie();
         if self.speaker.poll(self.cfg.speech_volume) {
             self.speech_changed();
         }

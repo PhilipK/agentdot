@@ -49,12 +49,14 @@ pub struct Speaker {
     dir: PathBuf,
     clips: HashMap<String, Clip>,
     playing: Option<(String, player::Playing)>,
+    /// The session whose answer was played last, to reply to.
+    last: Option<String>,
 }
 
 impl Speaker {
     /// Clips kept in `dir`.
     pub fn new(dir: PathBuf) -> Speaker {
-        Speaker { dir, clips: HashMap::new(), playing: None }
+        Speaker { dir, clips: HashMap::new(), playing: None, last: None }
     }
 
     /// Have `answer`, the last of session `id`'s turn that ended at `turn`, made into audio. Any
@@ -151,6 +153,11 @@ impl Speaker {
         }
     }
 
+    /// The session whose answer was played last.
+    pub fn last_played(&self) -> Option<&str> {
+        self.last.as_deref()
+    }
+
     /// Stop whatever plays. Returns whether something did.
     pub fn stop(&mut self) -> bool {
         match self.playing.take() {
@@ -167,6 +174,7 @@ impl Speaker {
         let Some(clip) = self.clips.get_mut(id).filter(|c| c.seen == Made::Ready) else { return false };
         clip.heard = true;
         clip.wanted = false;
+        self.last = Some(id.to_string());
         match player::play(&clip.path, volume) {
             Ok(playing) => self.playing = Some((id.to_string(), playing)),
             Err(e) => eprintln!("agentimals: read aloud: {e}"),
@@ -249,6 +257,11 @@ impl Speaker {
     /// the next `poll`.
     pub(crate) fn made(&mut self, id: &str, turn: u64) {
         self.made_as(id, Some(turn), "", "");
+    }
+
+    /// As if session `id`'s answer had just been played.
+    pub(crate) fn heard(&mut self, id: &str) {
+        self.last = Some(id.to_string());
     }
 
     /// A clip as `made`, of turn `turn` (None: made early), saying `said` in `voice`.

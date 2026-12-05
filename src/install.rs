@@ -25,6 +25,16 @@ const EVENTS: &[&str] = &[
     "TaskCompleted",
 ];
 
+/// How long Claude Code lets the walkie talkie hook (`agentimals wait`) wait for a spoken reply, in
+/// seconds: a day, as the daemon lets it go after `walkie_wait_mins`. Left out, Claude Code stops a
+/// background hook after 10 minutes. It runs in the background, so the turn is not held up.
+const WAIT_SECS: u64 = 24 * 60 * 60;
+
+/// The background Stop hook that waits for a spoken reply and wakes Claude with it (exit code 2).
+fn wait_hook(exe: &Path) -> Value {
+    json!({"hooks": [{"type": "command", "command": command(exe, "wait"), "asyncRewake": true, "timeout": WAIT_SECS}]})
+}
+
 /// Copilot CLI events, under their Claude style aliases so the payloads come in Claude's shape.
 /// PermissionRequest is left out: Copilot fires it before checking whether the tool needs a
 /// prompt at all; the permission_prompt Notification marks real prompts. Subagent events are
@@ -189,7 +199,7 @@ fn strip(mut settings: Value) -> Value {
             entries.retain_mut(|entry| {
                 let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
                 let before = hooks.len();
-                hooks.retain(|h| !runs_us(h, "hook"));
+                hooks.retain(|h| !runs_us(h, "hook") && !runs_us(h, "wait"));
                 hooks.len() == before || !hooks.is_empty()
             });
         }
@@ -274,6 +284,9 @@ pub fn install() -> Result<(), String> {
         list.as_array_mut()
             .ok_or("hook list is not an array")?
             .push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
+    }
+    if let Some(stop) = hooks.get_mut("Stop").and_then(Value::as_array_mut) {
+        stop.push(wait_hook(&exe));
     }
     write_settings(&settings_path(), &settings)?;
     println!("hooks added to {}", settings_path().display());
@@ -515,6 +528,23 @@ mod tests {
         assert_eq!(
             super::strip(settings),
             json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [cmd("/usr/bin/block-rm")]}]}})
+        );
+    }
+
+    #[test]
+    fn strip_takes_the_walkie_hook_too() {
+        let exe = std::path::Path::new("/bin/agentimals");
+        let settings = json!({"hooks": {"Stop": [
+            {"hooks": [{"type": "command", "command": "/bin/agentimals hook"}]},
+            super::wait_hook(exe),
+            {"hooks": [{"type": "command", "command": "other hook"}]},
+        ]}});
+        let left = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other hook"}]}]}});
+        assert_eq!(super::strip(settings), left);
+        let hook = &super::wait_hook(exe)["hooks"][0];
+        assert_eq!(
+            (hook["asyncRewake"].as_bool(), hook["command"].as_str()),
+            (Some(true), Some("/bin/agentimals wait"))
         );
     }
 

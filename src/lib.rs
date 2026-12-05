@@ -30,6 +30,7 @@ pub mod statusline;
 mod store;
 mod text;
 pub mod transcript;
+pub mod walkie;
 pub mod windows;
 
 /// Open the settings window (`agentimals settings`).

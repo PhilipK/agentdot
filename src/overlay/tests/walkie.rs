@@ -1,0 +1,117 @@
+use super::*;
+use std::sync::{Arc, Mutex};
+
+/// What a waiting hook was answered: nothing yet, then its reply or None when let go.
+type Got = Arc<Mutex<Option<Option<String>>>>;
+
+/// An answer that writes down what it was given, as a hook still there to take it would.
+fn hook(got: &Got) -> crate::overlay::walkie::Answer {
+    let got = got.clone();
+    Box::new(move |said| {
+        *got.lock().unwrap() = Some(said.map(str::to_string));
+        true
+    })
+}
+
+/// Sessions `s0` (done, its turn waiting for a reply) and `s1` (at work), walkie talkie on.
+fn waiting() -> (Core, Got) {
+    let mut core = pill_core(2);
+    core.cfg.walkie = true;
+    core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+    let got = Got::default();
+    core.wait_for_reply("s0", hook(&got));
+    (core, got)
+}
+
+#[test]
+fn a_reply_wakes_the_waiting_turn() {
+    let (mut core, got) = waiting();
+    assert_eq!(core.talk_target().as_deref(), Some("s0"));
+    assert!(core.reply("s0", " commit it\n please "));
+    assert_eq!(*got.lock().unwrap(), Some(Some("commit it please".into())));
+    assert!(!core.walkie.waits("s0"));
+    assert_eq!(core.state.sessions["s0"].status, Status::Working);
+}
+
+#[test]
+fn walkie_talkie_off_lets_the_hook_go_at_once() {
+    let mut core = pill_core(1);
+    let got = Got::default();
+    core.wait_for_reply("s0", hook(&got));
+    assert_eq!(*got.lock().unwrap(), Some(None));
+    assert!(core.talk_target().is_none());
+}
+
+#[test]
+fn typing_in_the_terminal_lets_the_hook_go() {
+    let (mut core, got) = waiting();
+    let payload = serde_json::json!({ "session_id": "s0", "hook_event_name": "UserPromptSubmit", "prompt": "hi" });
+    core.hook(HookMsg { origin: Default::default(), payload, ts: now_ms(), takes_messages: false });
+    assert_eq!(*got.lock().unwrap(), Some(None));
+    assert!(!core.walkie.waits("s0"));
+}
+
+#[test]
+fn a_newer_turn_takes_the_place_of_the_last() {
+    let (mut core, first) = waiting();
+    let second = Got::default();
+    core.wait_for_reply("s0", hook(&second));
+    assert_eq!(*first.lock().unwrap(), Some(None));
+    assert!(second.lock().unwrap().is_none());
+}
+
+#[test]
+fn the_answer_heard_last_is_the_one_answered() {
+    let (mut core, _) = waiting();
+    let s2 = Got::default();
+    core.state.sessions.get_mut("s1").unwrap().status = Status::Done;
+    core.state.sessions.get_mut("s1").unwrap().since += 1_000;
+    core.wait_for_reply("s1", hook(&s2));
+    // Nothing heard: the one that finished last.
+    assert_eq!(core.talk_target().as_deref(), Some("s1"));
+    core.speaker.heard("s0");
+    assert_eq!(core.talk_target().as_deref(), Some("s0"));
+}
+
+#[test]
+fn a_reply_to_a_working_session_waits_for_its_turn_to_end() {
+    let (mut core, _) = waiting();
+    core.state.sessions.get_mut("s1").unwrap().origin.agent = Agent::Claude;
+    assert!(core.reply("s1", "also add a test"));
+    assert_eq!(core.mail.waiting(), 1);
+    // Done, and nothing waiting for it: nowhere to go.
+    core.state.sessions.get_mut("s1").unwrap().status = Status::Done;
+    core.let_go("s0");
+    assert!(!core.reply("s0", "hello"));
+}
+
+#[test]
+fn a_hook_that_went_away_takes_no_reply() {
+    let mut core = pill_core(1);
+    core.cfg.walkie = true;
+    core.state.sessions.get_mut("s0").unwrap().status = Status::Done;
+    core.wait_for_reply("s0", Box::new(|_| false));
+    assert!(!core.reply("s0", "hello"));
+    assert_eq!(core.state.sessions["s0"].status, Status::Done);
+}
+
+#[test]
+fn nothing_said_sends_nothing() {
+    let (mut core, got) = waiting();
+    assert!(!core.reply("s0", " \n "));
+    assert!(got.lock().unwrap().is_none());
+    assert!(core.walkie.waits("s0"));
+}
+
+#[test]
+fn waits_end_after_a_while_or_with_their_session() {
+    let (mut core, got) = waiting();
+    core.cfg.walkie_wait_mins = 0;
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    core.tick_walkie();
+    assert_eq!(*got.lock().unwrap(), Some(None));
+    let (mut core, got) = waiting();
+    core.state.sessions.remove("s0");
+    core.tick_walkie();
+    assert_eq!(*got.lock().unwrap(), Some(None));
+}

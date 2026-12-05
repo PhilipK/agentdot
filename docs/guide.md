@@ -9,6 +9,7 @@ The details behind the [README](../README.md), which has the pictures and the in
 * [Usage limits](#usage-limits)
 * [Sounds](#sounds)
 * [Read aloud](#read-aloud)
+* [Walkie talkie](#walkie-talkie)
 * [Auto hide](#auto-hide)
 * [Quiet sessions](#quiet-sessions)
 * [Settings](#settings)
@@ -324,6 +325,58 @@ volume. Clips are WAV files in the runtime folder (`agentimals-speech`), kept in
 restarting the overlay drops them. There are no keys for hosted voices yet, so a server that needs
 one does not work.
 
+## Walkie talkie
+
+Off by default. Answer a Claude Code session by voice without going to its terminal: from a game,
+the couch, or another window. Nothing plays by itself: an animal's call tells you a turn is done,
+`agentimals listen` plays the answer when it suits you, and `agentimals talk` answers it.
+
+1. `agentimals talk` starts recording, and the animal you talk to calls once. It is the one you
+   heard last, else the one that finished last.
+2. Say your reply, then `agentimals talk` again. The pill says "writing it down" while a speech to
+   text server turns it into text, then "sent".
+3. Claude wakes up with your words, as if you had typed them, and gets to work. Its answer is read
+   aloud as usual when it is done.
+
+Bind `agentimals listen` and `agentimals talk` to global shortcuts. For a controller, map two
+buttons in Steam Input (or a chord, such as a back button with a face button) to those shortcuts'
+keys. Nothing is typed into a window, so your reply cannot land in a game or the wrong tab.
+
+How it gets in: a finished turn's Stop hook keeps running in the background (`agentimals wait`,
+with Claude Code's `asyncRewake`), so the turn ends as usual and the terminal stays free. Your
+reply makes the hook exit with code 2, and Claude Code wakes the session with its words. That has
+limits:
+
+- **Claude Code only**, as Copilot CLI has no such hook.
+- **An hour to answer.** After `walkie_wait_mins` (default 60, at most a day) the turn stops
+  waiting, and a reply has nowhere to go: the pill says "nobody to answer".
+- **Only finished turns, and working ones.** A reply to a session at work waits for its turn to
+  end, like a [message](#messages). A permission prompt or a question with choices still needs the
+  terminal.
+- **Typing wins.** A prompt typed in the terminal lets the waiting hook go.
+- The terminal shows "Stop hook feedback" where your reply went in, not the words themselves.
+
+It needs a speech to text server with an OpenAI compatible `/v1/audio/transcriptions` endpoint, by
+default [Speaches](https://github.com/speaches-ai/speaches) (Whisper) on port 8000 of this
+machine, and `pw-record` (PipeWire) to record, so for now it works on Linux only:
+
+1. Run Speaches, for example with Docker:
+   `docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 ghcr.io/speaches-ai/speaches:latest-cpu`,
+   and fetch the model once: `curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small`.
+2. Turn on `walkie` in the config, and run `agentimals install` again for the background hook.
+
+```json
+{
+  "walkie": true,
+  "walkie_wait_mins": 60,
+  "transcribe_url": "http://127.0.0.1:8000/v1/audio/transcriptions",
+  "transcribe_model": "Systran/faster-whisper-small"
+}
+```
+
+A recording stops by itself after 90 seconds. If the server cannot be reached, the pill says
+"speech to text failed" and the overlay's log says why. Recordings are deleted once written down.
+
 ## Auto hide
 
 In auto hide mode the overlay stays fully hidden (and click through) until a session has
@@ -397,6 +450,10 @@ shows it and saves nothing until it is fixed.
   "speech_voice": null,
   "speech_voices": {},
   "speech_volume": 1.0,
+  "walkie": false,
+  "walkie_wait_mins": 60,
+  "transcribe_url": "http://127.0.0.1:8000/v1/audio/transcriptions",
+  "transcribe_model": "Systran/faster-whisper-small",
   "colors": {
     "background": "#11111b",
     "text": "#cdd6f4",
@@ -445,6 +502,8 @@ agentimals toggle     # expand/collapse the panel; bind to a global shortcut
 agentimals jump       # focus the session that most needs you, again for the next; bind to a global shortcut
 agentimals listen     # play the first answer read aloud you have not heard, or stop it; see read aloud
 agentimals say TEXT   # from a Claude Code turn: read TEXT (or stdin) aloud for it instead of the answer
+agentimals talk       # start a spoken reply to the session you heard last, or stop and send it; see walkie talkie
+agentimals wait       # the walkie talkie's background Stop hook; not for use by hand
 agentimals autohide   # toggle auto hide mode; bind to a global shortcut
 agentimals mute       # mute or unmute all sounds; bind to a global shortcut
 agentimals settings   # open the settings window (same as the cog in the panel)
@@ -528,7 +587,8 @@ float the pill on screen as on Linux, at full size and draggable.
 
 agentimals has no network code and needs no special rights; on macOS iTerm2 tab switching asks for
 one. Its hooks never answer a permission prompt: they print nothing at all, unless
-[messages](#messages) are on and one is waiting.
+[messages](#messages) or the [walkie talkie](#walkie-talkie) are on and one is waiting.
+`agentimals wait` hands Claude only a reply you spoke, and only to the session you were talking to.
 
 The socket takes and gives nothing to other users: both ends check who they talk to, and the folder
 it is in must be yours alone. On Windows the pipe belongs to your account and is closed to others.

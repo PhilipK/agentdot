@@ -8,6 +8,7 @@ mod pill;
 mod pointer;
 mod speech;
 mod strip;
+mod walkie;
 
 use super::lineup::*;
 use super::morph::*;
