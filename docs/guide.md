@@ -292,7 +292,8 @@ default that is a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) server on t
 
 `speech_voice` is the server's name for a voice (Kokoro: `af_heart`, `bm_fable`, `bf_emma`, ...).
 `speech_voices` gives animals a voice of their own, so you know a project by ear here too:
-`{"owl": "bm_george", "frog": "bf_emma"}`. The rest speak with `speech_voice`.
+`{"owl": "bm_george", "frog": "bf_emma"}`. The rest speak with `speech_voice`. An entry can set a
+pace too, from 0.5 to 2: `{"fox": {"voice": "am_puck", "speed": 1.2}, "whale": {"voice": "bm_lewis", "speed": 0.8}}`.
 `agentimals mute` leaves it alone, as it only plays when asked. Windows plays answers at the system
 volume. Clips are WAV files in the runtime folder (`agentimals-speech`), kept in memory only:
 restarting the overlay drops them. There are no keys for hosted voices yet, so a server that needs
